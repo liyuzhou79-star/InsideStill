@@ -110,6 +110,9 @@ export const ACHIEVEMENTS = [
   { id: "sauna-trap", name: "蒸个桑拿", desc: "用桑拿房加热放倒她" },
   { id: "signal-escape", name: "信号求救", desc: "阁楼信号灯引来救援" },
   { id: "map-complete", name: "拼齐地图", desc: "集齐 3 片地图碎片" },
+  { id: "melon-key", name: "切瓜高手", desc: "铡开冬瓜拿到阁楼小钥匙" },
+  { id: "board-seal", name: "钉死这扇门", desc: "用木板封住一扇门拖住她" },
+  { id: "power-on", name: "来电了", desc: "装上保险丝恢复全屋供电" },
 ] as const;
 
 /** v0.3 difficulty tiers — hardest keeps the user's fly-fast chase ratio. */
@@ -220,6 +223,15 @@ export class Engine {
   private stageCrates: { label: string; pos: THREE.Vector3; stored: string[]; marker: THREE.Mesh }[] = [];
   private droppedTools: { tool: string; pos: THREE.Vector3; mesh: THREE.Group }[] = [];
   private hideUseCount = new Map<number, number>();
+  /** v0.17 benchmark mechanisms: boards/scissors/melon/phone/painting/doll/fuse */
+  private hasHammer = false; private boards = 0; private hasScissors = false;
+  private hasMelon = false; private atticKey = false; private chestOpened = false;
+  private hasDoll = false; private dollPlaced: { pos: THREE.Vector3; mesh: THREE.Group; cd: number } | null = null;
+  private hasFuse = false; private powerOn = false;
+  private phoneCd = 0; private phoneRingT = -1;
+  private paintingOpened = false; private wireCut = false;
+  private pickups17: { kind: string; name: string; pos: THREE.Vector3; mesh: THREE.Object3D; taken: boolean }[] = [];
+  private sealSpots: { label: string; pos: THREE.Vector3; sealed: boolean; mesh: THREE.Group; breakT: number }[] = [];
   private knockdownsToday = 0;
   private dropCd = 0;
   private searchChannel: { drawer: { pos: THREE.Vector3; loot: string; searched: boolean; mesh: THREE.Mesh }; t: number; total: number } | null = null;
@@ -413,6 +425,7 @@ export class Engine {
     this.buildSewer();
     this.buildMechanisms15();
     this.buildStaging16();
+    this.build17();
 
     this.weapons = new Weapons(this.level, this.player);
     this.weapons.addTo(this.scene);
@@ -716,6 +729,7 @@ export class Engine {
       if (e.code === "KeyT") this.placeFreeze();
       if (e.code === "KeyV") this.eatCan();
       if (e.code === "KeyX") this.dropHeldTool();
+      if (e.code === "KeyY") this.placeDoll();
       if (e.code === "KeyF") this.audio.click();
       if (e.code === "Digit1" || e.code === "Digit2" || e.code === "Digit3" || e.code === "Digit4" || e.code === "Digit5") {
         if (this.weapons.selectSlot(Number(e.code.slice(-1)) - 1)) this.pushHud(true);
@@ -837,6 +851,7 @@ export class Engine {
   touchFreeze() { if (this.state === "playing" && !this.hiding.active) this.placeFreeze(); }
   touchFood() { if (this.state === "playing" && !this.hiding.active) this.eatCan(); }
   touchDrop() { if (this.state === "playing" && !this.hiding.active) this.dropHeldTool(); }
+  touchDoll() { if (this.state === "playing" && !this.hiding.active) this.placeDoll(); }
   private eatCan() {
     if (this.cans <= 0) { this.toast("没有罐头——厨房和储藏室找找"); return; }
     this.cans--; this.player.stamina = 1; this.foodBoostT = 20;
@@ -2566,6 +2581,231 @@ export class Engine {
       this.lootDrawer(ch.drawer, true);
     }
   }
+
+  /* ---------------- v0.17 benchmark mechanisms (own geometry/names) ---------------- */
+  private build17() {
+    const mk = (hx: number, y: number, hz: number, geo: THREE.BufferGeometry, color: number, emissive = 0.16) => {
+      const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color, roughness: 0.55, emissive: color, emissiveIntensity: emissive }));
+      m.position.set(hxToWorld(hx), y, hzToWorld(hz)); m.castShadow = true; this.scene.add(m); return m;
+    };
+    const defs: { kind: string; name: string; x: number; y: number; z: number; color: number; geo: THREE.BufferGeometry }[] = [
+      { kind: "hammer", name: "锤子", x: 4.5, y: 1.05, z: 2.5, color: 0xc0c8d0, geo: new THREE.BoxGeometry(0.34, 0.12, 0.14) },
+      { kind: "board", name: "木板", x: 10.5, y: 0.5, z: 3.5, color: 0xa87c4f, geo: new THREE.BoxGeometry(1.5, 0.08, 0.28) },
+      { kind: "board", name: "木板", x: 54.5, y: 0.5, z: 15.5, color: 0xa87c4f, geo: new THREE.BoxGeometry(1.5, 0.08, 0.28) },
+      { kind: "scissors", name: "剪刀", x: 55.5, y: 0.95, z: 8.5, color: 0xd8dee6, geo: new THREE.ConeGeometry(0.09, 0.42, 8) },
+      { kind: "melon", name: "老冬瓜", x: 20.5, y: 1.15, z: 1.8, color: 0x5d8a4a, geo: new THREE.SphereGeometry(0.3, 14, 10) },
+      { kind: "doll", name: "布玩偶", x: 54.5, y: 0.8, z: 24.5, color: 0xc46a7a, geo: new THREE.SphereGeometry(0.22, 12, 10) },
+      { kind: "fuse", name: "保险丝", x: 54.5, y: 0.9, z: 13.5, color: 0xe8b13a, geo: new THREE.CylinderGeometry(0.07, 0.07, 0.3, 10) },
+    ];
+    for (const d of defs) {
+      const mesh = mk(d.x, d.y, d.z, d.geo, d.color);
+      if (d.kind === "melon") mesh.scale.set(1.25, 0.85, 0.9);
+      this.pickups17.push({ kind: d.kind, name: d.name, pos: mesh.position.clone(), mesh, taken: false });
+    }
+    // stations: cutter bench (workshop), attic chest, study phone, foyer painting, backyard wire, fuse box
+    mk(2.0, 0.55, 4.0, new THREE.BoxGeometry(1.5, 1.1, 0.8), 0x6a6f76, 0.05);
+    mk(2.0, 1.35, 4.0, new THREE.BoxGeometry(1.3, 0.08, 0.1), 0xb8c0c8, 0.1);
+    mk(140.5, 0.4, 14.5, new THREE.BoxGeometry(1.1, 0.8, 0.8), 0x7a5a34, 0.06);
+    mk(32.5, 0.95, 1.5, new THREE.BoxGeometry(0.42, 0.22, 0.34), 0x2e2e34, 0.12);
+    mk(26.5, 0.95, 24.5, new THREE.BoxGeometry(0.42, 0.22, 0.34), 0x2e2e34, 0.12);
+    mk(20.8, 1.7, 30.5, new THREE.BoxGeometry(0.12, 1.5, 1.1), 0x8a6a3a, 0.08);
+    mk(18.5, 0.8, 57.5, new THREE.BoxGeometry(0.1, 1.6, 2.2), 0x9aa2aa, 0.05);
+    mk(71.0, 1.3, 55.5, new THREE.BoxGeometry(0.25, 0.9, 0.7), 0x3a4a52, 0.12);
+    // sealable doorways (boards visual, hidden until sealed)
+    const sealDefs: [string, number, number][] = [["起始卧室门", 75.5, 12.5], ["厨房门", 20.5, 8.0], ["书房门", 32.5, 11.5]];
+    for (const [label, hx, hz] of sealDefs) {
+      const g = new THREE.Group();
+      const wood = new THREE.MeshStandardMaterial({ color: 0xa87c4f, roughness: 0.9 });
+      for (const [y, rz] of [[0.7, 0.35], [1.3, -0.3], [1.9, 0.15]] as [number, number][]) {
+        const b = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.3, 0.08), wood);
+        b.position.y = y; b.rotation.z = rz; b.castShadow = true; g.add(b);
+      }
+      const pos = new THREE.Vector3(hxToWorld(hx), 0, hzToWorld(hz));
+      g.position.copy(pos); g.visible = false; this.scene.add(g);
+      this.sealSpots.push({ label, pos, sealed: false, mesh: g, breakT: 0 });
+    }
+  }
+  private near17(hx: number, hz: number, r = 1.9) {
+    return Math.hypot(hxToWorld(hx) - this.player.pos.x, hzToWorld(hz) - this.player.pos.z) < r;
+  }
+  private line17(): string {
+    const bits: string[] = [];
+    if (this.hasHammer) bits.push("🔨锤子");
+    if (this.boards) bits.push(`🪵木板${this.boards}`);
+    if (this.hasScissors) bits.push("✂剪刀");
+    if (this.hasMelon) bits.push("🍈冬瓜");
+    if (this.atticKey && !this.chestOpened) bits.push("🗝阁楼小钥匙");
+    if (this.hasDoll) bits.push("🧸玩偶[Y]");
+    if (this.dollPlaced) bits.push("🧸玩偶已放哨");
+    if (this.hasFuse) bits.push("🔌保险丝");
+    if (this.powerOn) bits.push("💡已来电");
+    return bits.length ? " · " + bits.join(" ") : "";
+  }
+  private prompt17(): string | null {
+    for (const p of this.pickups17) if (!p.taken && p.pos.distanceTo(this.player.pos) < 1.8) return `捡${p.name}`;
+    if (this.dollPlaced && this.dollPlaced.pos.distanceTo(this.player.pos) < 1.7) return "收回布玩偶";
+    for (const sp of this.sealSpots) {
+      if (sp.pos.distanceTo(this.player.pos) < 2.0) {
+        if (sp.sealed) return `拆掉${sp.label}的木板`;
+        return this.hasHammer && this.boards > 0 ? `钉木板封住${sp.label}（拖她）` : `封${sp.label}需要锤子+木板`;
+      }
+    }
+    if (this.near17(2.0, 4.0, 2.1)) return this.hasMelon ? "把老冬瓜放上铡台切开" : "铡台——冬瓜里好像藏着东西（厨房找冬瓜）";
+    if (this.near17(140.5, 14.5, 2.1)) return this.chestOpened ? "阁楼箱子已开" : this.atticKey ? "用阁楼小钥匙开箱" : "阁楼箱子锁着——小钥匙藏在冬瓜里";
+    if (this.near17(32.5, 1.5)) return this.phoneCd > 0 ? `座机冷却 ${Math.ceil(this.phoneCd)} 秒` : "拨座机——玄关那台会响引她去";
+    if (this.near17(20.8, 30.5)) return this.paintingOpened ? "画像后的暗格已空" : "推开玄关画像看看";
+    if (this.near17(18.5, 57.5)) return this.wireCut ? "铁丝网已剪开" : this.hasScissors ? "剪开后院铁丝网" : "铁丝网封着井口——需要剪刀（缝纫间）";
+    if (this.near17(71.0, 55.5)) return this.powerOn ? "配电箱运转中——全屋来电" : this.hasFuse ? "装保险丝恢复供电" : "配电箱缺保险丝（储藏室）";
+    return null;
+  }
+  private interact17(): boolean {
+    for (const p of this.pickups17) {
+      if (!p.taken && p.pos.distanceTo(this.player.pos) < 1.8) {
+        p.taken = true; p.mesh.visible = false; this.audio.pickup();
+        if (p.kind === "hammer") { this.hasHammer = true; this.toast("拿到锤子——配木板能钉封一扇门拖住她"); }
+        else if (p.kind === "board") { this.boards++; this.toast(`拿到木板（${this.boards}）——去起始卧室/厨房/书房门口钉封`); }
+        else if (p.kind === "scissors") { this.hasScissors = true; this.toast("拿到剪刀——能剪后院井口的铁丝网"); }
+        else if (p.kind === "melon") { this.hasMelon = true; this.toast("抱起老冬瓜——里面晃着响，带去工坊铡台切开"); }
+        else if (p.kind === "doll") { this.hasDoll = true; this.toast("拿到布玩偶——按 Y/玩偶按钮放下放哨，她靠近会吱声警告"); }
+        else { this.hasFuse = true; this.toast("拿到保险丝——带去地下走廊配电箱装上，全屋来电"); }
+        this.pushHud(true); return true;
+      }
+    }
+    if (this.dollPlaced && this.dollPlaced.pos.distanceTo(this.player.pos) < 1.7) {
+      this.scene.remove(this.dollPlaced.mesh); this.dollPlaced = null; this.hasDoll = true;
+      this.audio.pickup(); this.toast("收回布玩偶"); this.pushHud(true); return true;
+    }
+    for (const sp of this.sealSpots) {
+      if (sp.pos.distanceTo(this.player.pos) < 2.0) {
+        if (sp.sealed) {
+          sp.sealed = false; sp.mesh.visible = false; this.boards++;
+          this.audio.creak("wardrobe"); this.toast(`拆下${sp.label}的木板（木板${this.boards}）`);
+        } else if (this.hasHammer && this.boards > 0) {
+          this.boards--; sp.sealed = true; sp.breakT = 0; sp.mesh.visible = true;
+          this.audio.stinger(0.45); this.vibrate(60);
+          this.activeEnemy?.hearNoise(sp.pos.clone(), 16);
+          this.toast(`钉封${sp.label}——钉子声引她注意，但她得砸开才能过`);
+          this.unlockAchievement("board-seal");
+        } else { this.toast(`封${sp.label}需要锤子+木板（锤子工坊、木板车库/储藏室）`); this.audio.click(); }
+        this.pushHud(true); return true;
+      }
+    }
+    if (this.near17(2.0, 4.0, 2.1)) {
+      if (!this.hasMelon) { this.toast("铡台空着——厨房的老冬瓜里好像藏着东西"); this.audio.click(); return true; }
+      this.hasMelon = false; this.atticKey = true;
+      this.audio.stinger(0.5); this.vibrate(70);
+      this.activeEnemy?.hearNoise(this.player.pos.clone(), 12);
+      this.toast("铡开冬瓜——里面藏着阁楼小钥匙！去阁楼特殊间开箱");
+      this.unlockAchievement("melon-key"); this.pushHud(true); return true;
+    }
+    if (this.near17(140.5, 14.5, 2.1)) {
+      if (this.chestOpened) { this.toast("阁楼箱子已经开过了"); return true; }
+      if (!this.atticKey) { this.toast("箱子锁着——小钥匙藏在厨房冬瓜里，工坊铡台切开"); this.audio.click(); return true; }
+      this.chestOpened = true; this.sprays++; this.freezeTraps++; this.bandages++;
+      this.audio.pickup(); this.toast("开箱：喷雾+1、冰冻陷阱+1、绷带+1");
+      this.pushHud(true); return true;
+    }
+    if (this.near17(32.5, 1.5)) {
+      if (this.phoneCd > 0) { this.toast(`座机冷却 ${Math.ceil(this.phoneCd)} 秒`); return true; }
+      this.phoneCd = 60; this.phoneRingT = 3;
+      this.audio.click(); this.toast("拨通了——3 秒后玄关座机响，她会去玄关查");
+      this.pushHud(true); return true;
+    }
+    if (this.near17(20.8, 30.5)) {
+      if (this.paintingOpened) { this.toast("画像后的暗格已经空了"); return true; }
+      this.paintingOpened = true; this.clocks++; this.cans++;
+      this.audio.creak("wardrobe");
+      this.activeEnemy?.hearNoise(this.player.pos.clone(), 10);
+      this.toast("推开画像——暗格里有闹钟+罐头，推画像的声响引她注意");
+      this.pushHud(true); return true;
+    }
+    if (this.near17(18.5, 57.5)) {
+      if (this.wireCut) { this.toast("铁丝网已经剪开了"); return true; }
+      if (!this.hasScissors) { this.toast("铁丝网封着井口——剪刀在缝纫间"); this.audio.click(); return true; }
+      this.wireCut = true; this.freezeTraps++; this.cans++;
+      this.audio.pickup(); this.toast("剪开铁丝网——井口边藏着冰冻陷阱+罐头");
+      this.pushHud(true); return true;
+    }
+    if (this.near17(71.0, 55.5)) {
+      if (this.powerOn) { this.toast("配电箱运转中，全屋来电"); return true; }
+      if (!this.hasFuse) { this.toast("配电箱缺保险丝——储藏室找找"); this.audio.click(); return true; }
+      this.hasFuse = false; this.powerOn = true;
+      this.audio.stinger(0.55); this.vibrate(80);
+      this.activeEnemy?.hearNoise(this.player.pos.clone(), 18);
+      this.toast("装上保险丝——全屋灯光变亮，合闸声引她来地下室查");
+      this.unlockAchievement("power-on"); this.pushHud(true); return true;
+    }
+    return false;
+  }
+  private placeDoll() {
+    if (!this.hasDoll || this.dollPlaced) { this.toast(this.dollPlaced ? "玩偶已在放哨——走近按互动收回" : "没有布玩偶——婴儿房找找"); return; }
+    this.hasDoll = false;
+    const g = new THREE.Group();
+    const body = new THREE.Mesh(new THREE.SphereGeometry(0.22, 12, 10),
+      new THREE.MeshStandardMaterial({ color: 0xc46a7a, roughness: 0.8, emissive: 0xc46a7a, emissiveIntensity: 0.15 }));
+    body.position.y = 0.24; body.castShadow = true; g.add(body);
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.15, 12, 10),
+      new THREE.MeshStandardMaterial({ color: 0xe8d8c8, roughness: 0.8 }));
+    head.position.y = 0.55; g.add(head);
+    const dir = this.player.camera.getWorldDirection(this.vCamDir);
+    const pos = new THREE.Vector3(this.player.pos.x + dir.x * 0.9, 0, this.player.pos.z + dir.z * 0.9);
+    g.position.copy(pos); this.scene.add(g);
+    this.dollPlaced = { pos, mesh: g, cd: 0 };
+    this.audio.click(); this.toast("布玩偶放哨——她靠近 9 米内会吱声警告你");
+    this.pushHud(true);
+  }
+  private update17(dt: number) {
+    this.phoneCd = Math.max(0, this.phoneCd - dt);
+    if (this.phoneRingT >= 0) {
+      this.phoneRingT -= dt;
+      if (this.phoneRingT < 0) {
+        const ringPos = new THREE.Vector3(hxToWorld(26.5), 0, hzToWorld(24.5));
+        this.audio.stinger(0.5);
+        this.activeEnemy?.hearNoise(ringPos, 42, "decoy");
+        this.toast("玄关座机响了——她去玄关查了");
+        if (this.settings.subtitles) this.showSubtitle("玄关座机铃声");
+        this.pushHud(true);
+      }
+    }
+    // doll sentry squeak
+    const doll = this.dollPlaced;
+    if (doll) {
+      doll.cd = Math.max(0, doll.cd - dt);
+      doll.mesh.rotation.y += dt * 0.6;
+      const e = this.activeEnemy;
+      if (e && !e.downed && e.state !== "dormant" && doll.cd <= 0 && e.pos.distanceTo(doll.pos) < 9) {
+        doll.cd = 20;
+        this.audio.stinger(0.3); this.vibrate(50);
+        const dx = e.pos.x - this.player.pos.x, dz = e.pos.z - this.player.pos.z;
+        const dir = Math.abs(dx) > Math.abs(dz) ? (dx > 0 ? "东" : "西") : (dz > 0 ? "南" : "北");
+        this.toast(`布玩偶吱了一声——她在${dir}边 9 米内！`);
+        if (this.settings.subtitles) this.showSubtitle("玩偶吱声警告");
+        this.pushHud(true);
+      }
+    }
+    // sealed boards: she must smash through (rooted, loud, angry), then board breaks
+    const e = this.activeEnemy;
+    if (e && !e.downed && e.state !== "dormant") {
+      for (const sp of this.sealSpots) {
+        if (!sp.sealed) continue;
+        if (e.pos.distanceTo(sp.pos) < 2.2 && e.state !== "roam") {
+          sp.breakT += dt;
+          e.stun(0.35);
+          if (sp.breakT > 0.4 && sp.breakT - dt <= 0.4) {
+            this.audio.stinger(0.6); this.vibrate(70);
+            this.toast(`她在砸${sp.label}的木板——约 6 秒砸开，快跑！`);
+            if (this.settings.subtitles) this.showSubtitle("砸木板声");
+          }
+          if (sp.breakT >= 6) {
+            sp.sealed = false; sp.mesh.visible = false; sp.breakT = 0;
+            e.raiseAnger(1); this.audio.stinger(0.7);
+            this.toast(`${sp.label}的木板被她砸开了——她更生气了`);
+            this.pushHud(true);
+          }
+        } else if (sp.breakT > 0) sp.breakT = Math.max(0, sp.breakT - dt * 0.5);
+      }
+    }
+  }
   private portalInReach(): { label: string; to: { x: number; z: number }; lockedTool?: string } | null {
     for (const p of PORTALS) {
       const ends: [{ x: number; z: number }, { x: number; z: number }][] = [
@@ -2640,6 +2880,7 @@ export class Engine {
       return;
     }
     const camDir = this.player.camera.getWorldDirection(this.vCamDir);
+    if (this.interact17()) return;
     if (this.interact16()) return;
     if (this.interact15()) return;
     if (this.interact06()) return;
@@ -2992,6 +3233,7 @@ export class Engine {
       this.updateSewer(dt);
       this.updateMechanisms15(dt);
       this.update16(dt);
+      this.update17(dt);
       // v0.4 broken attic floor: fall to foyer, loud
       this.brokenFloorCd = Math.max(0, this.brokenFloorCd - dt);
       if (this.brokenFloorCd <= 0 && !this.hiding.active) {
@@ -3092,7 +3334,8 @@ export class Engine {
       const door = this.level.doorInReach(this.player.camera.position, camDir);
       const escP = this.escapeInReach();
       const portalP = this.portalInReach();
-      if (this.prompt16()) prompt = this.prompt16();
+      if (this.prompt17()) prompt = this.prompt17();
+      else if (this.prompt16()) prompt = this.prompt16();
       else if (this.prompt15()) prompt = this.prompt15();
       else if (this.carPrompt()) prompt = this.carPrompt();
       else if (escP) prompt = escP.ok ? escP.label : escP.need;
@@ -3296,7 +3539,7 @@ export class Engine {
       const c = i < this.quality.lights ? candidates[i] : undefined;
       if (c) {
         light.position.set(c.f.pos.x, c.f.pos.y - 0.18, c.f.pos.z);
-        light.intensity = 5.2 * c.mult; // v0.8 one weak light per room // tungsten lamps — dimmer than fluorescents
+        light.intensity = 5.2 * c.mult * (this.powerOn ? 1.55 : 1); // v0.17 fuse restores power // v0.8 one weak light per room // tungsten lamps — dimmer than fluorescents
         // light color tracks the panel so anomaly zones wash the room
         light.color.setRGB(c.f.base[0] * 0.53, c.f.base[1] * 0.53, c.f.base[2] * 0.54);
       } else {
@@ -3437,6 +3680,7 @@ export class Engine {
         (this.signalBattery ? " · 🔋信号电池" : "") +
         (this.signalT >= 0 ? ` · 📡信号${Math.ceil(this.signalT)}秒` : "") +
         this.compassHint() +
+        this.line17() +
         this.stagingLine() + this.routeChecklist() +
         (this.day > 1 ? ` · 📈第${this.day}天她更快听更远` : "") +
         (this.droppedTools.length ? ` · 🧲地上:${this.droppedTools.map((d) => TOOL_NAMES[d.tool]).join("、")}` : "") +
