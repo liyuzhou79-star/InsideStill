@@ -242,3 +242,11 @@ v0.4 开工前逐房研究 Granny Wiki（Granny's House 页 + Category:Rooms）�
 
 ### v0.8 模型加载定罪（真机反馈优先）
 除程序化外模型全失败：包内 witch/ghost-woman/cane-lady GLB 均在且本地解析完好；根因 WebView file:// fetch CORS（MainActivity 只 setAllowFileAccess）。修：setAllowFileAccessFromFileURLs+setAllowUniversalAccessFromFileURLs、gltf/preview 加载 android_asset 绝对路径重试、预览失败可见提示、游戏内回退程序化并记录 laowu-model-error。
+
+## v0.9-test 设计卡 — 模式与重玩（2026-12-21）
+对标（上网研究 escapegranny/wiki 难度页，学机制不抄文本/素材）：练习她不在家只剩环境危险；噩梦更暗+声音压迫；额外锁/更暗可叠加；难度阶梯改速度/锁数/倒地时长。
+- UI：设置页新增「模式」六选一网格（普通/练习/噩梦/计时/每日挑战/额外锁），整页滚动不溢出，选中态同难度按钮；HUD 顶栏显示模式名，计时模式显示倒计时变红警告。
+- 交互：选模式即重开一局（同难度/形象）；练习无敌人生成、陷阱破地板仍在；噩梦雾更浓曝光更低、她更快听更远、倒地更短；额外锁大门 4 道锁（多一道电锁需电池）；计时 12 分钟倒计时+每开一锁分段报时，超时判负；每日挑战按日期固定预设+正常难度，成绩按日期存。
+- 成就：本地成就（初逃/无被抓逃脱/噩梦逃脱/计时逃脱/每日完成/收藏家/纸条全读/放倒她3次），解锁弹 toast，CREDITS 页成就墙+统计（总局/逃脱/被抓天数/最快/各路线次数）。
+- 结局分支：大门/管道/棚屋三路线各有结局文案并记录路线次数；胜利页显示模式+用时+新成就。
+- 动效：沿用现有 toast/banner；成就解锁金色 toast；计时最后60秒字幕警告+心跳。
