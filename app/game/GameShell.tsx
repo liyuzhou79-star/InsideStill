@@ -35,6 +35,7 @@ const INITIAL_HUD: HudState = {
   notes: "0/6",
   trappedLeft: 0,
   esp: null,
+  esp2: null,
   floor: "上层",
   subtitle: null,
   breath: 1,
@@ -59,7 +60,7 @@ function loadSound(): SoundSettings {
   return DEFAULT_SOUND;
 }
 
-export const APP_VERSION = "0.14-test";
+export const APP_VERSION = "0.15-test";
 const SAVE_KEYS_PREFIX = "laowu-";
 function collectSave(): string {
   const data: Record<string, string> = {};
@@ -95,6 +96,7 @@ const TUTORIAL_STEPS: [string, string][] = [
   ["躲起来", "衣柜和床底能躲，后院高草丛潜行蹲入也能躲。被她看见躲进去会被拖出来；躲时按潜行屏息，憋不住喘气会暴露。"],
   ["开锁与工具", "一次只能拿一件工具。武器只能放倒她一阵子，她会爬起来——趁她倒地赶紧搜。"],
   ["被抓不结束", "被抓就过一天，醒来继续，已开的锁保留。第五天被抓才是真失败。戴耳机，听她的哼唱方位。"],
+  ["机关与求救", "她进桑拿房时在门外加热能热晕她；门厅铃铛能引她来；花瓶别碰倒。秘密区找信号电池，带去阁楼信号灯守 20 秒也能获救。"],
 ];
 
 /** banner subtitle per objective phase (objective text before the dash) */
@@ -362,6 +364,12 @@ export default function GameShell() {
             </div>
           )}
 
+          {hud.esp2 && (
+            <svg className="pointer-events-none absolute inset-0 z-20 h-full w-full" viewBox="0 0 100 100" preserveAspectRatio="none">
+              <line x1={50} y1={0} x2={hud.esp2.x} y2={hud.esp2.y} stroke="#2a7fff" strokeWidth={0.35} />
+              <circle cx={hud.esp2.x} cy={hud.esp2.y} r={1.1} fill="none" stroke="#2a7fff" strokeWidth={0.35} />
+            </svg>
+          )}
           {/* objective — bright + glowing so new players actually see it */}
           <div className="font-elite absolute left-5 top-4 text-sm tracking-[0.25em] text-amber-50/95 [text-shadow:0_0_14px_rgba(255,225,150,0.5)]">
             {hud.objective} · {hud.mode}模式 · 她：{hud.mood} · {hud.floor} · 第 {hud.day} 天 · 预设 {hud.preset}/5 · {hud.difficulty} · 纸条 {hud.notes} · 🔦{Math.round(hud.battery * 100)}% · ⏱{hud.timer} · {hud.fps}帧 · 画质{hud.quality}
@@ -675,7 +683,7 @@ export default function GameShell() {
                 <button className="flex w-full items-center justify-between px-5 py-3 text-left hover:bg-white/5"
                   onClick={() => {
                     const sm = saveSummary();
-                    const text = `老屋惊魂 v${APP_VERSION} 日志\n总局 ${sm.runs} 逃脱 ${sm.escapes} 成就 ${sm.ach}/8 收藏 ${sm.col}/8\n难度 ${difficulty} 模式 ${mode} 形象 ${enemyLook} 画质 ${quality}\n`;
+                    const text = `老屋惊魂 v${APP_VERSION} 日志\n总局 ${sm.runs} 逃脱 ${sm.escapes} 成就 ${sm.ach}/14 收藏 ${sm.col}/8\n难度 ${difficulty} 模式 ${mode} 形象 ${enemyLook} 画质 ${quality}\n`;
                     const a = document.createElement("a");
                     a.href = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
                     a.download = "laowu-log.txt"; a.click(); URL.revokeObjectURL(a.href);
@@ -1281,6 +1289,12 @@ function TouchControls({
             冰冻
           </button>
           <button
+            className="font-elite rounded border border-amber-100/30 bg-black/30 px-4 py-3 text-[11px] tracking-[0.2em] text-amber-100/70"
+            onPointerDown={() => engineRef.current?.touchFood()}
+          >
+            罐头
+          </button>
+          <button
             className={`font-elite rounded border px-4 py-3 text-[11px] tracking-[0.2em] ${
               sneaking
                 ? "border-amber-100/70 bg-amber-100/25 text-amber-100"
@@ -1446,6 +1460,9 @@ const ACH_LIST: [string, string, string][] = [
   ["nightmare-escape", "噩梦生还", "噩梦逃出"], ["timed-escape", "争分夺秒", "计时逃出"],
   ["daily-done", "今日功课", "完成每日挑战"], ["collector", "收藏家", "集齐8件收藏"],
   ["notes-all", "读完纸条", "读完所有纸条"], ["knock3", "别惹我", "一局放倒她3次"],
+  ["car-escape", "开车走人", "修车开出去"], ["sewer-escape", "钻管而逃", "下水道逃出"],
+  ["quiet-hunter", "以静制动", "麻醉弩放倒她"], ["sauna-trap", "蒸个桑拿", "桑拿加热放倒她"],
+  ["signal-escape", "信号求救", "阁楼信号获救"], ["map-complete", "拼齐地图", "集齐3片碎片"],
 ];
 function GalleryBlock() {
   let found: string[] = [];
@@ -1485,7 +1502,7 @@ function GalleryBlock() {
       <p className="mt-3 text-center leading-6 text-amber-100/50">
         统计：总局 {st.runs ?? 0} · 逃脱 {st.escapes ?? 0} · 失败 {st.failures ?? 0} · 被抓 {st.catches ?? 0} 次
         {st.fastest ? ` · 最快 ${Math.floor(st.fastest / 60)}:${String(st.fastest % 60).padStart(2, "0")}` : ""}
-        <br />路线：大门 {st["route-front"] ?? 0} · 管道 {st["route-pipe"] ?? 0} · 棚屋 {st["route-shed"] ?? 0} · 修车 {st["route-car"] ?? 0} · 下水道 {st["route-sewer"] ?? 0}
+        <br />路线：大门 {st["route-front"] ?? 0} · 管道 {st["route-pipe"] ?? 0} · 棚屋 {st["route-shed"] ?? 0} · 修车 {st["route-car"] ?? 0} · 下水道 {st["route-sewer"] ?? 0} · 信号 {st["route-signal"] ?? 0}
       </p>
     </div>
   );

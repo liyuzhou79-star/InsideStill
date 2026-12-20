@@ -53,6 +53,8 @@ export interface HudState {
   trappedLeft: number;
   /** v0.3 ESP antenna line target (percent coords) */
   esp: { x: number; y: number } | null;
+  /** v0.15 spider blue ESP antenna */
+  esp2: { x: number; y: number } | null;
   /** v0.4 current floor name */
   floor: string;
   /** v0.5 sound subtitle line (null = none) */
@@ -105,6 +107,9 @@ export const ACHIEVEMENTS = [
   { id: "car-escape", name: "开车走人", desc: "修好地下车库的车开出去" },
   { id: "sewer-escape", name: "钻管而逃", desc: "从下水道管道逃出" },
   { id: "quiet-hunter", name: "以静制动", desc: "用麻醉弩放倒她" },
+  { id: "sauna-trap", name: "蒸个桑拿", desc: "用桑拿房加热放倒她" },
+  { id: "signal-escape", name: "信号求救", desc: "阁楼信号灯引来救援" },
+  { id: "map-complete", name: "拼齐地图", desc: "集齐 3 片地图碎片" },
 ] as const;
 
 /** v0.3 difficulty tiers — hardest keeps the user's fly-fast chase ratio. */
@@ -205,6 +210,12 @@ export class Engine {
   private spider: { group: THREE.Group; legs: THREE.Object3D[]; pos: THREE.Vector3; wp: number; chase: boolean; t: number } | null = null;
   private sewerHintShown = false;
   private grassHintShown = false;
+  /** v0.15 mechanisms */
+  private saunaCd = 0; private bellCd = 0;
+  private vases: { pos: THREE.Vector3; mesh: THREE.Group; fallen: boolean }[] = [];
+  private pickups15: { kind: string; name: string; pos: THREE.Vector3; mesh: THREE.Object3D; taken: boolean }[] = [];
+  private mapFrags = 0; private cans = 0; private signalBattery = false;
+  private signalT = -1; private foodBoostT = 0; private steam: THREE.Mesh | null = null;
   static readonly CAR_PARTS = ["gasoline", "spark-plug", "car-key"] as const;
   static readonly GRASS_PATCHES: [number, number, number][] = [[2.5, 64, 2.3], [17, 58, 2.1], [12, 69, 2.2]];
   /** v0.7 light sabotage + barricade */
@@ -393,6 +404,7 @@ export class Engine {
     this.buildYard();
     this.buildItems06();
     this.buildSewer();
+    this.buildMechanisms15();
 
     this.weapons = new Weapons(this.level, this.player);
     this.weapons.addTo(this.scene);
@@ -694,6 +706,7 @@ export class Engine {
       if (e.code === "KeyH") this.useBandage();
       if (e.code === "KeyR") this.useSpray();
       if (e.code === "KeyT") this.placeFreeze();
+      if (e.code === "KeyV") this.eatCan();
       if (e.code === "KeyF") this.audio.click();
       if (e.code === "Digit1" || e.code === "Digit2" || e.code === "Digit3" || e.code === "Digit4" || e.code === "Digit5") {
         if (this.weapons.selectSlot(Number(e.code.slice(-1)) - 1)) this.pushHud(true);
@@ -813,6 +826,12 @@ export class Engine {
   touchBandage() { if (this.state === "playing") this.useBandage(); }
   touchSpray() { if (this.state === "playing" && !this.hiding.active) this.useSpray(); }
   touchFreeze() { if (this.state === "playing" && !this.hiding.active) this.placeFreeze(); }
+  touchFood() { if (this.state === "playing" && !this.hiding.active) this.eatCan(); }
+  private eatCan() {
+    if (this.cans <= 0) { this.toast("没有罐头——厨房和储藏室找找"); return; }
+    this.cans--; this.player.stamina = 1; this.foodBoostT = 20;
+    this.audio.pickup(); this.toast("吃了罐头——体力回满，20 秒脚步更轻快（腿伤还得绷带）"); this.pushHud(true);
+  }
   private useSpray() {
     if (this.sprays <= 0) { this.toast("没有防狼喷雾——屋里找找"); return; }
     this.sprays--;
@@ -1028,6 +1047,8 @@ export class Engine {
     }
     this.wakeDelayT = Engine.FIRST_SPAWN_DELAY;
     for (const t of this.traps) { t.armed = true; t.group.visible = true; }
+    for (const v of this.vases) { v.fallen = false; v.mesh.rotation.z = 0; v.mesh.position.y = 0; }
+    this.signalT = -1;
     this.player.trappedT = 0;
     this.player.battery = Math.max(this.player.battery, 0.5);
     this.setState("playing");
@@ -1257,7 +1278,7 @@ export class Engine {
   cheatGiveAll() {
     for (const t of ["brass-key", "bolt-cutters", "crowbar", ...Engine.CAR_PARTS]) this.tools.add(t);
     for (const id of WEAPON_SLOTS) this.weapons.give(id);
-    this.weapons.addAmmo(99); this.weapons.addPool("darts", 9); this.weapons.addPool("shells", 9); this.sprays += 3; this.freezeTraps += 3;
+    this.weapons.addAmmo(99); this.weapons.addPool("darts", 9); this.weapons.addPool("shells", 9); this.sprays += 3; this.freezeTraps += 3; this.cans += 3; this.signalBattery = true;
     this.player.battery = 1;
     this.toast("作弊：全部工具+武器+子弹到手");
     this.pushHud(true);
@@ -1269,6 +1290,12 @@ export class Engine {
   cheatKnockDown() {
     if (this.activeEnemy && !this.activeEnemy.downed) this.activeEnemy.knockDown(60);
     else this.toast("她还没出动");
+  }
+  private esp2ScreenPos(): { x: number; y: number } | null {
+    if (!this.cheatCfg.espLine || !this.spider || this.mode.id === "practice") return null;
+    const v = this.vA.copy(this.spider.pos).setY(0.8).project(this.player.camera);
+    if (v.z > 1) return null;
+    return { x: Math.max(0, Math.min(100, (v.x * 0.5 + 0.5) * 100)), y: Math.max(0, Math.min(100, (-v.y * 0.5 + 0.5) * 100)) };
   }
   private espScreenPos(): { x: number; y: number } | null {
     if (!this.cheatCfg.espLine || !this.activeEnemy || this.activeEnemy.state === "dormant") return null;
@@ -2203,6 +2230,154 @@ export class Engine {
     }
   }
 
+
+  /* ---------------- v0.15 mechanisms & signal rescue ---------------- */
+  private buildMechanisms15() {
+    const vaseMat = new THREE.MeshStandardMaterial({ color: 0x8a9a8c, roughness: 0.35 });
+    const vaseSpots: [number, number][] = [[20.6,19.6],[44.6,19.6],[26.6,22.6],[75.6,12.6],[94.6,12.6],[127.6,5.6]];
+    for (const [hx, hz] of vaseSpots) {
+      const g = new THREE.Group();
+      const body = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.16, 0.55, 12), vaseMat);
+      body.position.y = 0.28; body.castShadow = true; g.add(body);
+      const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.09, 0.22, 10), vaseMat);
+      neck.position.y = 0.66; g.add(neck);
+      const pos = new THREE.Vector3(hxToWorld(hx), 0, hzToWorld(hz));
+      g.position.copy(pos); this.scene.add(g);
+      this.vases.push({ pos, mesh: g, fallen: false });
+    }
+    // sauna heater switch (outside east wall), bell, signal lamp visuals
+    const mkBox = (hx: number, y: number, hz: number, w: number, h: number, d: number, color: number, emissive = 0) => {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d),
+        new THREE.MeshStandardMaterial({ color, roughness: 0.6, emissive, emissiveIntensity: emissive ? 0.8 : 0 }));
+      m.position.set(hxToWorld(hx), y, hzToWorld(hz)); m.castShadow = true; this.scene.add(m); return m;
+    };
+    mkBox(110.4, 1.2, 41.5, 0.25, 0.5, 0.4, 0x7a2e22, 0x330d08); // sauna switch
+    mkBox(26.5, 1.7, 42.4, 0.35, 0.45, 0.2, 0xb08a3a, 0x332200); // foyer bell
+    mkBox(138.5, 1.1, 17.5, 0.55, 0.8, 0.55, 0x2c3438, 0x0a2a33); // attic signal lamp
+    const steam = new THREE.Mesh(new THREE.BoxGeometry(11, 2.2, 9),
+      new THREE.MeshBasicMaterial({ color: 0xdfe8e4, transparent: true, opacity: 0, depthWrite: false }));
+    steam.position.set(hxToWorld(102.5), 1.2, hzToWorld(41.5)); this.scene.add(steam); this.steam = steam;
+    const defs: { kind: string; name: string; x: number; y: number; z: number; color: number }[] = [
+      { kind: "map", name: "地图碎片", x: 89.5, y: 0.9, z: 21.5, color: 0xe8dcc0 },
+      { kind: "map", name: "地图碎片", x: 102.5, y: 0.9, z: 55.5, color: 0xe8dcc0 },
+      { kind: "map", name: "地图碎片", x: 147.5, y: 0.9, z: 87.5, color: 0xe8dcc0 },
+      { kind: "can", name: "罐头", x: 15.5, y: 0.9, z: 1.5, color: 0xb8542e },
+      { kind: "can", name: "罐头", x: 58.5, y: 0.9, z: 13.5, color: 0xb8542e },
+      { kind: "can", name: "罐头", x: 24.5, y: 0.9, z: 53.5, color: 0xb8542e },
+      { kind: "signal-battery", name: "信号电池", x: 137.5, y: 0.9, z: 49.5, color: 0x3aa655 },
+    ];
+    for (const d of defs) {
+      const mesh = new THREE.Mesh(
+        d.kind === "map" ? new THREE.PlaneGeometry(0.42, 0.32) : new THREE.CylinderGeometry(0.13, 0.13, 0.3, 12),
+        new THREE.MeshStandardMaterial({ color: d.color, roughness: 0.5, emissive: d.color, emissiveIntensity: 0.18, side: THREE.DoubleSide }));
+      const pos = new THREE.Vector3(hxToWorld(d.x), d.y, hzToWorld(d.z));
+      mesh.position.copy(pos); mesh.rotation.set(-0.6, 0.4, 0); mesh.castShadow = true;
+      this.scene.add(mesh);
+      this.pickups15.push({ kind: d.kind, name: d.name, pos, mesh, taken: false });
+    }
+  }
+  private near15(hx: number, hz: number, r = 1.9) {
+    return Math.hypot(hxToWorld(hx) - this.player.pos.x, hzToWorld(hz) - this.player.pos.z) < r;
+  }
+  private enemyInSauna() {
+    const e = this.activeEnemy; if (!e || e.downed || e.state === "dormant") return false;
+    const hx = e.pos.x - (2 - 95), hz = e.pos.z - (10 - 95);
+    return hx >= 96 && hx <= 110 && hz >= 36 && hz <= 48;
+  }
+  private prompt15(): string | null {
+    for (const p of this.pickups15) if (!p.taken && p.pos.distanceTo(this.player.pos) < 1.8) return `捡${p.name}`;
+    if (this.near15(110.4, 41.5)) return this.saunaCd > 0 ? `桑拿加热冷却 ${Math.ceil(this.saunaCd)} 秒` : "加热桑拿房（她在里面才有效）";
+    if (this.near15(26.5, 42.4)) return this.bellCd > 0 ? `铃铛冷却 ${Math.ceil(this.bellCd)} 秒` : "摇门厅铃铛引她来";
+    if (this.near15(138.5, 17.5, 2.2)) return this.signalT >= 0 ? `信号发送中 ${Math.ceil(this.signalT)} 秒——守在阁楼` : this.signalBattery ? "装信号电池启动信号灯" : "信号灯没电——需要信号电池（秘密区）";
+    return null;
+  }
+  private interact15(): boolean {
+    for (const p of this.pickups15) {
+      if (!p.taken && p.pos.distanceTo(this.player.pos) < 1.8) {
+        p.taken = true; p.mesh.visible = false; this.audio.pickup();
+        if (p.kind === "map") { this.mapFrags++; this.toast(`地图碎片 ${this.mapFrags}/3${this.mapFrags >= 3 ? "——拼齐了！HUD 显示她的大致方位" : ""}`); if (this.mapFrags >= 3) this.unlockAchievement("map-complete"); }
+        else if (p.kind === "can") { this.cans++; this.toast(`拿到罐头（${this.cans}）——按 V 吃，恢复体力`); }
+        else { this.signalBattery = true; this.toast("拿到信号电池——带去阁楼特殊间的信号灯"); }
+        this.pushHud(true); return true;
+      }
+    }
+    if (this.near15(110.4, 41.5)) {
+      if (this.saunaCd > 0) { this.toast(`桑拿还在冷却 ${Math.ceil(this.saunaCd)} 秒`); return true; }
+      const playerHx = this.player.pos.x - (2 - 95), playerHz = this.player.pos.z - (10 - 95);
+      if (playerHx >= 96 && playerHx <= 110 && playerHz >= 36 && playerHz <= 48) { this.toast("你还在桑拿房里——先出去再加热！"); return true; }
+      if (!this.enemyInSauna()) { this.toast("桑拿房里没人——等她进去再加热，别浪费"); this.audio.click(); return true; }
+      this.saunaCd = 90;
+      this.activeEnemy!.knockDown(60); this.activeEnemy!.raiseAnger(1);
+      this.audio.stinger(0.6); this.vibrate(80);
+      this.toast("蒸汽喷涌——她在桑拿房里热晕了，约 60 秒！");
+      this.unlockAchievement("sauna-trap"); this.pushHud(true); return true;
+    }
+    if (this.near15(26.5, 42.4)) {
+      if (this.bellCd > 0) { this.toast(`铃铛冷却 ${Math.ceil(this.bellCd)} 秒`); return true; }
+      this.bellCd = 30; this.audio.click(); this.audio.stinger(0.35);
+      this.activeEnemy?.hearNoise(new THREE.Vector3(hxToWorld(26.5), 0, hzToWorld(42.4)), 40, "decoy");
+      this.toast("铃声大作——她会来门厅查，快躲开！");
+      if (this.settings.subtitles) this.showSubtitle("门厅铃铛响了");
+      this.pushHud(true); return true;
+    }
+    if (this.near15(138.5, 17.5, 2.2)) {
+      if (this.signalT >= 0) { this.toast(`信号发送中，还剩 ${Math.ceil(this.signalT)} 秒——守在阁楼别走远`); return true; }
+      if (!this.signalBattery) { this.toast("信号灯没电——信号电池在秘密区隐藏柜间"); this.audio.click(); return true; }
+      this.signalBattery = false; this.signalT = 20;
+      this.audio.stinger(0.5);
+      this.toast("信号灯亮了——守在阁楼 20 秒，信号声会引她来！");
+      this.activeEnemy?.hearNoise(this.player.pos.clone(), 30);
+      this.pushHud(true); return true;
+    }
+    return false;
+  }
+  private compassHint(): string {
+    if (this.mapFrags < 3) return "";
+    const e = this.activeEnemy;
+    if (!e || e.downed || e.state === "dormant" || e.state === "chase") return " · 🗺她：—";
+    const dx = e.pos.x - this.player.pos.x, dz = e.pos.z - this.player.pos.z;
+    const d = Math.hypot(dx, dz);
+    const dir = Math.abs(dx) > Math.abs(dz) ? (dx > 0 ? "东" : "西") : (dz > 0 ? "南" : "北");
+    const band = d < 10 ? "很近" : d < 22 ? "不远" : "远";
+    return ` · 🗺她在${dir}边·${band}`;
+  }
+  private updateMechanisms15(dt: number) {
+    this.saunaCd = Math.max(0, this.saunaCd - dt);
+    this.bellCd = Math.max(0, this.bellCd - dt);
+    if (this.steam) {
+      const m = this.steam.material as THREE.MeshBasicMaterial;
+      m.opacity += ((this.saunaCd > 82 ? 0.32 : 0) - m.opacity) * Math.min(1, dt * 2);
+    }
+    if (this.foodBoostT > 0) {
+      this.foodBoostT -= dt;
+      this.player.stamina = Math.min(1, this.player.stamina + dt * 0.25);
+    }
+    // vases: non-sneaking brush = crash noise
+    if (!this.hiding.active && !this.player.sneaking && this.player.speed > 0.6) {
+      for (const v of this.vases) {
+        if (!v.fallen && Math.hypot(v.pos.x - this.player.pos.x, v.pos.z - this.player.pos.z) < 0.55) {
+          v.fallen = true; v.mesh.rotation.z = Math.PI / 2.2; v.mesh.position.y = -0.15;
+          this.audio.click(); this.audio.stinger(0.4);
+          this.activeEnemy?.hearNoise(this.player.pos.clone(), 18);
+          this.toast("碰倒花瓶了——碎响引她注意，潜行能避开");
+          this.pushHud(true);
+        }
+      }
+    }
+    // signal rescue: stay in attic zone, leaving pauses
+    if (this.signalT >= 0) {
+      const zone = this.level.zoneOfWorld(this.player.pos.x, this.player.pos.z);
+      if (zone === "attic") {
+        const before = Math.ceil(this.signalT);
+        this.signalT -= dt;
+        if (Math.ceil(this.signalT) !== before && Math.ceil(this.signalT) % 5 === 0) {
+          this.activeEnemy?.hearNoise(new THREE.Vector3(hxToWorld(138.5), 0, hzToWorld(17.5)), 26);
+          if (this.settings.subtitles) this.showSubtitle(`信号发送中 ${Math.ceil(this.signalT)} 秒`);
+        }
+        if (this.signalT <= 0) { this.signalT = -1; this.winEscape("你获救了——信号求救"); }
+      }
+    }
+  }
   private portalInReach(): { label: string; to: { x: number; z: number }; lockedTool?: string } | null {
     for (const p of PORTALS) {
       const ends: [{ x: number; z: number }, { x: number; z: number }][] = [
@@ -2244,9 +2419,10 @@ export class Engine {
 
   private winEscape(how: string) {
     const secs = Math.floor(this.elapsed - this.startedAt);
-    const route = how.includes("下水道") ? "sewer" : how.includes("修车") ? "car" : how.includes("管道") ? "pipe" : how.includes("棚屋") ? "shed" : "front";
+    const route = how.includes("信号") ? "signal" : how.includes("下水道") ? "sewer" : how.includes("修车") ? "car" : how.includes("管道") ? "pipe" : how.includes("棚屋") ? "shed" : "front";
     how += route === "car" ? "。车灯撕开雨幕，老屋在后视镜里越来越小。"
       : route === "sewer" ? "。你钻进管道，污水声在身后远去，蜘蛛的腿敲在石壁上。" : route === "pipe" ? "。你从管道爬进夜里，身后老屋的灯一盏盏熄了。"
+      : route === "signal" ? "。信号灯在阁楼窗外一闪一闪，远处传来车声——有人看见了。"
       : route === "shed" ? "。棚屋侧门在身后合上，院子里的风把雨吹斜了。"
       : "。大门在身后关上，门厅的吊灯晃了很久。";
     this.recordRunEnd(true, route);
@@ -2276,6 +2452,7 @@ export class Engine {
       return;
     }
     const camDir = this.player.camera.getWorldDirection(this.vCamDir);
+    if (this.interact15()) return;
     if (this.interact06()) return;
     // v0.3 story note first (small target), then doors, then items/hiding.
     const note = this.noteInReach(camDir);
@@ -2606,6 +2783,7 @@ export class Engine {
       this.level.updateDoors(dt);
       this.updateTrapsCreaksStone(dt);
       this.updateSewer(dt);
+      this.updateMechanisms15(dt);
       // v0.4 broken attic floor: fall to foyer, loud
       this.brokenFloorCd = Math.max(0, this.brokenFloorCd - dt);
       if (this.brokenFloorCd <= 0 && !this.hiding.active) {
@@ -2706,7 +2884,8 @@ export class Engine {
       const door = this.level.doorInReach(this.player.camera.position, camDir);
       const escP = this.escapeInReach();
       const portalP = this.portalInReach();
-      if (this.carPrompt()) prompt = this.carPrompt();
+      if (this.prompt15()) prompt = this.prompt15();
+      else if (this.carPrompt()) prompt = this.carPrompt();
       else if (escP) prompt = escP.ok ? escP.label : escP.need;
       else if (this.prompt06()) prompt = this.prompt06();
       else if (portalP) prompt = portalP.label;
@@ -3039,11 +3218,16 @@ export class Engine {
       notes: `${this.notesFound}/${this.notes.length}`,
       trappedLeft: Math.ceil(this.player.trappedT),
       esp: this.espScreenPos(),
+      esp2: this.esp2ScreenPos(),
       floor: `${ZONE_NAMES[this.level.zoneOfWorld(this.player.pos.x, this.player.pos.z)] ?? "地面层"}·${this.level.roomNameAtWorld(this.player.pos.x, this.player.pos.z)}${this.player.elevated ? "·夹层" : ""}`,
       subtitle: this.settings.subtitles ? this.subtitleText : null,
       breath: this.breath,
       breathHold: !!this.hiding.active && this.player.sneaking,
       pack: `⏰闹钟${this.clocks}[Q] · 🩹绷带${this.bandages}[H] · 🌶喷雾${this.sprays}[R] · 🧊冰冻${this.freezeTraps}[T] · 收藏${this.collectionsFound.size}/8 · 🚗修车${this.carInstalled.size}/3` +
+        ` · 🗺地图${this.mapFrags}/3 · 🥫罐头${this.cans}[V]` +
+        (this.signalBattery ? " · 🔋信号电池" : "") +
+        (this.signalT >= 0 ? ` · 📡信号${Math.ceil(this.signalT)}秒` : "") +
+        this.compassHint() +
         (this.inGrass ? " · 🌿草丛隐蔽" : "") +
         (this.player.injured ? " · ⚠腿受伤" : "") +
         [...this.tools].filter((t) => this.durability[t] !== undefined)
@@ -3096,6 +3280,7 @@ export class Engine {
       this.unlockAchievement("first-escape");
       if (route === "car") this.unlockAchievement("car-escape");
       if (route === "sewer") this.unlockAchievement("sewer-escape");
+      if (route === "signal") this.unlockAchievement("signal-escape");
       if (this.catches === 0 && this.mode.id !== "practice") this.unlockAchievement("no-catch");
       if (this.mode.id === "nightmare") this.unlockAchievement("nightmare-escape");
       if (this.mode.id === "timed") this.unlockAchievement("timed-escape");
