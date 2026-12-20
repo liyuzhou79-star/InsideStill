@@ -122,6 +122,9 @@ export const ACHIEVEMENTS = [
   { id: "fireplace-smoke", name: "壁炉烟雾", desc: "点壁炉用烟雾呛退她" },
   { id: "tripwire", name: "绊她一跤", desc: "布绊绳把她绊倒" },
   { id: "salt-line", name: "盐线", desc: "撒盐线拦住她" },
+  { id: "boiler-steam", name: "锅炉蒸汽", desc: "锅炉满压喷蒸汽放倒她" },
+  { id: "piano-calm", name: "钢琴安抚", desc: "弹钢琴让她怒气降一阶" },
+  { id: "pigeon-post", name: "信鸽报信", desc: "放鸽子在玄关引开她" },
 ] as const;
 
 /** v0.3 difficulty tiers — hardest keeps the user's fly-fast chase ratio. */
@@ -261,6 +264,13 @@ export class Engine {
   private salt=0; private saltLine:{pos:THREE.Vector3;mesh:THREE.Mesh}|null=null;
   private skylightOpen=false; private fogClueDay=0; private chimeCd=0;
   private pickups20: { kind:string; name:string; pos:THREE.Vector3; mesh:THREE.Object3D; taken:boolean }[]=[];
+  /** v0.21 mechanisms: boiler/shower/piano/candle/pigeon/sheet/cheese-mouse */
+  private coal=0; private boilerPressure=0;
+  private showerT=0; private showerCd=0; private showerPulse=0;
+  private pianoCd=0; private candles=0; private candleT=0; private candleMesh: THREE.Mesh|null=null;
+  private pigeonUsed=false; private pigeonT=-1;
+  private sheetT=0; private hasCheese=false; private mouseT=-1;
+  private pickups21: { kind:string; name:string; pos:THREE.Vector3; mesh:THREE.Object3D; taken:boolean }[]=[];
   private knockdownsToday = 0;
   private dropCd = 0;
   private searchChannel: { drawer: { pos: THREE.Vector3; loot: string; searched: boolean; mesh: THREE.Mesh }; t: number; total: number } | null = null;
@@ -458,6 +468,7 @@ export class Engine {
     this.build18();
     this.build19();
     this.build20();
+    this.build21();
 
     this.weapons = new Weapons(this.level, this.player);
     this.weapons.addTo(this.scene);
@@ -1115,7 +1126,7 @@ export class Engine {
     for (const v of this.vases) { v.fallen = false; v.mesh.rotation.z = 0; v.mesh.position.y = 0; }
     this.signalT = -1;
     this.gramBroken=false; this.gramT=0; this.gasUsed=false; this.gasT=0; this.wellT=-1;
-    this.washerBroken=false; this.washerT=0; this.clockT=-1; this.freezerT=0; this.smokeT=0; this.recorderT=-1;
+    this.washerBroken=false; this.washerT=0; this.clockT=-1; this.freezerT=0; this.smokeT=0; this.recorderT=-1; this.showerT=0; this.candleT=0; this.pigeonUsed=false; this.pigeonT=-1; this.sheetT=0; this.mouseT=-1;
     this.player.trappedT = 0;
     this.player.battery = Math.max(this.player.battery, 0.5);
     this.setState("playing");
@@ -1345,7 +1356,7 @@ export class Engine {
   cheatGiveAll() {
     for (const t of ["brass-key", "bolt-cutters", "crowbar", ...Engine.CAR_PARTS]) this.tools.add(t);
     for (const id of WEAPON_SLOTS) this.weapons.give(id);
-    this.weapons.addAmmo(99); this.weapons.addPool("darts", 9); this.weapons.addPool("shells", 9); this.hasRope=true; this.hasCrank=true; this.hasLamp=true; this.lampOil=300; this.skeletonKeys+=1; this.adrenaline+=2; this.sprays += 3; this.freezeTraps += 3; this.cans += 3; this.signalBattery = true; this.matches+=3; this.hasTrip=true; this.hasRecorder=true; this.salt+=3; this.flour+=2;
+    this.weapons.addAmmo(99); this.weapons.addPool("darts", 9); this.weapons.addPool("shells", 9); this.hasRope=true; this.hasCrank=true; this.hasLamp=true; this.lampOil=300; this.skeletonKeys+=1; this.adrenaline+=2; this.sprays += 3; this.freezeTraps += 3; this.cans += 3; this.signalBattery = true; this.matches+=3; this.hasTrip=true; this.hasRecorder=true; this.salt+=3; this.flour+=2; this.coal+=3; this.candles+=2; this.hasCheese=true;
     this.player.battery = 1;
     this.toast("作弊：全部工具+武器+子弹到手");
     this.pushHud(true);
@@ -3264,6 +3275,148 @@ export class Engine {
         if(this.settings.subtitles)this.showSubtitle("阁楼风铃声——她上阁楼了");
         this.toast("阁楼风铃响了——她上阁楼了，躲好");this.pushHud(true);} }
   }
+
+  /* ---------------- v0.21 mechanisms (own geometry/names) ---------------- */
+  private build21(){
+    const mk=(hx:number,y:number,hz:number,geo:THREE.BufferGeometry,color:number,em=0.16)=>{
+      const m=new THREE.Mesh(geo,new THREE.MeshStandardMaterial({color,roughness:0.65,emissive:color,emissiveIntensity:em}));
+      m.position.set(hxToWorld(hx),y,hzToWorld(hz)); m.castShadow=true; this.scene.add(m); return m; };
+    const defs:{kind:string;name:string;x:number;y:number;z:number;color:number;geo:THREE.BufferGeometry}[]=[
+      {kind:"coal",name:"煤块",x:72.5,y:0.6,z:38.5,color:0x1c1e22,geo:new THREE.DodecahedronGeometry(0.28)},
+      {kind:"coal",name:"煤块",x:88.5,y:0.6,z:60.5,color:0x1c1e22,geo:new THREE.DodecahedronGeometry(0.28)},
+      {kind:"coal",name:"煤块",x:24.5,y:0.6,z:54.5,color:0x1c1e22,geo:new THREE.DodecahedronGeometry(0.28)},
+      {kind:"candle",name:"香薰蜡烛",x:54.5,y:0.85,z:24.5,color:0xf3d9a4,geo:new THREE.CylinderGeometry(0.13,0.15,0.4,12)},
+      {kind:"candle",name:"香薰蜡烛",x:55.5,y:0.85,z:2.5,color:0xf3d9a4,geo:new THREE.CylinderGeometry(0.13,0.15,0.4,12)},
+      {kind:"cheese",name:"奶酪",x:20.5,y:0.85,z:5.5,color:0xf2c94c,geo:new THREE.CylinderGeometry(0.3,0.3,0.22,3)},
+    ];
+    for(const d of defs){ const mesh=mk(d.x,d.y,d.z,d.geo,d.color);
+      this.pickups21.push({kind:d.kind,name:d.name,pos:mesh.position.clone(),mesh,taken:false}); }
+    mk(75.5,0.9,44.5,new THREE.CylinderGeometry(0.85,0.95,1.8,16),0x4a3a32,0.06); // basement boiler
+    mk(75.5,2.1,44.5,new THREE.CylinderGeometry(0.22,0.22,0.7,10),0x6e5a4a,0.08);
+    mk(46.5,1.9,16.5,new THREE.CylinderGeometry(0.3,0.42,0.18,14),0xb8c4cc,0.14); // shower head
+    mk(46.5,0.5,16.5,new THREE.BoxGeometry(1.2,1.0,0.14),0xdfe9ea,0.08);
+    mk(6.5,0.65,40.5,new THREE.BoxGeometry(2.4,1.1,1.1),0x2a2320,0.05); // living piano
+    mk(6.5,0.95,39.9,new THREE.BoxGeometry(2.0,0.1,0.4),0xf0ead8,0.18);
+    this.candleMesh=mk(52.5,1.0,30.5,new THREE.CylinderGeometry(0.16,0.2,0.55,12),0xffc46b,0.08); // nursery candle stand
+    mk(148.5,1.0,8.5,new THREE.BoxGeometry(1.1,1.2,0.9),0x8a6f4d,0.08); // attic pigeon cage
+    mk(148.5,1.15,8.5,new THREE.SphereGeometry(0.24,12,10),0xd8dde2,0.2);
+    mk(5.5,1.25,68.5,new THREE.BoxGeometry(2.6,1.9,0.07),0xe8e2d4,0.1); // backyard sheet on line
+    mk(57.5,0.35,16.5,new THREE.CircleGeometry(0.34,14),0x14100c,0.02); // storage mouse hole
+  }
+  private line21():string{ const b:string[]=[];
+    if(this.coal)b.push(`⚫煤${this.coal}`);
+    if(this.boilerPressure)b.push(`♨锅炉压${this.boilerPressure}/3`);
+    if(this.showerT>0)b.push(`🚿淋浴${Math.ceil(this.showerT)}秒`);
+    if(this.pianoCd>0)b.push(`🎹钢琴冷却${Math.ceil(this.pianoCd)}秒`);
+    if(this.candles)b.push(`🕯蜡烛${this.candles}`);
+    if(this.candleT>0)b.push(`🕯烛光${Math.ceil(this.candleT)}秒`);
+    if(this.pigeonT>=0)b.push(`🕊鸽子${Math.ceil(this.pigeonT)}秒`);
+    if(this.sheetT>0)b.push(`🧺床单躲藏${Math.ceil(this.sheetT)}秒`);
+    if(this.hasCheese)b.push("🧀奶酪");
+    if(this.mouseT>=0)b.push(`🐭老鼠${Math.ceil(this.mouseT)}秒`);
+    return b.length?" · "+b.join(" "):""; }
+  private prompt21():string|null{
+    for(const p of this.pickups21) if(!p.taken&&p.pos.distanceTo(this.player.pos)<1.8) return `捡${p.name}`;
+    if(this.near17(75.5,44.5,2.4)) return this.boilerPressure>=3?"锅炉满压——她靠近就会喷蒸汽放倒她":this.coal>0?`投煤升压（压力 ${this.boilerPressure}/3，煤-1）`:`锅炉压力 ${this.boilerPressure}/3——找煤块（土房/隧道/棚屋）`;
+    if(this.near17(46.5,16.5,2.2)) return this.showerT>0?"淋浴水声中——她会来浴室查":this.showerCd>0?`淋浴冷却 ${Math.ceil(this.showerCd)} 秒`:"开淋浴——水声把她引到浴室";
+    if(this.near17(6.5,40.5,2.4)) return this.pianoCd>0?`钢琴冷却 ${Math.ceil(this.pianoCd)} 秒`:"弹钢琴——琴声引她，她在附近可能被安抚";
+    if(this.near17(52.5,30.5,2.2)) return this.candleT>0?`香薰烛光中 ${Math.ceil(this.candleT)} 秒——站烛边她更难察觉`:this.candles>0?"点香薰蜡烛——35秒烛光边她更难察觉你（蜡烛-1）":"烛台空着——找香薰蜡烛（婴儿房/更衣间）";
+    if(this.near17(148.5,8.5,2.3)) return this.pigeonUsed?"鸽笼空了——明天才有新鸽子":"放鸽子——它会飞去玄关扑腾引开她";
+    if(this.near17(5.5,68.5,2.3)) return this.sheetT>0?"躲在晾衣床单后——再按互动出来（最多15秒）":"钻到晾衣床单后躲藏（她很难察觉，最多15秒）";
+    if(this.near17(57.5,16.5,2.2)) return this.mouseT>=0?"奶酪放好了——老鼠快出来了":this.hasCheese?"把奶酪放鼠洞口——老鼠吱声引她来储藏室":"鼠洞——放块奶酪能引老鼠出声（厨房找奶酪）";
+    return null;
+  }
+  private interact21():boolean{
+    for(const p of this.pickups21){ if(!p.taken&&p.pos.distanceTo(this.player.pos)<1.8){
+      p.taken=true;p.mesh.visible=false;this.audio.pickup();
+      if(p.kind==="coal"){this.coal++;this.toast(`拿到煤块（${this.coal}）——投进地下土房锅炉升压，满压喷蒸汽放倒她`);}
+      else if(p.kind==="candle"){this.candles++;this.toast(`拿到香薰蜡烛（${this.candles}）——去婴儿房烛台点燃，烛边她更难察觉`);}
+      else {this.hasCheese=true;this.toast("拿到奶酪——放到储藏室鼠洞口，老鼠吱声引她");}
+      this.pushHud(true);return true; } }
+    if(this.near17(75.5,44.5,2.4)){
+      if(this.boilerPressure>=3){this.toast("锅炉已经满压——等她靠近");return true;}
+      if(this.coal<=0){this.toast("没有煤块——土房、地下隧道、棚屋各有一块");return true;}
+      this.coal--;this.boilerPressure++;this.audio.stinger(0.3);
+      this.toast(this.boilerPressure>=3?"锅炉满压了——她靠近土房就会被蒸汽喷倒30秒，快躲开":"煤投进去了——锅炉压力 "+this.boilerPressure+"/3");
+      this.pushHud(true);return true; }
+    if(this.near17(46.5,16.5,2.2)){
+      if(this.showerT>0){this.toast("淋浴正开着");return true;}
+      if(this.showerCd>0){this.toast(`淋浴冷却 ${Math.ceil(this.showerCd)} 秒`);return true;}
+      this.showerT=14;this.showerPulse=0;this.audio.stinger(0.35);
+      this.toast("淋浴哗哗响起来——她会来浴室查，快从另一边绕走");
+      if(this.settings.subtitles)this.showSubtitle("淋浴水声");this.pushHud(true);return true; }
+    if(this.near17(6.5,40.5,2.4)){
+      if(this.pianoCd>0){this.toast(`钢琴冷却 ${Math.ceil(this.pianoCd)} 秒`);return true;}
+      this.pianoCd=60;this.audio.stinger(0.5);
+      const e=this.activeEnemy; const pp=new THREE.Vector3(hxToWorld(6.5),0,hzToWorld(40.5));
+      if(e&&!e.downed&&e.state!=="dormant"&&e.state!=="chase"&&e.pos.distanceTo(pp)<13&&e.anger>0){
+        e.anger=Math.max(0,e.anger-1);this.unlockAchievement("piano-calm");
+        this.toast("琴声慢慢响起来——她停下听了听，怒气降了一阶");
+      } else { e?.hearNoise(pp,40,"decoy"); this.toast("钢琴声传遍客厅——她正往这边来，快躲好"); }
+      if(this.settings.subtitles)this.showSubtitle("钢琴声");this.pushHud(true);return true; }
+    if(this.near17(52.5,30.5,2.2)){
+      if(this.candleT>0){this.toast("蜡烛正燃着");return true;}
+      if(this.candles<=0){this.toast("没有香薰蜡烛——婴儿房和更衣间各有一支");return true;}
+      this.candles--;this.candleT=35;this.audio.click();
+      this.toast("香薰蜡烛点燃了——35秒内站在烛光边，她更难察觉你");
+      this.pushHud(true);return true; }
+    if(this.near17(148.5,8.5,2.3)){
+      if(this.pigeonUsed){this.toast("鸽笼空了，明天才有新鸽子");return true;}
+      this.pigeonUsed=true;this.pigeonT=6;this.audio.click();
+      this.toast("鸽子放出去了——6秒后它在玄关扑腾引她，快趁机搜阁楼");
+      this.pushHud(true);return true; }
+    if(this.near17(5.5,68.5,2.3)){
+      if(this.sheetT>0){this.sheetT=0;this.toast("从床单后钻出来了");this.pushHud(true);return true;}
+      const e=this.activeEnemy;
+      if(e&&e.state==="chase"&&e.pos.distanceTo(this.player.pos)<6){this.toast("她正盯着你——钻床单后会被拖出来，先甩开视线");return true;}
+      this.sheetT=15;this.audio.creak("wardrobe");
+      this.toast("躲到晾衣床单后——她很难察觉你，最多15秒，再按互动出来");
+      this.pushHud(true);return true; }
+    if(this.near17(57.5,16.5,2.2)){
+      if(this.mouseT>=0){this.toast("奶酪已经放好了");return true;}
+      if(!this.hasCheese){this.toast("没有奶酪——厨房有一块");return true;}
+      this.hasCheese=false;this.mouseT=10;this.audio.click();
+      this.toast("奶酪放鼠洞口了——10秒后老鼠出来吱声引她来储藏室，先离开");
+      this.pushHud(true);return true; }
+    return false;
+  }
+  private update21(dt:number){
+    this.showerCd=Math.max(0,this.showerCd-dt); this.pianoCd=Math.max(0,this.pianoCd-dt);
+    const e=this.activeEnemy;
+    if(this.candleMesh)(this.candleMesh.material as THREE.MeshStandardMaterial).emissiveIntensity=this.candleT>0?1.6:0.08;
+    if(this.boilerPressure>=3&&e&&!e.downed&&e.state!=="dormant"){
+      const bp=new THREE.Vector3(hxToWorld(75.5),0,hzToWorld(44.5));
+      if(e.pos.distanceTo(bp)<5.5){
+        this.boilerPressure=0;e.knockDown(30);e.raiseAnger(1);
+        this.audio.stinger(0.85);this.vibrate([90,40,90]);this.fearSpike=1;
+        this.unlockAchievement("boiler-steam");
+        this.toast("锅炉蒸汽喷出来了——她被放倒约30秒，快搜！");
+        if(this.settings.subtitles)this.showSubtitle("锅炉蒸汽喷射声");this.pushHud(true); } }
+    if(this.showerT>0){ this.showerT-=dt; this.showerPulse-=dt;
+      const sp=new THREE.Vector3(hxToWorld(46.5),0,hzToWorld(16.5));
+      if(this.showerPulse<=0){this.showerPulse=2.5;e?.hearNoise(sp,40,"decoy");}
+      if(e&&!e.downed&&e.state!=="dormant"&&e.pos.distanceTo(sp)<3){
+        this.showerT=0;this.showerCd=70;e.raiseAnger(1);this.audio.stinger(0.55);this.vibrate(60);
+        this.toast("她把淋浴关掉了——更生气了，冷却70秒");this.pushHud(true);
+      } else if(this.showerT<=0){this.showerCd=70;this.toast("淋浴停了——冷却70秒");this.pushHud(true);} }
+    if(this.candleT>0){ this.candleT-=dt;
+      if(e&&this.near17(52.5,30.5,3.2))e.noticeMult*=0.4;
+      if(this.candleT<=0){this.toast("香薰蜡烛燃尽了");this.pushHud(true);} }
+    if(this.pigeonT>=0){ this.pigeonT-=dt;
+      if(this.pigeonT<0){ const fp=new THREE.Vector3(hxToWorld(26.5),0,hzToWorld(32.5));
+        e?.hearNoise(fp,42,"decoy");this.audio.stinger(0.5);
+        this.unlockAchievement("pigeon-post");
+        if(this.settings.subtitles)this.showSubtitle("玄关鸽子扑腾声");
+        this.toast("鸽子在玄关扑腾——她正往玄关去");this.pushHud(true);} }
+    if(this.sheetT>0){ this.sheetT-=dt;
+      if(e)e.noticeMult*=0.15;
+      if(this.sheetT<=0){this.toast("床单晃动太明显——躲不住了，快走");this.pushHud(true);} }
+    if(this.mouseT>=0){ this.mouseT-=dt;
+      if(this.mouseT<0){ const mp=new THREE.Vector3(hxToWorld(57.5),0,hzToWorld(16.5));
+        e?.hearNoise(mp,36,"decoy");this.audio.click();
+        if(this.settings.subtitles)this.showSubtitle("储藏室老鼠吱声");
+        this.toast("老鼠出来啃奶酪了——吱声把她引向储藏室");this.pushHud(true);} }
+  }
   private portalInReach(): { label: string; to: { x: number; z: number }; lockedTool?: string } | null {
     for (const p of PORTALS) {
       const ends: [{ x: number; z: number }, { x: number; z: number }][] = [
@@ -3338,6 +3491,7 @@ export class Engine {
       return;
     }
     const camDir = this.player.camera.getWorldDirection(this.vCamDir);
+    if (this.interact21()) return;
     if (this.interact20()) return;
     if (this.interact19()) return;
     if (this.interact18()) return;
@@ -3698,6 +3852,7 @@ export class Engine {
       this.update18(dt);
       this.update19(dt);
       this.update20(dt);
+      this.update21(dt);
       // v0.4 broken attic floor: fall to foyer, loud
       this.brokenFloorCd = Math.max(0, this.brokenFloorCd - dt);
       if (this.brokenFloorCd <= 0 && !this.hiding.active) {
@@ -3798,7 +3953,8 @@ export class Engine {
       const door = this.level.doorInReach(this.player.camera.position, camDir);
       const escP = this.escapeInReach();
       const portalP = this.portalInReach();
-      if (this.prompt20()) prompt = this.prompt20();
+      if (this.prompt21()) prompt = this.prompt21();
+      else if (this.prompt20()) prompt = this.prompt20();
       else if (this.prompt19()) prompt = this.prompt19();
       else if (this.prompt18()) prompt = this.prompt18();
       else if (this.prompt17()) prompt = this.prompt17();
@@ -4147,7 +4303,7 @@ export class Engine {
         (this.signalBattery ? " · 🔋信号电池" : "") +
         (this.signalT >= 0 ? ` · 📡信号${Math.ceil(this.signalT)}秒` : "") +
         this.compassHint() +
-        this.line17() + this.line18() + this.line19() + this.line20() +
+        this.line17() + this.line18() + this.line19() + this.line20() + this.line21() +
         this.stagingLine() + this.routeChecklist() +
         (this.day > 1 ? ` · 📈第${this.day}天她更快听更远` : "") +
         (this.droppedTools.length ? ` · 🧲地上:${this.droppedTools.map((d) => TOOL_NAMES[d.tool]).join("、")}` : "") +
