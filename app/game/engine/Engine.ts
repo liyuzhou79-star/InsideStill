@@ -104,6 +104,7 @@ export const ACHIEVEMENTS = [
   { id: "knock3", name: "别惹我", desc: "一局放倒她 3 次" },
   { id: "car-escape", name: "开车走人", desc: "修好地下车库的车开出去" },
   { id: "sewer-escape", name: "钻管而逃", desc: "从下水道管道逃出" },
+  { id: "quiet-hunter", name: "以静制动", desc: "用麻醉弩放倒她" },
 ] as const;
 
 /** v0.3 difficulty tiers — hardest keeps the user's fly-fast chase ratio. */
@@ -183,6 +184,9 @@ export class Engine {
   /** v0.6 item depth */
   private clocks = 0;
   private bandages = 0;
+  private sprays = 0;
+  private freezeTraps = 0;
+  private placedFreeze: { pos: THREE.Vector3; mesh: THREE.Group }[] = [];
   private placedClock: { pos: THREE.Vector3; mesh: THREE.Group; armT: number; ringT: number } | null = null;
   private pickups06: { kind: string; name: string; pos: THREE.Vector3; mesh: THREE.Object3D; taken: boolean }[] = [];
   private collectionsFound = new Set<string>();
@@ -400,6 +404,7 @@ export class Engine {
       this.audio.meleeImpact();
     };
     this.weapons.onDryFire = () => this.audio.click();
+    this.weapons.onWeaponKnock = (id) => { if (id === "crossbow") this.unlockAchievement("quiet-hunter"); };
     this.weapons.onSwing = () => this.audio.meleeSwing();
 
     // P6: hang world-space effects off the weapon events.
@@ -687,8 +692,10 @@ export class Engine {
       if (e.code === "KeyG") this.throwStone();
       if (e.code === "KeyQ") this.placeClock();
       if (e.code === "KeyH") this.useBandage();
+      if (e.code === "KeyR") this.useSpray();
+      if (e.code === "KeyT") this.placeFreeze();
       if (e.code === "KeyF") this.audio.click();
-      if (e.code === "Digit1" || e.code === "Digit2" || e.code === "Digit3") {
+      if (e.code === "Digit1" || e.code === "Digit2" || e.code === "Digit3" || e.code === "Digit4" || e.code === "Digit5") {
         if (this.weapons.selectSlot(Number(e.code.slice(-1)) - 1)) this.pushHud(true);
       }
       this.handleCheatKeys(e);
@@ -804,6 +811,46 @@ export class Engine {
 
   touchClock() { if (this.state === "playing" && !this.hiding.active) this.placeClock(); }
   touchBandage() { if (this.state === "playing") this.useBandage(); }
+  touchSpray() { if (this.state === "playing" && !this.hiding.active) this.useSpray(); }
+  touchFreeze() { if (this.state === "playing" && !this.hiding.active) this.placeFreeze(); }
+  private useSpray() {
+    if (this.sprays <= 0) { this.toast("没有防狼喷雾——屋里找找"); return; }
+    this.sprays--;
+    const e = this.activeEnemy;
+    const dir = this.player.camera.getWorldDirection(this.vCamDir);
+    let hit = false;
+    if (e && e.state !== "dormant" && !e.downed) {
+      const to = e.pos.clone().sub(this.player.pos); const d = to.length();
+      if (d < 3.5 && to.normalize().dot(dir) > 0.55) { e.stun(6); hit = true; }
+    }
+    this.audio.click();
+    this.toast(hit ? "喷中了！她捂着眼睛——快跑，6 秒！" : "喷空了——要贴近她正对着喷");
+    if (hit) this.activeEnemy?.raiseAnger(1);
+    this.pushHud(true);
+  }
+  private placeFreeze() {
+    if (this.freezeTraps <= 0) { this.toast("没有冰冻陷阱——屋里找找"); return; }
+    this.freezeTraps--;
+    const g = new THREE.Group();
+    const disc = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 0.06, 20),
+      new THREE.MeshStandardMaterial({ color: 0x7fd4ff, emissive: 0x2266aa, emissiveIntensity: 0.7, roughness: 0.3 }));
+    g.add(disc);
+    g.position.set(this.player.pos.x, this.player.pos.y + 0.04, this.player.pos.z);
+    this.scene.add(g);
+    this.placedFreeze.push({ pos: g.position.clone(), mesh: g });
+    this.toast("冰冻陷阱放下了——引她踩上来");
+    this.pushHud(true);
+  }
+  private updateFreeze() {
+    for (let i = this.placedFreeze.length - 1; i >= 0; i--) {
+      const f = this.placedFreeze[i];
+      const e = this.activeEnemy;
+      if (e && e.state !== "dormant" && !e.downed && Math.hypot(e.pos.x - f.pos.x, e.pos.z - f.pos.z) < 0.8) {
+        e.knockDown(35); this.scene.remove(f.mesh); this.placedFreeze.splice(i, 1);
+        this.toast("她踩中冰冻陷阱——冻倒了，约 35 秒！"); this.audio.stinger(0.5); this.pushHud(true);
+      }
+    }
+  }
   safeDigit(d: string) {
     if (!this.safePadOpen) return;
     this.safeEntry = (this.safeEntry + d).slice(0, 3);
@@ -1096,7 +1143,7 @@ export class Engine {
 
   private updateTrapsCreaksStone(dt: number) {
     this.throwCd = Math.max(0, this.throwCd - dt);
-    this.update06(dt);
+    this.update06(dt); this.updateFreeze();
     // stone flight + landing noise
     if (this.stone?.active) {
       const st = this.stone;
@@ -1210,7 +1257,7 @@ export class Engine {
   cheatGiveAll() {
     for (const t of ["brass-key", "bolt-cutters", "crowbar", ...Engine.CAR_PARTS]) this.tools.add(t);
     for (const id of WEAPON_SLOTS) this.weapons.give(id);
-    this.weapons.addAmmo(99);
+    this.weapons.addAmmo(99); this.weapons.addPool("darts", 9); this.weapons.addPool("shells", 9); this.sprays += 3; this.freezeTraps += 3;
     this.player.battery = 1;
     this.toast("作弊：全部工具+武器+子弹到手");
     this.pushHud(true);
@@ -1913,6 +1960,18 @@ export class Engine {
     mk("collect:glass-marble", "玻璃弹珠", 88, 1.15, 50, gemMesh(0x4d7ac9));
     mk("collect:silver-spoon", "银勺子", 15, 1.0, 9, gemMesh(0xc0c6cc));
     mk("collect:tin-soldier", "锡兵", 137, 0.9, 47, gemMesh(0x7a4d4d));
+    // v0.14 counterplay pickups (own placement): spray x2, freeze x2, darts/shells
+    const sprayMesh = () => { const g = new THREE.Group();
+      const can = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.2, 12),
+        new THREE.MeshStandardMaterial({ color: 0xd43a2a, roughness: 0.4 })); g.add(can); return g; };
+    const freezeMesh = () => new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.3, 0.08, 18),
+      new THREE.MeshStandardMaterial({ color: 0x7fd4ff, emissive: 0x2266aa, emissiveIntensity: 0.6 }));
+    mk("spray", "防狼喷雾", 85, 0.95, 2, sprayMesh());
+    mk("spray", "防狼喷雾", 20, 1.05, 9, sprayMesh());
+    mk("freeze", "冰冻陷阱", 104, 0.95, 8, freezeMesh());
+    mk("freeze", "冰冻陷阱", 75, 0.6, 50, freezeMesh());
+    mk("darts", "麻醉镖×2", 137, 0.95, 44, gemMesh(0x66ddaa));
+    mk("shells", "霰弹×2", 94, 0.95, 46, gemMesh(0xdd6644));
     // safe in study (ground) + clue note in upper study
     const safe = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.85, 0.7),
       new THREE.MeshStandardMaterial({ color: 0x2e3438, roughness: 0.45, metalness: 0.7 }));
@@ -1985,6 +2044,10 @@ export class Engine {
     this.audio.pickup();
     if (p.kind === "clock") { this.clocks++; this.toast("拿到闹钟——按 Q 放下当诱饵"); }
     else if (p.kind === "bandage") { this.bandages++; this.toast("拿到绷带——受伤按 H 治疗"); }
+    else if (p.kind === "spray") { this.sprays++; this.toast("拿到防狼喷雾——贴近她按 R 喷，致盲 6 秒"); }
+    else if (p.kind === "freeze") { this.freezeTraps++; this.toast("拿到冰冻陷阱——按 T 放下引她踩"); }
+    else if (p.kind === "darts") { this.weapons.addPool("darts", 2); this.toast("+2 麻醉镖"); }
+    else if (p.kind === "shells") { this.weapons.addPool("shells", 2); this.toast("+2 霰弹"); }
     else if (p.kind.startsWith("collect:")) this.collectItem(p.kind.slice(8), p.name);
     else if (p.kind.startsWith("tool:")) { this.tools.add(p.kind.slice(5)); this.toast(`拿到${p.name}——去大门开电锁`); }
     this.pushHud(true);
@@ -2255,7 +2318,7 @@ export class Engine {
       this.audio.creak("wardrobe");
       this.activeEnemy?.hearNoise(this.player.pos, 7);
       if (drawer.loot === "battery") { this.player.battery = 1; this.toast("抽屉里有电池——手电回满"); }
-      else if (drawer.loot === "ammo") { this.weapons.addAmmo(AMMO_PER_BOX); this.toast("抽屉里有子弹"); }
+      else if (drawer.loot === "ammo") { const r = Math.random(); if (r < 0.55) { this.weapons.addAmmo(AMMO_PER_BOX); this.toast("抽屉里有子弹"); } else if (r < 0.8) { this.weapons.addPool("darts", 1); this.toast("抽屉里有麻醉镖"); } else { this.weapons.addPool("shells", 1); this.toast("抽屉里有霰弹"); } }
       else { this.notesFound++; this.toast("抽屉里有纸条：「楼梯响的时候，她在换层。」"); }
       this.pushHud(true);
       return;
@@ -2963,7 +3026,7 @@ export class Engine {
       flashlight: this.player.flashlightOn,
       sneaking: this.player.sneaking,
       cheats: active.length > 0 ? active.join(" · ") : null,
-      weapon: w ? { name: w.name, ammo: w.kind === "gun" ? this.weapons.ammo : null } : null,
+      weapon: w ? { name: w.name, ammo: w.kind === "gun" ? this.weapons.ammoFor(this.weapons.current) : null } : null,
       slots: this.weapons.owned.size > 0
         ? WEAPON_SLOTS.filter((id) => this.weapons.owned.has(id))
             .map((id) => `[${WEAPON_SLOTS.indexOf(id) + 1}] ${WEAPONS[id].name}`)
@@ -2980,7 +3043,7 @@ export class Engine {
       subtitle: this.settings.subtitles ? this.subtitleText : null,
       breath: this.breath,
       breathHold: !!this.hiding.active && this.player.sneaking,
-      pack: `⏰闹钟${this.clocks}[Q] · 🩹绷带${this.bandages}[H] · 收藏${this.collectionsFound.size}/8 · 🚗修车${this.carInstalled.size}/3` +
+      pack: `⏰闹钟${this.clocks}[Q] · 🩹绷带${this.bandages}[H] · 🌶喷雾${this.sprays}[R] · 🧊冰冻${this.freezeTraps}[T] · 收藏${this.collectionsFound.size}/8 · 🚗修车${this.carInstalled.size}/3` +
         (this.inGrass ? " · 🌿草丛隐蔽" : "") +
         (this.player.injured ? " · ⚠腿受伤" : "") +
         [...this.tools].filter((t) => this.durability[t] !== undefined)

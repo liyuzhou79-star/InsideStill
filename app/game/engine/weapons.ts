@@ -19,7 +19,7 @@ import { loadGLTF } from "./gltf";
  * no magazine/reload mechanic: hunter-style scarcity over gunplay depth.
  * ------------------------------------------------------------------------- */
 
-export type WeaponId = "handgun" | "axe" | "shovel";
+export type WeaponId = "handgun" | "axe" | "shovel" | "crossbow" | "shotgun";
 
 export interface WeaponConfig {
   id: WeaponId;
@@ -43,6 +43,11 @@ export interface WeaponConfig {
   viewRot: [number, number, number];
   /** floor-pickup size (longest axis, meters) */
   pickupSize: number;
+  /** v0.14 ammo pool + knockdown/noise profile */
+  ammoPool?: "ammo" | "darts" | "shells";
+  knockdownSeconds?: number;
+  noiseRadius?: number;
+  procedural?: boolean;
 }
 
 export const WEAPONS: Record<WeaponId, WeaponConfig> = {
@@ -91,10 +96,22 @@ export const WEAPONS: Record<WeaponId, WeaponConfig> = {
     viewRot: [0.3, 0, -2.2],
     pickupSize: 1.15,
   },
+  crossbow: {
+    id: "crossbow", name: "麻醉弩", pickupName: "拿起麻醉弩", slug: "crossbow", kind: "gun",
+    damage: 1, cooldown: 1.4, range: 30, animTime: 0.4, viewSize: 0.62,
+    viewPos: [0.24, -0.24, -0.5], viewRot: [0, 0, 0], pickupSize: 0.65,
+    ammoPool: "darts", knockdownSeconds: 75, noiseRadius: 4, procedural: true,
+  },
+  shotgun: {
+    id: "shotgun", name: "霰弹枪", pickupName: "拿起霰弹枪", slug: "shotgun", kind: "gun",
+    damage: 130, cooldown: 1.6, range: 18, animTime: 0.5, viewSize: 0.78,
+    viewPos: [0.24, -0.26, -0.55], viewRot: [0, 0, 0], pickupSize: 0.8,
+    ammoPool: "shells", noiseRadius: 60, procedural: true,
+  },
 };
 
 /** keyboard slots: 1 / 2 / 3 (only owned weapons are selectable) */
-export const WEAPON_SLOTS: WeaponId[] = ["handgun", "axe", "shovel"];
+export const WEAPON_SLOTS: WeaponId[] = ["handgun", "axe", "shovel", "crossbow", "shotgun"];
 export const AMMO_PER_BOX = 6;
 
 /** how far a gunshot / melee swing is heard (meters) */
@@ -131,6 +148,16 @@ export class Weapons {
   readonly owned = new Set<WeaponId>();
   /** handgun rounds (single pool, no magazines) */
   ammo = 0;
+  darts = 0;
+  shells = 0;
+  ammoFor(id: WeaponId | null): number {
+    if (!id) return 0;
+    const pool = WEAPONS[id].ammoPool ?? "ammo";
+    return pool === "darts" ? this.darts : pool === "shells" ? this.shells : this.ammo;
+  }
+  addPool(pool: "ammo" | "darts" | "shells", n: number) {
+    if (pool === "darts") this.darts += n; else if (pool === "shells") this.shells += n; else this.ammo += n;
+  }
   current: WeaponId | null = null;
 
   /** world group — lags the camera like the flashlight rig */
@@ -144,6 +171,7 @@ export class Weapons {
   onSwing: ((id: WeaponId) => void) | null = null;
   onDryFire: (() => void) | null = null;
   onHitEnemy: (() => void) | null = null;
+  onWeaponKnock: ((id: WeaponId) => void) | null = null;
   /** loud actions alert the hunter — engine wires this to Enemy.hearNoise */
   onNoise: ((radius: number) => void) | null = null;
 
@@ -181,6 +209,10 @@ export class Weapons {
   /* ----------------------------- inventory ----------------------------- */
 
   give(id: WeaponId) {
+    if (!this.owned.has(id)) {
+      if (id === "crossbow") this.darts += 2;
+      if (id === "shotgun") this.shells += 2;
+    }
     this.owned.add(id);
     this.loadModel(id);
     // A fresh find goes straight into the hands.
@@ -236,13 +268,13 @@ export class Weapons {
     const cfg = WEAPONS[id];
 
     if (cfg.kind === "gun") {
-      if (this.ammo <= 0) {
+      if (this.ammoFor(id) <= 0) {
         // Dry click — no cooldown-free spam, no shot.
         this.cooldownT = 0.3;
         this.onDryFire?.();
         return;
       }
-      this.ammo--;
+      this.addPool(cfg.ammoPool ?? "ammo", -1);
       this.cooldownT = cfg.cooldown;
       this.animT = cfg.animTime;
 
@@ -259,14 +291,15 @@ export class Weapons {
       const hit = this.rayEnemies(origin, dir, wallT, enemies);
       if (hit) {
         this.vPoint.copy(origin).addScaledVector(dir, hit.t);
-        hit.enemy.takeDamage(cfg.damage, this.vPoint);
+        if (cfg.knockdownSeconds) { hit.enemy.knockDown(cfg.knockdownSeconds); this.onWeaponKnock?.(id); }
+        else hit.enemy.takeDamage(cfg.damage, this.vPoint);
         this.onImpact?.(this.vPoint, true);
         this.onHitEnemy?.();
       } else {
         this.vPoint.copy(origin).addScaledVector(dir, wallT);
         this.onImpact?.(this.vPoint, false);
       }
-      this.onNoise?.(GUNSHOT_NOISE_RADIUS);
+      this.onNoise?.(cfg.noiseRadius ?? GUNSHOT_NOISE_RADIUS);
     } else {
       this.cooldownT = cfg.cooldown;
       this.animT = cfg.animTime;
@@ -396,6 +429,28 @@ export class Weapons {
     if (this.models.has(id) || this.loading.has(id)) return;
     this.loading.add(id);
     const cfg = WEAPONS[id];
+    if (cfg.procedural) {
+      const g = new THREE.Group();
+      const wood = new THREE.MeshStandardMaterial({ color: 0x5d4028, roughness: 0.85 });
+      const metal = new THREE.MeshStandardMaterial({ color: 0x3a3f44, roughness: 0.35, metalness: 0.8 });
+      const body = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.09, 0.62), wood);
+      g.add(body);
+      if (id === "crossbow") {
+        const bow = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.035, 0.035), metal);
+        bow.position.z = -0.3; g.add(bow);
+        const dart = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.34, 6), metal);
+        dart.rotation.x = Math.PI / 2; dart.position.set(0, 0.055, -0.12); g.add(dart);
+      } else {
+        const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.52, 12), metal);
+        barrel.rotation.x = Math.PI / 2; barrel.position.set(0, 0.045, -0.18); g.add(barrel);
+        const pump = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.07, 0.18), wood);
+        pump.position.set(0, -0.01, -0.24); g.add(pump);
+      }
+      g.rotation.set(...cfg.viewRot); g.position.set(...cfg.viewPos);
+      g.visible = id === this.current;
+      this.anim.add(g); this.models.set(id, g); this.loading.delete(id); this.syncView();
+      return;
+    }
     void loadGLTF(`./assets/models/${cfg.slug}/scene.glb`)
       .then((gltf) => {
         const root = gltf.scene.clone(true);

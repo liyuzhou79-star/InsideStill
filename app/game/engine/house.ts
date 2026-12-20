@@ -406,6 +406,8 @@ export const ITEM_SPAWNS: ItemSpawnDef[] = [
   { id: "spawn-ammo-bed1", type: "ammo", item: "ammo-9mm", room: "bedroom1", pos: { x: 52, y: 0.98, z: 0.75 } },
   { id: "spawn-ammo-garage", type: "ammo", item: "ammo-9mm", room: "garage", pos: { x: 13, y: 1.2, z: 7 } },
   { id: "spawn-shovel", type: "weapon", item: "shovel", room: "storage", pos: { x: 51, y: 0.9, z: 16.5 } },
+  { id: "spawn-crossbow", type: "weapon", item: "crossbow", room: "secret-top", pos: { x: 141, y: 1.0, z: 36 } },
+  { id: "spawn-shotgun", type: "weapon", item: "shotgun", room: "basement-garage", pos: { x: 92, y: 0.95, z: 46 } },
   { id: "spawn-key-kitchen", type: "key", item: "key-frontdoor", room: "kitchen", pos: { x: 20, y: 0.98, z: 0.75 } },
   { id: "spawn-key-storage", type: "key", item: "key-frontdoor", room: "storage", pos: { x: 56, y: 0.95, z: 14 } },
   { id: "spawn-key-bathroom", type: "key", item: "key-frontdoor", room: "bathroom", pos: { x: 40, y: 0.9, z: 12.6 } },

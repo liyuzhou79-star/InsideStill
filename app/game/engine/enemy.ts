@@ -132,6 +132,9 @@ export class Enemy {
   cheatSpeedMult = 1;
   deaf = false;
   blind = false;
+  /** v0.14 pepper-spray stun */
+  stunT = 0;
+  stun(seconds: number) { if (!this.downed) { this.stunT = Math.max(this.stunT, seconds); this.attackT = 0; } }
   /** v0.3 procedural old-lady body parts for animation */
   private lady = new THREE.Group();
   private ladyArmL!: THREE.Group;
@@ -603,6 +606,13 @@ export class Enemy {
     }
     if (this.state === "dormant") return;
     if (this.dead) return;
+    if (this.stunT > 0) { // v0.14 pepper spray: blind, rooted, loses you
+      this.stunT -= dt; this.losLostTime = 999;
+      this.root.position.copy(this.pos); this.root.rotation.y = this.heading + Math.sin(this.stunT * 9) * 0.12;
+      this.mixer.update(dt);
+      if (this.stunT <= 0) this.setState("search");
+      return;
+    }
 
     const toPlayer = this.vToPlayer.subVectors(ctx.playerPos, this.pos);
     const dist = toPlayer.length();

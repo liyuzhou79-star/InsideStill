@@ -59,7 +59,7 @@ function loadSound(): SoundSettings {
   return DEFAULT_SOUND;
 }
 
-export const APP_VERSION = "0.13-test";
+export const APP_VERSION = "0.14-test";
 const SAVE_KEYS_PREFIX = "laowu-";
 function collectSave(): string {
   const data: Record<string, string> = {};
@@ -929,13 +929,15 @@ export default function GameShell() {
                   <span>鼠标 — 看向</span>
                   <span>左键 — 攻击</span>
                   <span>E — 互动</span>
-                  <span>1/2/3 — 武器</span>
+                  <span>1-5 — 武器</span>
                   <span>Shift — 冲刺</span>
                   <span>C — 潜行</span>
                   <span>F — 手电</span>
                   <span>Esc — 暂停</span>
                   <span>Q — 放闹钟诱饵</span>
                   <span>H — 用绷带</span>
+                  <span>R — 防狼喷雾</span>
+                  <span>T — 冰冻陷阱</span>
                 </div>
               )}
 
@@ -1265,6 +1267,18 @@ function TouchControls({
             onPointerDown={() => engineRef.current?.touchBandage()}
           >
             绷带
+          </button>
+          <button
+            className="font-elite rounded border border-amber-100/30 bg-black/30 px-4 py-3 text-[11px] tracking-[0.2em] text-amber-100/70"
+            onPointerDown={() => engineRef.current?.touchSpray()}
+          >
+            喷雾
+          </button>
+          <button
+            className="font-elite rounded border border-amber-100/30 bg-black/30 px-4 py-3 text-[11px] tracking-[0.2em] text-amber-100/70"
+            onPointerDown={() => engineRef.current?.touchFreeze()}
+          >
+            冰冻
           </button>
           <button
             className={`font-elite rounded border px-4 py-3 text-[11px] tracking-[0.2em] ${
