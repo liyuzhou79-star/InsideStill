@@ -60,7 +60,7 @@ function loadSound(): SoundSettings {
   return DEFAULT_SOUND;
 }
 
-export const APP_VERSION = "0.17-test";
+export const APP_VERSION = "0.18-test";
 const SAVE_KEYS_PREFIX = "laowu-";
 function collectSave(): string {
   const data: Record<string, string> = {};
@@ -98,6 +98,7 @@ const TUTORIAL_STEPS: [string, string][] = [
   ["被抓不结束", "被抓就过一天，醒来继续，已开的锁保留。第五天被抓才是真失败。戴耳机，听她的哼唱方位。"],
   ["机关与求救", "她进桑拿房时在门外加热能热晕她；门厅铃铛能引她来；花瓶别碰倒。秘密区找信号电池，带去阁楼信号灯守 20 秒也能获救。"],
   ["机关链", "锤子+木板能钉封起始卧室/厨房/书房门拖住她（她会砸开）；剪刀剪后院铁丝网；厨房冬瓜带去工坊铡台切开得阁楼小钥匙开箱；书房座机拨通后玄关座机响引她；玄关画像后有暗格；布玩偶按 Y 放下放哨，她靠近会吱声；保险丝装进地下配电箱全屋来电。"],
+  ["井口与机关二", "车库麻绳+阁楼摇柄装后院井口绞盘，摇 8 秒降下去是第六条逃生路；客厅留声机唱起来引她来查，她到跟前会砸坏；厨房煤油灯按 U 开关不耗手电但她更容易察觉，储藏室煤油壶补充；万能钥匙一次性开任意大门锁；肾上腺素按 B 加速 12 秒；下水道水阀放水让蜘蛛减速；厨房燃气灶布气，她进灶边爆燃放倒，你别站近。"],
   ["暂存与诱饵", "大门、棚屋、管道出口旁有暂存箱：工具先分段运到存好，空手按互动取出。丢工具按钮（键盘 X）把工具咣当丢地上引她来查，潜行时是轻放无声。潜行搜抽屉慢但无声；同一躲藏点别反复用，她会想起；越往后几天她越快、听得越远，放倒她也越来越短。"],
 ];
 
@@ -1271,6 +1272,18 @@ function TouchControls({
             onPointerDown={() => engineRef.current?.touchDoll()}
           >
             玩偶
+          </button>
+          <button
+            className="font-elite rounded border border-amber-100/30 bg-black/30 px-4 py-3 text-[11px] tracking-[0.2em] text-amber-100/70"
+            onPointerDown={() => engineRef.current?.touchLamp()}
+          >
+            煤油灯
+          </button>
+          <button
+            className="font-elite rounded border border-amber-100/30 bg-black/30 px-4 py-3 text-[11px] tracking-[0.2em] text-amber-100/70"
+            onPointerDown={() => engineRef.current?.touchAdrenaline()}
+          >
+            肾上腺
           </button>
           <button
             className="font-elite rounded border border-amber-100/30 bg-black/30 px-4 py-3 text-[11px] tracking-[0.2em] text-amber-100/70"

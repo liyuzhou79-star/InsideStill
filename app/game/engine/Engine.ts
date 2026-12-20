@@ -6,7 +6,7 @@ import { preloadModel } from "./gltf";
 import { GameAudio } from "./audio";
 import { GameFX } from "./fx";
 import { VFX } from "./vfx";
-import { Items, TOOL_NAMES } from "./items";
+import { Items, TOOL_NAMES, DOOR_LOCKS } from "./items";
 import { Weapons, WEAPONS, WEAPON_SLOTS, AMMO_PER_BOX, WeaponId } from "./weapons";
 import { Hiding, HIDE_EXIT_TIME } from "./hiding";
 import { FURNITURE_SLUGS, loadFurnitureModels } from "./furniture";
@@ -113,6 +113,9 @@ export const ACHIEVEMENTS = [
   { id: "melon-key", name: "切瓜高手", desc: "铡开冬瓜拿到阁楼小钥匙" },
   { id: "board-seal", name: "钉死这扇门", desc: "用木板封住一扇门拖住她" },
   { id: "power-on", name: "来电了", desc: "装上保险丝恢复全屋供电" },
+  { id: "well-escape", name: "井底逃生", desc: "摇井口绞盘降下去逃出" },
+  { id: "gas-boom", name: "燃气爆燃", desc: "用厨房燃气灶放倒她" },
+  { id: "gramophone-lure", name: "留声机诱饵", desc: "留声机把她引到客厅" },
 ] as const;
 
 /** v0.3 difficulty tiers — hardest keeps the user's fly-fast chase ratio. */
@@ -232,6 +235,13 @@ export class Engine {
   private paintingOpened = false; private wireCut = false;
   private pickups17: { kind: string; name: string; pos: THREE.Vector3; mesh: THREE.Object3D; taken: boolean }[] = [];
   private sealSpots: { label: string; pos: THREE.Vector3; sealed: boolean; mesh: THREE.Group; breakT: number }[] = [];
+  /** v0.18 mechanisms: well winch / gramophone / lamp / skeleton key / adrenaline / valve / gas */
+  private hasRope=false; private hasCrank=false; private wellReady=false; private wellT=-1;
+  private gramT=0; private gramCd=0; private gramBroken=false; private gramDisc: THREE.Mesh|null=null; private gramPulse=0;
+  private hasLamp=false; private lampOn=false; private lampOil=180; private lampLight: THREE.PointLight|null=null;
+  private skeletonKeys=0; private adrenaline=0; private adrenalineT=0;
+  private valveT=0; private valveLoot=false; private gasT=0; private gasUsed=false;
+  private pickups18: { kind:string; name:string; pos:THREE.Vector3; mesh:THREE.Object3D; taken:boolean }[]=[];
   private knockdownsToday = 0;
   private dropCd = 0;
   private searchChannel: { drawer: { pos: THREE.Vector3; loot: string; searched: boolean; mesh: THREE.Mesh }; t: number; total: number } | null = null;
@@ -426,6 +436,7 @@ export class Engine {
     this.buildMechanisms15();
     this.buildStaging16();
     this.build17();
+    this.build18();
 
     this.weapons = new Weapons(this.level, this.player);
     this.weapons.addTo(this.scene);
@@ -730,6 +741,8 @@ export class Engine {
       if (e.code === "KeyV") this.eatCan();
       if (e.code === "KeyX") this.dropHeldTool();
       if (e.code === "KeyY") this.placeDoll();
+      if (e.code === "KeyU") this.toggleLamp();
+      if (e.code === "KeyB") this.useAdrenaline();
       if (e.code === "KeyF") this.audio.click();
       if (e.code === "Digit1" || e.code === "Digit2" || e.code === "Digit3" || e.code === "Digit4" || e.code === "Digit5") {
         if (this.weapons.selectSlot(Number(e.code.slice(-1)) - 1)) this.pushHud(true);
@@ -852,6 +865,8 @@ export class Engine {
   touchFood() { if (this.state === "playing" && !this.hiding.active) this.eatCan(); }
   touchDrop() { if (this.state === "playing" && !this.hiding.active) this.dropHeldTool(); }
   touchDoll() { if (this.state === "playing" && !this.hiding.active) this.placeDoll(); }
+  touchLamp() { if (this.state === "playing" && !this.hiding.active) this.toggleLamp(); }
+  touchAdrenaline() { if (this.state === "playing" && !this.hiding.active) this.useAdrenaline(); }
   private eatCan() {
     if (this.cans <= 0) { this.toast("没有罐头——厨房和储藏室找找"); return; }
     this.cans--; this.player.stamina = 1; this.foodBoostT = 20;
@@ -1078,6 +1093,7 @@ export class Engine {
     for (const t of this.traps) { t.armed = true; t.group.visible = true; }
     for (const v of this.vases) { v.fallen = false; v.mesh.rotation.z = 0; v.mesh.position.y = 0; }
     this.signalT = -1;
+    this.gramBroken=false; this.gramT=0; this.gasUsed=false; this.gasT=0; this.wellT=-1;
     this.player.trappedT = 0;
     this.player.battery = Math.max(this.player.battery, 0.5);
     this.setState("playing");
@@ -1307,7 +1323,7 @@ export class Engine {
   cheatGiveAll() {
     for (const t of ["brass-key", "bolt-cutters", "crowbar", ...Engine.CAR_PARTS]) this.tools.add(t);
     for (const id of WEAPON_SLOTS) this.weapons.give(id);
-    this.weapons.addAmmo(99); this.weapons.addPool("darts", 9); this.weapons.addPool("shells", 9); this.sprays += 3; this.freezeTraps += 3; this.cans += 3; this.signalBattery = true;
+    this.weapons.addAmmo(99); this.weapons.addPool("darts", 9); this.weapons.addPool("shells", 9); this.hasRope=true; this.hasCrank=true; this.hasLamp=true; this.lampOil=300; this.skeletonKeys+=1; this.adrenaline+=2; this.sprays += 3; this.freezeTraps += 3; this.cans += 3; this.signalBattery = true;
     this.player.battery = 1;
     this.toast("作弊：全部工具+武器+子弹到手");
     this.pushHud(true);
@@ -2228,8 +2244,8 @@ export class Engine {
     const sees = inSewer && !this.hiding.active && distP < (this.player.sneaking ? 7 : 14);
     sp.chase = sees;
     let target: THREE.Vector3;
-    let speed = 1.6;
-    if (sees) { target = this.player.pos; speed = this.player.sneaking ? 3.4 : 4.6; }
+    let speed = this.valveT>0 ? 0.9 : 1.6;
+    if (sees) { target = this.player.pos; speed = (this.player.sneaking ? 3.4 : 4.6) * (this.valveT>0 ? 0.55 : 1); }
     else {
       const [wx, wz] = waypoints[sp.wp % waypoints.length];
       target = new THREE.Vector3(hxToWorld(wx), 0, hzToWorld(wz));
@@ -2541,7 +2557,7 @@ export class Engine {
     const sig = this.signalT >= 0 ? `发送${Math.ceil(this.signalT)}秒` : this.signalBattery ? "✓电池" : "○电池";
     return ` · 🧭大门锁${totalLocks - this.items.locksLeft.length}/${totalLocks}` +
       ` 管道${mark("crowbar")}撬${mark("brass-key")}钥` +
-      ` 棚屋${mark("bolt-cutters")}钳 修车${this.carInstalled.size}/3 信号${sig}`;
+      ` 棚屋${mark("bolt-cutters")}钳 修车${this.carInstalled.size}/3 信号${sig} 井口${this.wellReady?"✓绞盘":(this.hasRope?"✓绳":"○绳")+(this.hasCrank?"✓柄":"○柄")}`;
   }
   private stagingLine(): string {
     const short: Record<string, string> = {
@@ -2806,6 +2822,183 @@ export class Engine {
       }
     }
   }
+
+  /* ---------------- v0.18 mechanisms (own geometry/names) ---------------- */
+  private build18() {
+    const mk=(hx:number,y:number,hz:number,geo:THREE.BufferGeometry,color:number,em=0.16)=>{
+      const m=new THREE.Mesh(geo,new THREE.MeshStandardMaterial({color,roughness:0.55,emissive:color,emissiveIntensity:em}));
+      m.position.set(hxToWorld(hx),y,hzToWorld(hz)); m.castShadow=true; this.scene.add(m); return m; };
+    const defs:{kind:string;name:string;x:number;y:number;z:number;color:number;geo:THREE.BufferGeometry}[]=[
+      {kind:"rope",name:"粗麻绳",x:8.5,y:0.7,z:15.5,color:0xb59a68,geo:new THREE.TorusGeometry(0.32,0.09,8,20)},
+      {kind:"crank",name:"绞盘摇柄",x:132.5,y:0.9,z:8.5,color:0x8a929c,geo:new THREE.BoxGeometry(0.5,0.09,0.09)},
+      {kind:"lamp",name:"煤油灯",x:18.5,y:0.95,z:5.5,color:0xffb84d,geo:new THREE.CylinderGeometry(0.16,0.2,0.42,12)},
+      {kind:"oil",name:"煤油壶",x:58.5,y:0.8,z:10.5,color:0x7a4a22,geo:new THREE.CylinderGeometry(0.18,0.22,0.45,12)},
+      {kind:"skeleton",name:"万能钥匙",x:94.5,y:0.95,z:24.5,color:0xffd76a,geo:new THREE.BoxGeometry(0.34,0.06,0.12)},
+      {kind:"adrenaline",name:"肾上腺素",x:44.5,y:0.95,z:5.5,color:0xe84a5a,geo:new THREE.CylinderGeometry(0.06,0.06,0.34,10)},
+      {kind:"adrenaline",name:"肾上腺素",x:102.5,y:0.95,z:38.5,color:0xe84a5a,geo:new THREE.CylinderGeometry(0.06,0.06,0.34,10)},
+    ];
+    for(const d of defs){ const mesh=mk(d.x,d.y,d.z,d.geo,d.color); this.pickups18.push({kind:d.kind,name:d.name,pos:mesh.position.clone(),mesh,taken:false}); }
+    // stations: well winch frame, gramophone, gas stove, sewer valve
+    mk(16.5,1.0,57.5,new THREE.BoxGeometry(0.18,2.0,0.18),0x6a5136,0.05);
+    mk(20.5,1.0,57.5,new THREE.BoxGeometry(0.18,2.0,0.18),0x6a5136,0.05);
+    mk(18.5,1.95,57.5,new THREE.CylinderGeometry(0.14,0.14,4.0,10),0x8a6a44,0.05).rotation.z=Math.PI/2;
+    mk(44.5,0.55,22.5,new THREE.BoxGeometry(0.9,1.1,0.9),0x5d4030,0.06);
+    this.gramDisc=mk(44.5,1.16,22.5,new THREE.CylinderGeometry(0.38,0.38,0.04,24),0x1c1c20,0.1);
+    mk(44.9,1.45,22.1,new THREE.ConeGeometry(0.32,0.55,16),0xb08a3a,0.12);
+    mk(17.5,0.55,1.5,new THREE.BoxGeometry(1.1,1.1,0.8),0x3c4148,0.06);
+    mk(17.5,1.14,1.5,new THREE.CylinderGeometry(0.3,0.3,0.05,16),0x22262c,0.1);
+    mk(131.5,1.1,77.5,new THREE.TorusGeometry(0.42,0.07,8,20),0xa83a2e,0.18);
+    this.lampLight=new THREE.PointLight(0xffb45e,0,11,1.6); this.scene.add(this.lampLight);
+  }
+  private line18():string{
+    const b:string[]=[];
+    if(this.hasRope)b.push("🪢麻绳"); if(this.hasCrank)b.push("🎡摇柄");
+    if(this.wellReady)b.push(this.wellT>=0?`井口摇${Math.ceil(this.wellT)}秒`:"井口绞盘就绪");
+    if(this.hasLamp)b.push(`🏮煤油灯${this.lampOn?"亮":"灭"}${Math.ceil(this.lampOil)}秒[U]`);
+    if(this.skeletonKeys)b.push(`🗝万能钥匙${this.skeletonKeys}`);
+    if(this.adrenaline)b.push(`💉肾上腺${this.adrenaline}[B]`);
+    if(this.adrenalineT>0)b.push(`💨加速${Math.ceil(this.adrenalineT)}秒`);
+    if(this.gramT>0)b.push(`📻留声机${Math.ceil(this.gramT)}秒`);
+    if(this.valveT>0)b.push(`🌊放水${Math.ceil(this.valveT)}秒`);
+    if(this.gasT>0)b.push(`🔥燃气布好${Math.ceil(this.gasT)}秒`);
+    return b.length?" · "+b.join(" "):"";
+  }
+  private prompt18():string|null{
+    for(const p of this.pickups18) if(!p.taken&&p.pos.distanceTo(this.player.pos)<1.8) return `捡${p.name}`;
+    if(this.near17(18.5,57.5,2.3)) return this.wellT>=0?`摇绞盘中 ${Math.ceil(this.wellT)} 秒——别走远`:this.wellReady?"摇井口绞盘降下去逃出（8秒，声响引她）":(this.hasRope&&this.hasCrank)?"把麻绳和摇柄装上井口绞盘":`井口绞盘缺${this.hasRope?"":"麻绳(车库)"}${this.hasCrank?"":"摇柄(阁楼)"}`;
+    if(this.near17(44.5,22.5,2.1)) return this.gramBroken?"留声机被她砸坏了——过天修好":this.gramT>0?"留声机在唱——她会来客厅":this.gramCd>0?`留声机上弦冷却 ${Math.ceil(this.gramCd)} 秒`:"摇留声机——唱片声把她引到客厅";
+    if(this.near17(17.5,1.5,2.1)) return this.gasUsed?"燃气灶爆燃过了——过天复原":this.gasT>0?`燃气已布好 ${Math.ceil(this.gasT)} 秒——她进厨房就爆燃，快躲远`:"打开燃气灶布气（她进厨房爆燃放倒，你别站近）";
+    if(this.near17(131.5,77.5,2.2)) return this.valveT>0?`水阀放水中 ${Math.ceil(this.valveT)} 秒——蜘蛛游不动`:"拧下水道水阀放水（蜘蛛减速45秒）";
+    if(this.skeletonKeys>0&&this.items.locksLeft.length>0&&this.level.exit.doorPos.distanceTo(this.player.pos)<2.4){
+      const first=DOOR_LOCKS.find(l=>this.items.locksLeft.includes(l.id));
+      if(first&&!this.tools.has(first.tool)) return `用万能钥匙开${first.name}（一次性）`;
+    }
+    return null;
+  }
+  private interact18():boolean{
+    for(const p of this.pickups18){
+      if(!p.taken&&p.pos.distanceTo(this.player.pos)<1.8){
+        p.taken=true;p.mesh.visible=false;this.audio.pickup();
+        if(p.kind==="rope"){this.hasRope=true;this.toast("拿到粗麻绳——配阁楼摇柄装井口绞盘");}
+        else if(p.kind==="crank"){this.hasCrank=true;this.toast("拿到绞盘摇柄——配车库麻绳装井口绞盘");}
+        else if(p.kind==="lamp"){this.hasLamp=true;this.toast("拿到煤油灯——按 U/煤油灯按钮开关，不耗手电但灯亮她更容易察觉");}
+        else if(p.kind==="oil"){this.lampOil=Math.min(360,this.lampOil+180);this.toast(`煤油加满——灯油 ${Math.ceil(this.lampOil)} 秒`);}
+        else if(p.kind==="skeleton"){this.skeletonKeys++;this.toast("拿到万能钥匙——大门任意一道锁一次性打开（有对应工具时不浪费）");}
+        else {this.adrenaline++;this.toast(`拿到肾上腺素（${this.adrenaline}）——按 B/肾上腺按钮，12秒加速`);}
+        this.pushHud(true);return true;
+      }
+    }
+    if(this.near17(18.5,57.5,2.3)){
+      if(this.wellT>=0){this.toast("正在摇绞盘——别走远");return true;}
+      if(!this.wellReady){
+        if(this.hasRope&&this.hasCrank){this.hasRope=false;this.hasCrank=false;this.wellReady=true;this.audio.creak("wardrobe");this.toast("绞盘装好了——再按互动摇 8 秒降进井底暗道逃出");}
+        else {this.toast(`绞盘缺件：${this.hasRope?"":"麻绳在车库 "}${this.hasCrank?"":"摇柄在阁楼"}`);this.audio.click();}
+        this.pushHud(true);return true;
+      }
+      this.wellT=8;this.audio.stinger(0.4);this.toast("开始摇绞盘——吱呀声会引她来后院，守住 8 秒！");
+      this.activeEnemy?.hearNoise(this.player.pos.clone(),20,"decoy");
+      this.pushHud(true);return true;
+    }
+    if(this.near17(44.5,22.5,2.1)){
+      if(this.gramBroken){this.toast("留声机被砸坏了，过天修好");return true;}
+      if(this.gramT>0){this.toast("留声机正在唱");return true;}
+      if(this.gramCd>0){this.toast(`留声机冷却 ${Math.ceil(this.gramCd)} 秒`);return true;}
+      this.gramT=14;this.gramPulse=0;this.audio.stinger(0.45);
+      this.toast("留声机唱起来了——她会来客厅查，快从另一边绕走");
+      if(this.settings.subtitles)this.showSubtitle("留声机唱片声");
+      this.pushHud(true);return true;
+    }
+    if(this.near17(17.5,1.5,2.1)){
+      if(this.gasUsed){this.toast("燃气灶爆燃过了，过天复原");return true;}
+      if(this.gasT>0){this.toast("燃气已经布好了，快躲远");return true;}
+      this.gasT=25;this.audio.click();this.toast("燃气布好了——25 秒内她进厨房灶边就爆燃放倒，你别站近！");
+      this.pushHud(true);return true;
+    }
+    if(this.near17(131.5,77.5,2.2)){
+      if(this.valveT>0){this.toast("水阀正在放水");return true;}
+      this.valveT=45;this.audio.stinger(0.5);this.vibrate(60);
+      let loot="";
+      if(!this.valveLoot){this.valveLoot=true;this.sprays++;this.bandages++;loot="冲出喷雾+绷带！";}
+      this.toast(`拧开水阀——下水道涨水，蜘蛛减速 45 秒。${loot}`);
+      this.pushHud(true);return true;
+    }
+    if(this.skeletonKeys>0&&this.items.locksLeft.length>0&&this.level.exit.doorPos.distanceTo(this.player.pos)<2.4){
+      const first=DOOR_LOCKS.find(l=>this.items.locksLeft.includes(l.id));
+      if(first&&!this.tools.has(first.tool)){
+        this.skeletonKeys--;this.items.locksLeft=this.items.locksLeft.filter(id=>id!==first.id);
+        this.activeEnemy?.raiseAnger(1);this.audio.doorOpen();
+        if(this.items.locksLeft.length===0){this.items.exitUnlocked=true;this.exitUnlocked=true;this.toast(`万能钥匙开了${first.name}——大门全开，快跑！`);}
+        else this.toast(`万能钥匙开了${first.name}——还剩 ${this.items.locksLeft.length} 道锁`);
+        this.pushHud(true);return true;
+      }
+    }
+    return false;
+  }
+  private toggleLamp(){
+    if(!this.hasLamp){this.toast("没有煤油灯——厨房找找");return;}
+    if(!this.lampOn&&this.lampOil<=0){this.toast("煤油灯没油了——储藏室找煤油壶");return;}
+    this.lampOn=!this.lampOn;this.audio.click();
+    this.toast(this.lampOn?"煤油灯亮了——暖光照一圈，但她更容易察觉你":"煤油灯灭了");
+    this.pushHud(true);
+  }
+  private useAdrenaline(){
+    if(this.adrenaline<=0){this.toast("没有肾上腺素——浴室和桑拿房附近找找");return;}
+    if(this.adrenalineT>0){this.toast("肾上腺素还在生效");return;}
+    this.adrenaline--;this.adrenalineT=12;this.player.stamina=1;this.player.boostMult=1.28;
+    this.audio.stinger(0.35);this.vibrate(50);
+    this.toast("肾上腺素——12 秒跑得飞快，体力回满！");
+    this.pushHud(true);
+  }
+  private update18(dt:number){
+    this.gramCd=Math.max(0,this.gramCd-dt);
+    if(this.gramDisc&&this.gramT>0)this.gramDisc.rotation.y+=dt*4;
+    if(this.gramT>0){
+      this.gramT-=dt;this.gramPulse-=dt;
+      const pos=new THREE.Vector3(hxToWorld(44.5),0,hzToWorld(22.5));
+      if(this.gramPulse<=0){this.gramPulse=3;this.activeEnemy?.hearNoise(pos,38,"decoy");}
+      const e=this.activeEnemy;
+      if(e&&!e.downed&&e.state!=="dormant"&&e.pos.distanceTo(pos)<2.6){
+        this.gramT=0;this.gramBroken=true;e.raiseAnger(1);this.audio.stinger(0.65);this.vibrate(70);
+        this.unlockAchievement("gramophone-lure");
+        this.toast("她一巴掌砸停了留声机——更生气了，过天修好");
+        this.pushHud(true);
+      } else if(this.gramT<=0){this.gramCd=75;this.toast("留声机唱完了——上弦冷却 75 秒");this.pushHud(true);}
+    }
+    if(this.wellT>=0){
+      if(Math.hypot(hxToWorld(18.5)-this.player.pos.x,hzToWorld(57.5)-this.player.pos.z)<3.2&&!this.hiding.active){
+        const before=Math.ceil(this.wellT);this.wellT-=dt;
+        if(Math.ceil(this.wellT)!==before){this.audio.click();this.activeEnemy?.hearNoise(this.player.pos.clone(),18,"decoy");}
+        if(this.wellT<=0){this.wellT=-1;this.winEscape("你逃出去了——井口绞盘");}
+      } else {this.toast("离开井口，绞盘停了——回去继续摇");this.wellT=-1;this.pushHud(true);}
+    }
+    if(this.lampLight){
+      if(this.lampOn){
+        this.lampOil-=dt;
+        if(this.lampOil<=0){this.lampOil=0;this.lampOn=false;this.toast("煤油灯油尽灭了——找煤油壶");this.pushHud(true);}
+      }
+      this.lampLight.intensity=this.lampOn?14:0;
+      this.lampLight.position.set(this.player.pos.x,1.5,this.player.pos.z);
+      const e=this.activeEnemy;
+      if(e){const nm=this.mode.id==="nightmare";const d=Math.min(4,Math.max(0,this.day-1));
+        e.noticeMult=this.difficulty.noticeMult*(nm?1.15:1)*(1+Math.min(0.12,0.03*d))*(this.lampOn&&!this.hiding.active?1.35:1);}
+    }
+    if(this.adrenalineT>0){this.adrenalineT-=dt;if(this.adrenalineT<=0){this.player.boostMult=1;this.fearSpike=Math.min(1,this.fearSpike+0.25);this.toast("肾上腺素退了——心跳得厉害");this.pushHud(true);}}
+    if(this.valveT>0)this.valveT-=dt;
+    if(this.gasT>0){
+      this.gasT-=dt;
+      const stove=new THREE.Vector3(hxToWorld(17.5),0,hzToWorld(1.5));
+      const e=this.activeEnemy;
+      if(e&&!e.downed&&e.state!=="dormant"&&e.pos.distanceTo(stove)<4.2){
+        this.gasT=0;this.gasUsed=true;e.knockDown(45);e.raiseAnger(1);
+        this.audio.stinger(0.85);this.vibrate([90,40,90]);this.fearSpike=1;
+        this.unlockAchievement("gas-boom");
+        if(this.player.pos.distanceTo(stove)<4.5){this.player.injured=true;this.toast("燃气爆燃放倒了她——你站太近，腿被燎伤了，找绷带！");}
+        else this.toast("燃气爆燃——她被放倒了，约 45 秒，快搜！");
+        if(this.settings.subtitles)this.showSubtitle("厨房爆燃声");
+        this.pushHud(true);
+      } else if(this.gasT<=0){this.toast("燃气散了——灶还能再布");this.pushHud(true);}
+    }
+  }
   private portalInReach(): { label: string; to: { x: number; z: number }; lockedTool?: string } | null {
     for (const p of PORTALS) {
       const ends: [{ x: number; z: number }, { x: number; z: number }][] = [
@@ -2847,8 +3040,8 @@ export class Engine {
 
   private winEscape(how: string) {
     const secs = Math.floor(this.elapsed - this.startedAt);
-    const route = how.includes("信号") ? "signal" : how.includes("下水道") ? "sewer" : how.includes("修车") ? "car" : how.includes("管道") ? "pipe" : how.includes("棚屋") ? "shed" : "front";
-    how += route === "car" ? "。车灯撕开雨幕，老屋在后视镜里越来越小。"
+    const route = how.includes("井口") ? "well" : how.includes("信号") ? "signal" : how.includes("下水道") ? "sewer" : how.includes("修车") ? "car" : how.includes("管道") ? "pipe" : how.includes("棚屋") ? "shed" : "front";
+    how += route === "well" ? "。绞盘吱呀着把你降进井底暗道，头顶的月光缩成一个小圆。" : route === "car" ? "。车灯撕开雨幕，老屋在后视镜里越来越小。"
       : route === "sewer" ? "。你钻进管道，污水声在身后远去，蜘蛛的腿敲在石壁上。" : route === "pipe" ? "。你从管道爬进夜里，身后老屋的灯一盏盏熄了。"
       : route === "signal" ? "。信号灯在阁楼窗外一闪一闪，远处传来车声——有人看见了。"
       : route === "shed" ? "。棚屋侧门在身后合上，院子里的风把雨吹斜了。"
@@ -2880,6 +3073,7 @@ export class Engine {
       return;
     }
     const camDir = this.player.camera.getWorldDirection(this.vCamDir);
+    if (this.interact18()) return;
     if (this.interact17()) return;
     if (this.interact16()) return;
     if (this.interact15()) return;
@@ -3234,6 +3428,7 @@ export class Engine {
       this.updateMechanisms15(dt);
       this.update16(dt);
       this.update17(dt);
+      this.update18(dt);
       // v0.4 broken attic floor: fall to foyer, loud
       this.brokenFloorCd = Math.max(0, this.brokenFloorCd - dt);
       if (this.brokenFloorCd <= 0 && !this.hiding.active) {
@@ -3334,7 +3529,8 @@ export class Engine {
       const door = this.level.doorInReach(this.player.camera.position, camDir);
       const escP = this.escapeInReach();
       const portalP = this.portalInReach();
-      if (this.prompt17()) prompt = this.prompt17();
+      if (this.prompt18()) prompt = this.prompt18();
+      else if (this.prompt17()) prompt = this.prompt17();
       else if (this.prompt16()) prompt = this.prompt16();
       else if (this.prompt15()) prompt = this.prompt15();
       else if (this.carPrompt()) prompt = this.carPrompt();
@@ -3680,7 +3876,7 @@ export class Engine {
         (this.signalBattery ? " · 🔋信号电池" : "") +
         (this.signalT >= 0 ? ` · 📡信号${Math.ceil(this.signalT)}秒` : "") +
         this.compassHint() +
-        this.line17() +
+        this.line17() + this.line18() +
         this.stagingLine() + this.routeChecklist() +
         (this.day > 1 ? ` · 📈第${this.day}天她更快听更远` : "") +
         (this.droppedTools.length ? ` · 🧲地上:${this.droppedTools.map((d) => TOOL_NAMES[d.tool]).join("、")}` : "") +
@@ -3737,6 +3933,7 @@ export class Engine {
       if (route === "car") this.unlockAchievement("car-escape");
       if (route === "sewer") this.unlockAchievement("sewer-escape");
       if (route === "signal") this.unlockAchievement("signal-escape");
+      if (route === "well") this.unlockAchievement("well-escape");
       if (this.catches === 0 && this.mode.id !== "practice") this.unlockAchievement("no-catch");
       if (this.mode.id === "nightmare") this.unlockAchievement("nightmare-escape");
       if (this.mode.id === "timed") this.unlockAchievement("timed-escape");

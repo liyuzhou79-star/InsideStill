@@ -30,6 +30,8 @@ export class Player {
   noclip = false;
   /** v0.3 cheat menu */
   speedMult = 1;
+  /** v0.18 adrenaline boost */
+  boostMult = 1;
   fly = false;
   flyY = 0;
   /** P5: hidden in a wardrobe / under a bed — input, steps and collision frozen */
@@ -385,7 +387,7 @@ export class Player {
     if (this.sneaking) maxSpeed = WALK_SPEED * 0.48;
     if (this.injured) maxSpeed *= 0.72; // v0.6 limp until bandaged
     if (this.noclip) maxSpeed *= 2.4;
-    maxSpeed *= this.speedMult;
+    maxSpeed *= this.speedMult * this.boostMult;
     if (this.fly) {
       if (this.keys.has("Space")) this.flyY = Math.min(6, this.flyY + dt * 3);
       if (this.keys.has("KeyZ")) this.flyY = Math.max(0, this.flyY - dt * 3);
