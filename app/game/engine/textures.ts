@@ -201,6 +201,46 @@ export function makeWallpaperMaps(
     ctx.fillRect(-randRange(rng, 2, 7), 0, randRange(rng, 4, 14), len);
     ctx.restore();
   }
+  // v0.5 peeling paint: chipped patches revealing grey plaster with a
+  // blue-green damp tinge, plus hairline cracks (own procedural aging).
+  for (let sIdx = 0; sIdx < 22; sIdx++) {
+    const px = rng() * S;
+    const py = S * randRange(rng, 0.08, 0.92);
+    const rad = randRange(rng, 18, 90);
+    ctx.globalAlpha = randRange(rng, 0.35, 0.7);
+    ctx.fillStyle = rng() < 0.4 ? "#7d8478" : "#8a8578";
+    ctx.beginPath();
+    const pts = 7 + Math.floor(rng() * 5);
+    for (let i = 0; i < pts; i++) {
+      const a = (i / pts) * Math.PI * 2;
+      const rr = rad * randRange(rng, 0.45, 1);
+      const vx = px + Math.cos(a) * rr;
+      const vy2 = py + Math.sin(a) * rr * 0.72;
+      if (i === 0) ctx.moveTo(vx, vy2); else ctx.lineTo(vx, vy2);
+    }
+    ctx.closePath();
+    ctx.fill();
+    // curled flake shadow on one edge
+    ctx.globalAlpha = 0.25;
+    ctx.strokeStyle = "#2e2a20";
+    ctx.lineWidth = 2;
+    ctx.stroke();
+  }
+  ctx.globalAlpha = 0.28;
+  ctx.strokeStyle = "#3c382c";
+  for (let sIdx = 0; sIdx < 9; sIdx++) {
+    ctx.lineWidth = randRange(rng, 0.6, 1.4);
+    let cx = rng() * S;
+    let cy = rng() * S * 0.5;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    for (let i = 0; i < 6; i++) {
+      cx += randRange(rng, -26, 26);
+      cy += randRange(rng, 24, 70);
+      ctx.lineTo(cx, cy);
+    }
+    ctx.stroke();
+  }
   ctx.globalAlpha = 1;
 
   return {
@@ -243,7 +283,12 @@ export function makeWoodFloorMaps(seed: number): PBRMaps {
       const speck = n1.noise(x * 0.6, y * 0.6) * 0.12;
       const k = (grain + speck) * boardTone;
 
-      let r = 124 * k, g = 93 * k, b = 58 * k;
+      // v0.5 aged grey-brown boards (desaturated, decades of wear)
+      let r = 108 * k, g = 88 * k, b = 64 * k;
+      const grey = (r + g + b) / 3;
+      r = r * 0.72 + grey * 0.28;
+      g = g * 0.72 + grey * 0.28;
+      b = b * 0.72 + grey * 0.28;
 
       // Gaps between planks + board end joints.
       const gapRow = inRow < 2 || inRow > plankH - 3;

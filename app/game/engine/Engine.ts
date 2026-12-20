@@ -11,7 +11,7 @@ import { Weapons, WEAPONS, WEAPON_SLOTS, AMMO_PER_BOX, WeaponId } from "./weapon
 import { Hiding, HIDE_EXIT_TIME } from "./hiding";
 import { FURNITURE_SLUGS, loadFurnitureModels } from "./furniture";
 import { randRange } from "./rng";
-import { hxToWorld, hzToWorld } from "./house";
+import { hxToWorld, hzToWorld, PORTALS, ZONE_NAMES } from "./house";
 
 export type GameState = "idle" | "playing" | "paused" | "dying" | "dead" | "won";
 
@@ -53,6 +53,14 @@ export interface HudState {
   trappedLeft: number;
   /** v0.3 ESP antenna line target (percent coords) */
   esp: { x: number; y: number } | null;
+  /** v0.4 current floor name */
+  floor: string;
+  /** v0.5 sound subtitle line (null = none) */
+  subtitle: string | null;
+  /** v0.5 breath 0..1 while hidden (1 = full) */
+  breath: number;
+  /** v0.5 holding breath right now */
+  breathHold: boolean;
 }
 
 /** v0.3 difficulty tiers — hardest keeps the user's fly-fast chase ratio. */
@@ -121,6 +129,9 @@ export class Engine {
   /** v0.3 story notes */
   private notes: { pos: THREE.Vector3; text: string; read: boolean; mesh: THREE.Mesh }[] = [];
   private notesFound = 0;
+  /** v0.4 searchable drawers/cabinets */
+  private drawers: { pos: THREE.Vector3; loot: string; searched: boolean; mesh: THREE.Mesh }[] = [];
+  private brokenFloorCd = 0;
   /** v0.3 thrown stone */
   private throwCd = 0;
   private stone: { mesh: THREE.Mesh; vel: THREE.Vector3; active: boolean } | null = null;
@@ -150,6 +161,18 @@ export class Engine {
   /** dead fixtures temporarily sputtering alive — index -> seconds left */
   private fixtureFlare = new Map<number, number>();
   private nextAmbientEvent = 18;
+  /** v0.5 atmosphere: blackout seconds left, radio event timer, lightning */
+  private blackoutT = 0;
+  private nextRadioEvent = 55;
+  private lightningT = 0;
+  private lightningLight: THREE.AmbientLight | null = null;
+  /** v0.5 subtitles + breath-hold */
+  private subtitleText: string | null = null;
+  private subtitleT = 0;
+  private breath = 1;
+  private gaspCd = 0;
+  /** v0.5 settings from shell (persisted there) */
+  private settings = { subtitles: true, vibration: true };
   private hudTimer = 0;
   private lastPrompt: string | null = null;
   /** crosshair hit-marker seconds left (P4) */
@@ -214,6 +237,11 @@ export class Engine {
     // ceiling lamps (fixtures) and the flashlight do the real work.
     this.scene.add(new THREE.AmbientLight(0x352c1c, 0.55));
     this.scene.add(new THREE.HemisphereLight(0xffe2b0, 0x2e2820, 0.35));
+    // v0.5 lightning flash light (intensity driven in loop)
+    this.lightningLight = new THREE.AmbientLight(0xcfe0ff, 0);
+    this.scene.add(this.lightningLight);
+    this.audio.onEvent = (text) => { if (this.settings.subtitles) this.showSubtitle(text); };
+    this.audio.onLightning = () => { this.lightningT = 0.55; this.vibrate(35); };
 
     this.level = new Level(seed);
     this.level.build(this.scene);
@@ -250,6 +278,8 @@ export class Engine {
     this.items = new Items(this.level, seed, this.scene, this.hiding.spots, presetIndex);
     loadFurnitureModels(this.level);
     this.buildTrapsCreaksNotes();
+    this.buildPortalsDrawers();
+    this.buildHouseDressing();
 
     this.weapons = new Weapons(this.level, this.player);
     this.weapons.addTo(this.scene);
@@ -296,6 +326,27 @@ export class Engine {
   }
 
   /* ----------------------------- lifecycle ----------------------------- */
+
+  /** v0.5 sound settings from shell; safe any time */
+  applyAudioSettings(s: {
+    master: number; music: number; sfx: number;
+    subtitles: boolean; vibration: boolean;
+  }) {
+    this.settings.subtitles = s.subtitles;
+    this.settings.vibration = s.vibration;
+    this.audio.setVolumes(s.master, s.music, s.sfx);
+  }
+
+  private showSubtitle(text: string) {
+    this.subtitleText = text;
+    this.subtitleT = 3.2;
+    this.pushHud(true);
+  }
+
+  private vibrate(pattern: number | number[]) {
+    if (!this.settings.vibration) return;
+    try { navigator.vibrate?.(pattern); } catch { /* unsupported */ }
+  }
 
   start() {
     if (this.state !== "idle") return;
@@ -596,6 +647,7 @@ export class Engine {
       this.pushHud(true);
     };
     e.onCheckSpot = () => this.onEnemyCheckSpot(e);
+    e.onStairs = () => { this.toast("楼梯有脚步声——她换层了"); if (this.settings.subtitles) this.showSubtitle("楼梯有脚步声——她换层了"); this.audio.creak("wardrobe"); };
     e.onTeleport = (from, to) => {
       this.vfx.teleportPuff(from, false);
       this.vfx.teleportPuff(to, false);
@@ -769,6 +821,7 @@ export class Engine {
         t.group.visible = false;
         this.player.trappedT = 3;
         this.player.shake = 1;
+        this.vibrate(140);
         this.audio.stinger(0.7);
         this.activeEnemy?.hearNoise(pp.clone(), 32);
         this.toast("捕兽夹！挣脱要 3 秒——她听见了");
@@ -984,6 +1037,285 @@ export class Engine {
 
   /* ----------------------------- gameplay ----------------------------- */
 
+
+  /* ---------------- v0.4 portals / drawers / escapes ---------------- */
+  private buildPortalsDrawers() {
+    // v0.5 visible staircases at every portal end (own geometry): flight
+    // of steps + stringers + railing balusters + handrail + newel post +
+    // top landing + warm lamp, so floors read as a real multi-story house
+    // instead of teleport pads. Visual only; interaction stays at the base.
+    const stepMat = new THREE.MeshStandardMaterial({ color: 0x6b5136, roughness: 0.85 });
+    const railMat = new THREE.MeshStandardMaterial({ color: 0x7a5c3a, roughness: 0.8 });
+    const darkMat = new THREE.MeshStandardMaterial({ color: 0x3d2f20, roughness: 0.95 });
+    const glowMat = new THREE.MeshBasicMaterial({ color: 0xffc873 });
+    for (const p of PORTALS) {
+      for (const end of [p.a, p.b]) {
+        const g = new THREE.Group();
+        g.position.set(hxToWorld(end.x + 0.5), 0, hzToWorld(end.z + 0.5));
+        // deterministic facing per portal end so flights vary
+        g.rotation.y = ((end.x * 7 + end.z * 13) % 4) * (Math.PI / 2);
+        const STEPS = 9;
+        for (let i = 0; i < STEPS; i++) {
+          const step = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.09, 0.34), stepMat);
+          step.position.set(0, 0.12 + i * 0.27, 0.9 - i * 0.32);
+          step.castShadow = true; step.receiveShadow = true;
+          g.add(step);
+          const riser = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.27, 0.05), darkMat);
+          riser.position.set(0, 0.0 + i * 0.27, 1.05 - i * 0.32);
+          g.add(riser);
+        }
+        // top landing slab
+        const landing = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.12, 1.1), stepMat);
+        landing.position.set(0, 0.12 + STEPS * 0.27, 0.9 - STEPS * 0.32 - 0.4);
+        landing.castShadow = true;
+        g.add(landing);
+        // railings both sides: balusters + sloped handrail + newel balls
+        for (const side of [-0.82, 0.82]) {
+          for (let i = 0; i < STEPS; i += 1) {
+            const bal = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.85, 6), railMat);
+            bal.position.set(side, 0.55 + i * 0.27, 0.9 - i * 0.32);
+            g.add(bal);
+          }
+          const railLen = Math.hypot(STEPS * 0.32, STEPS * 0.27);
+          const rail = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.06, railLen), railMat);
+          rail.position.set(side, 1.0 + (STEPS * 0.27) / 2, 0.9 - (STEPS * 0.32) / 2);
+          rail.rotation.x = Math.atan2(STEPS * 0.27, STEPS * 0.32);
+          rail.castShadow = true;
+          g.add(rail);
+          const newel = new THREE.Mesh(new THREE.BoxGeometry(0.13, 1.15, 0.13), darkMat);
+          newel.position.set(side, 0.57, 1.15);
+          g.add(newel);
+          const ball = new THREE.Mesh(new THREE.SphereGeometry(0.09, 10, 8), railMat);
+          ball.position.set(side, 1.2, 1.15);
+          g.add(ball);
+        }
+        const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.07, 10, 8), glowMat);
+        lamp.position.set(0.95, 2.1, -0.6);
+        g.add(lamp);
+        this.scene.add(g);
+      }
+    }
+    // Searchable drawers/cabinets across floors (own placement).
+    const drawerDefs: [number, number, string][] = [
+      [76, 1, "battery"], [85, 1, "ammo"], [94, 10, "battery"], [104, 6, "note"],
+      [127, 10, "ammo"], [143, 10, "battery"], [75, 46, "ammo"], [102, 46, "battery"],
+      [137, 51, "ammo"], [24, 62, "battery"], [20, 1, "ammo"], [44, 17, "battery"],
+    ];
+    const wood = new THREE.MeshStandardMaterial({ color: 0x6f5232, roughness: 0.85 });
+    for (const [hx, hz, loot] of drawerDefs) {
+      const mesh = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.9, 0.55), wood);
+      mesh.position.set(hxToWorld(hx), 0.45, hzToWorld(hz));
+      mesh.castShadow = true; mesh.receiveShadow = true;
+      this.scene.add(mesh);
+      this.drawers.push({ pos: mesh.position.clone(), loot, searched: false, mesh });
+    }
+    // Broken attic floor visual (dark hole patch in jail).
+    const hole = new THREE.Mesh(
+      new THREE.BoxGeometry(1.3, 0.03, 1.3),
+      new THREE.MeshStandardMaterial({ color: 0x0a0806, roughness: 1 }),
+    );
+    hole.position.set(hxToWorld(126.5), 0.02, hzToWorld(17.5));
+    this.scene.add(hole);
+  }
+
+  /**
+   * v0.5 house-look pass (own geometry/materials): foyer two-story feel
+   * (mezzanine balcony + railing + paintings + candlesticks + bell alarm
+   * + high shelf with tin + stair-closet door), upper landing railing,
+   * per-zone clutter, cobwebs, floating dust, basement car body.
+   */
+  private buildHouseDressing() {
+    const wood = new THREE.MeshStandardMaterial({ color: 0x6f5232, roughness: 0.85 });
+    const darkWood = new THREE.MeshStandardMaterial({ color: 0x46331f, roughness: 0.92 });
+    const railMat = new THREE.MeshStandardMaterial({ color: 0x7a5c3a, roughness: 0.8 });
+    const crateMat = new THREE.MeshStandardMaterial({ color: 0x8a6f47, roughness: 0.95 });
+    const barrelMat = new THREE.MeshStandardMaterial({ color: 0x5d4a33, roughness: 0.9 });
+    const paperMat = new THREE.MeshStandardMaterial({ color: 0xcbbfa5, roughness: 1 });
+    const glowMat = new THREE.MeshBasicMaterial({ color: 0xffd9a0 });
+    const add = (mesh: THREE.Mesh, hx: number, y: number, hz: number, ry = 0) => {
+      mesh.position.set(hxToWorld(hx), y, hzToWorld(hz));
+      mesh.rotation.y = ry;
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      this.scene.add(mesh);
+      return mesh;
+    };
+    const box = (w: number, h: number, d: number, m: THREE.Material) =>
+      new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m);
+
+    /* ---- foyer: mezzanine balcony along east wall + railing ---- */
+    // foyer rect x20..33, z22..43; front door south wall x29..30
+    add(box(1.6, 0.14, 16, wood), 32.2, 2.62, 32); // balcony slab
+    for (let i = 0; i < 26; i++) {
+      const bal = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.85, 6), railMat);
+      add(bal, 31.5, 3.1, 24.5 + i * 0.6);
+    }
+    add(box(0.08, 0.07, 16, railMat), 31.5, 3.56, 32); // handrail
+    // paintings on foyer west wall (own canvas art via colored panels+frames)
+    const artCols = [0x4a4238, 0x39424a, 0x54443a];
+    for (let i = 0; i < 3; i++) {
+      add(box(0.08, 1.5, 0.95, darkWood), 20.35, 1.85, 27 + i * 4.2);
+      const art = box(0.05, 1.3, 0.78,
+        new THREE.MeshStandardMaterial({ color: artCols[i], roughness: 0.95 }));
+      add(art, 20.42, 1.85, 27 + i * 4.2);
+    }
+    // candlesticks flanking the front door + bell alarm + high shelf/tin
+    for (const cx of [27.6, 31.6]) {
+      add(box(0.7, 0.06, 0.3, wood), cx, 1.72, 43.2);
+      const candle = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.045, 0.34, 8),
+        new THREE.MeshStandardMaterial({ color: 0xe8dcc0, roughness: 0.6 }));
+      add(candle, cx, 1.92, 43.2);
+      const flame = new THREE.Mesh(new THREE.SphereGeometry(0.035, 8, 6), glowMat);
+      add(flame, cx, 2.14, 43.2);
+    }
+    add(box(0.34, 0.44, 0.14, new THREE.MeshStandardMaterial({
+      color: 0x7a2e22, roughness: 0.6, metalness: 0.3 })), 32.4, 1.9, 43.25); // bell alarm box
+    add(box(1.5, 0.06, 0.34, wood), 23.5, 2.35, 22.4); // high shelf
+    const tin = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.3, 12),
+      new THREE.MeshStandardMaterial({ color: 0x5d7263, roughness: 0.45, metalness: 0.6 }));
+    add(tin, 23.9, 2.53, 22.4);
+    add(box(0.95, 1.9, 0.08, darkWood), 30.8, 0.95, 24.2); // stair-closet door visual
+
+    /* ---- upper landing railing + stairwell shaft glow ---- */
+    // landing rect x70..99, z12..15; railing run along the middle south edge
+    for (let i = 0; i < 18; i++) {
+      const bal = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.85, 6), railMat);
+      add(bal, 79 + i * 0.62, 0.43, 15.45);
+    }
+    add(box(11.4, 0.07, 0.08, railMat), 84.3, 0.9, 15.45);
+
+    /* ---- clutter per zone: crates, barrels, paper piles (own scatter) ---- */
+    const clutter: [number, number, number][] = [
+      // hx, hz, kind 0 crate 1 barrel 2 papers
+      [72, 2, 0], [88, 10, 2], [97, 2, 1], [108, 6, 0], [101, 14, 0],
+      [122, 2, 0], [150, 10, 1], [121, 22, 0], [142, 22, 2], [135, 3, 0],
+      [72, 45, 1], [94, 50, 0], [108, 45, 1], [71, 62, 0], [97, 62, 1],
+      [122, 44, 0], [142, 58, 2], [121, 58, 1],
+      [2, 53, 1], [18, 70, 0], [28, 53, 0], [3, 42, 2], [58, 42, 0],
+      [45, 2, 2], [15, 1, 1], [37, 17, 0],
+    ];
+    for (const [hx, hz, kind] of clutter) {
+      if (kind === 0) {
+        add(box(0.85, 0.85, 0.85, crateMat), hx, 0.43, hz, (hx * 13 + hz * 7) % 3 * 0.4);
+        if ((hx + hz) % 3 === 0) add(box(0.62, 0.62, 0.62, crateMat), hx, 1.16, hz, 0.5);
+      } else if (kind === 1) {
+        const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.38, 0.95, 12), barrelMat);
+        add(barrel, hx, 0.48, hz);
+      } else {
+        add(box(0.7, 0.09, 0.5, paperMat), hx, 0.05, hz, (hx + hz) % 5 * 0.35);
+        add(box(0.55, 0.07, 0.42, paperMat), hx + 0.15, 0.13, hz, 0.8);
+      }
+    }
+
+    /* ---- basement car body (own low-poly) + workbench clutter ---- */
+    const carPaint = new THREE.MeshStandardMaterial({ color: 0x4d5a63, roughness: 0.5, metalness: 0.4 });
+    const carDark = new THREE.MeshStandardMaterial({ color: 0x1c1e20, roughness: 0.9 });
+    add(box(1.8, 0.55, 4.2, carPaint), 88.5, 0.55, 43.5);
+    add(box(1.6, 0.5, 2.1, carDark), 88.5, 1.05, 43.3);
+    for (const [wx, wz] of [[87.7, 42], [89.3, 42], [87.7, 45], [89.3, 45]] as const) {
+      const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.34, 0.22, 14), carDark);
+      wheel.rotation.z = Math.PI / 2;
+      add(wheel, wx, 0.34, wz);
+    }
+
+    /* ---- cobwebs in attic/basement/secret corners ---- */
+    const webMat = new THREE.LineBasicMaterial({ color: 0xb8b4a4, transparent: true, opacity: 0.4 });
+    const webSpots: [number, number][] = [
+      [120.4, 0.4], [151.6, 0.4], [120.4, 23.6], [70.4, 36.4], [109.6, 36.4],
+      [120.4, 36.4], [143.6, 59.6], [70.4, 0.4], [20.4, 22.4], [59.6, 0.4],
+    ];
+    for (const [hx, hz] of webSpots) {
+      const cx = hxToWorld(hx), cz = hzToWorld(hz);
+      const pts: THREE.Vector3[] = [];
+      for (let i = 0; i < 7; i++) {
+        const a = (i / 6) * Math.PI * 0.5;
+        pts.push(new THREE.Vector3(cx, 2.88, cz));
+        pts.push(new THREE.Vector3(
+          cx + Math.cos(a) * 0.85 * (hx % 1 > 0.5 ? -1 : 1), 2.88 - Math.sin(a) * 0.85,
+          cz + Math.sin(a) * 0.85 * (hz % 1 > 0.5 ? -1 : 1)));
+      }
+      for (let r = 0.3; r <= 0.85; r += 0.18) {
+        for (let i = 0; i < 6; i++) {
+          const a1 = (i / 6) * Math.PI * 0.5;
+          const a2 = ((i + 1) / 6) * Math.PI * 0.5;
+          pts.push(new THREE.Vector3(cx + Math.cos(a1) * r, 2.88 - Math.sin(a1) * r, cz + Math.sin(a1) * r));
+          pts.push(new THREE.Vector3(cx + Math.cos(a2) * r, 2.88 - Math.sin(a2) * r, cz + Math.sin(a2) * r));
+        }
+      }
+      const geo = new THREE.BufferGeometry().setFromPoints(pts);
+      this.scene.add(new THREE.LineSegments(geo, webMat));
+    }
+
+    /* ---- floating dust motes (foyer/attic/upper) ---- */
+    const dustCount = 700;
+    const dustPos = new Float32Array(dustCount * 3);
+    const dustZones: [number, number, number, number][] = [
+      [20, 22, 33, 43], [70, 0, 109, 27], [120, 0, 151, 23],
+    ];
+    for (let i = 0; i < dustCount; i++) {
+      const z = dustZones[i % dustZones.length];
+      dustPos[i * 3] = hxToWorld(z[0] + Math.random() * (z[2] - z[0]));
+      dustPos[i * 3 + 1] = 0.3 + Math.random() * 2.4;
+      dustPos[i * 3 + 2] = hzToWorld(z[1] + Math.random() * (z[3] - z[1]));
+    }
+    const dustGeo = new THREE.BufferGeometry();
+    dustGeo.setAttribute("position", new THREE.BufferAttribute(dustPos, 3));
+    const dust = new THREE.Points(dustGeo, new THREE.PointsMaterial({
+      color: 0xd8c9a3, size: 0.02, transparent: true, opacity: 0.55,
+    }));
+    this.scene.add(dust);
+  }
+
+  private portalInReach(): { label: string; to: { x: number; z: number }; lockedTool?: string } | null {
+    for (const p of PORTALS) {
+      const ends: [{ x: number; z: number }, { x: number; z: number }][] = [
+        [p.a, p.b],
+        ...(p.oneWay ? [] : [[p.b, p.a] as [{ x: number; z: number }, { x: number; z: number }]]),
+      ];
+      for (const [from, to] of ends) {
+        const wx = hxToWorld(from.x + 0.5), wz = hzToWorld(from.z + 0.5);
+        if (Math.hypot(wx - this.player.pos.x, wz - this.player.pos.z) < 1.7) {
+          return { label: p.label, to, lockedTool: p.lockedTool };
+        }
+      }
+    }
+    return null;
+  }
+
+  private drawerInReach() {
+    for (const d of this.drawers) {
+      if (!d.searched && Math.hypot(d.pos.x - this.player.pos.x, d.pos.z - this.player.pos.z) < 1.7) return d;
+    }
+    return null;
+  }
+
+  /** v0.4 second escapes: cellar pipe (crowbar+brass key), shed side door (cutters) */
+  private escapeInReach(): { label: string; ok: boolean; need: string } | null {
+    const spots = [
+      { x: 102, z: 61, label: "钻管道逃出", tools: ["crowbar", "brass-key"], need: "需要撬棍+黄铜钥匙" },
+      { x: 28, z: 57, label: "剪开棚屋侧门逃出", tools: ["bolt-cutters"], need: "需要断线钳" },
+    ];
+    for (const sp of spots) {
+      const wx = hxToWorld(sp.x + 0.5), wz = hzToWorld(sp.z + 0.5);
+      if (Math.hypot(wx - this.player.pos.x, wz - this.player.pos.z) < 1.9) {
+        return { label: sp.label, ok: sp.tools.every((t) => this.tools.has(t)), need: sp.need };
+      }
+    }
+    return null;
+  }
+
+  private winEscape(how: string) {
+    this.setState("won");
+    this.audio.win();
+    this.toast(how);
+    this.callbacks.onStats({
+      seconds: Math.floor(this.elapsed - this.startedAt),
+      kills: this.kills,
+      enemy: null,
+    });
+    document.exitPointerLock();
+  }
+
   private tryInteract() {
     // Hidden: E is always "get out".
     if (this.hiding.active) {
@@ -997,6 +1329,41 @@ export class Engine {
       if (!note.read) { note.read = true; this.notesFound++; }
       this.toast(note.text);
       this.audio.pickup();
+      this.pushHud(true);
+      return;
+    }
+    const esc = this.escapeInReach();
+    if (esc) {
+      if (esc.ok) this.winEscape("你逃出去了——" + esc.label);
+      else { this.toast(esc.need); this.audio.click(); }
+      this.pushHud(true);
+      return;
+    }
+    const portal = this.portalInReach();
+    if (portal) {
+      if (portal.lockedTool && !this.tools.has(portal.lockedTool)) {
+        this.toast("书架推不动——需要撬棍撬开");
+        this.audio.click();
+        return;
+      }
+      this.player.pos.set(hxToWorld(portal.to.x + 0.5), 0, hzToWorld(portal.to.z + 0.5));
+      this.player.vel.set(0, 0, 0);
+      this.audio.creak("wardrobe");
+      this.activeEnemy?.hearNoise(this.player.pos, 9);
+      const zone = this.level.zoneOfWorld(this.player.pos.x, this.player.pos.z);
+      this.toast(`到了${ZONE_NAMES[zone] ?? zone}——楼梯声可能引她来`);
+      this.pushHud(true);
+      return;
+    }
+    const drawer = this.drawerInReach();
+    if (drawer) {
+      drawer.searched = true;
+      drawer.mesh.position.y = 0.3;
+      this.audio.creak("wardrobe");
+      this.activeEnemy?.hearNoise(this.player.pos, 7);
+      if (drawer.loot === "battery") { this.player.battery = 1; this.toast("抽屉里有电池——手电回满"); }
+      else if (drawer.loot === "ammo") { this.weapons.addAmmo(AMMO_PER_BOX); this.toast("抽屉里有子弹"); }
+      else { this.notesFound++; this.toast("抽屉里有纸条：「楼梯响的时候，她在换层。」"); }
       this.pushHud(true);
       return;
     }
@@ -1122,10 +1489,11 @@ export class Engine {
     const right = this.vB.crossVectors(camDir, UP).normalize();
     this.audio.spotCheck(dist, toEntity.dot(right), this.hiding.active?.def.kind);
     this.fearSpike = Math.min(1, this.fearSpike + 0.35);
-    if (this.hiding.active) this.toast("IT'S LOOKING — DON'T BREATHE");
+    if (this.hiding.active) { this.toast("她在查这里——屏住呼吸！"); this.vibrate([40,30,40]); }
   }
 
   private onScreech() {
+    this.vibrate([70, 40, 70]);
     this.audio.screech(this.activeEnemy?.cfg.slug ?? "old-lady");
     this.fearSpike = 1;
     this.glitch = Math.min(1, this.glitch + 0.8);
@@ -1138,13 +1506,17 @@ export class Engine {
     toEntity.normalize();
     const camDir = this.player.camera.getWorldDirection(this.vCamDir);
     const right = this.vB.crossVectors(camDir, UP).normalize();
-    this.audio.entityStep(dist, toEntity.dot(right), e.cfg.slug);
+    const sameZone =
+      this.level.zoneOfWorld(e.pos.x, e.pos.z) ===
+      this.level.zoneOfWorld(this.player.pos.x, this.player.pos.z);
+    this.audio.entityStep(dist, toEntity.dot(right), e.cfg.slug, !sameZone);
   }
 
   private beginDeath(killer: Enemy) {
     if (this.state !== "playing") return;
     if (this.cheats.god) return; // it reaches for you and passes through
     this.killer = killer;
+    this.vibrate([220, 80, 220]);
     this.setState("dying");
     this.deathT = 0;
     this.audio.death(killer.cfg.slug);
@@ -1214,9 +1586,25 @@ export class Engine {
       this.items.update(dt, t);
       this.level.updateDoors(dt);
       this.updateTrapsCreaksStone(dt);
+      // v0.4 broken attic floor: fall to foyer, loud
+      this.brokenFloorCd = Math.max(0, this.brokenFloorCd - dt);
+      if (this.brokenFloorCd <= 0 && !this.hiding.active) {
+        const hx = hxToWorld(126.5), hz = hzToWorld(17.5);
+        if (Math.hypot(hx - this.player.pos.x, hz - this.player.pos.z) < 0.75) {
+          this.brokenFloorCd = 5;
+          this.player.pos.set(hxToWorld(26.5), 0, hzToWorld(30.5));
+          this.player.vel.set(0, 0, 0);
+          this.audio.stinger(0.7);
+          this.toast("阁楼地板塌了——你掉到地面层，好大一声！");
+          this.activeEnemy?.hearNoise(this.player.pos, 20);
+          this.pushHud(true);
+        }
+      }
       this.updateEnemyDoors(dt);
       this.weapons.update(dt, t, this.enemies);
       this.updateInteractionPrompt(camDir);
+      this.updateAtmosphere(dt);
+      this.updateBreath(dt);
 
       // Walking into the light beyond the open door = escape.
       const doorDx = this.player.pos.x - this.level.exit.doorPos.x;
@@ -1237,6 +1625,17 @@ export class Engine {
 
     this.updateFixtures(t, dt);
     this.updateFearAndAudio(dt);
+    if (this.subtitleT > 0) {
+      this.subtitleT -= dt;
+      if (this.subtitleT <= 0) { this.subtitleText = null; this.pushHud(true); }
+    }
+    if (this.lightningLight) {
+      this.lightningT = Math.max(0, this.lightningT - dt);
+      const k = this.lightningT > 0
+        ? Math.max(0, Math.sin(this.lightningT * 22)) * (this.lightningT / 0.55)
+        : 0;
+      this.lightningLight.intensity = k * 2.6;
+    }
     this.hitFlashT = Math.max(0, this.hitFlashT - dt);
     this.vfx.update(dt); // ticks in every state — effects finish during death cam
 
@@ -1280,19 +1679,81 @@ export class Engine {
   }
 
   private updateInteractionPrompt(camDir: THREE.Vector3) {
+    // v0.5 fix: prompt only. v0.4 executed portals/drawers/escapes on
+    // walk-near (instant stair teleport, auto-loot, locked-door toast
+    // spam every frame); execution belongs to tryInteract().
     let prompt: string | null;
     if (this.hiding.active) {
       prompt = this.hiding.exiting ? null : "出来";
     } else {
       const hit = this.items.findInteractable(this.player.camera.position, camDir);
       const door = this.level.doorInReach(this.player.camera.position, camDir);
-      if (this.noteInReach(camDir)) prompt = "看纸条";
+      const escP = this.escapeInReach();
+      const portalP = this.portalInReach();
+      if (escP) prompt = escP.ok ? escP.label : escP.need;
+      else if (portalP) prompt = portalP.label;
+      else if (this.drawerInReach()) prompt = "搜抽屉";
+      else if (this.noteInReach(camDir)) prompt = "看纸条";
       else if (door && (!hit || hit.type !== "door")) prompt = door.open ? "关门" : "开门";
       else prompt = hit ? hit.label : null;
     }
     if (prompt !== this.lastPrompt) {
       this.lastPrompt = prompt;
       this.pushHud(true);
+    }
+  }
+
+  /* --------------------- v0.5 atmosphere events --------------------- */
+
+  private updateAtmosphere(dt: number) {
+    this.blackoutT = Math.max(0, this.blackoutT - dt);
+    // Radio switching itself on somewhere near — she goes to check it.
+    this.nextRadioEvent -= dt;
+    if (this.nextRadioEvent <= 0) {
+      this.nextRadioEvent = 70 + Math.random() * 80;
+      if (this.activeEnemy && this.activeEnemy.state !== "chase") {
+        const ang = Math.random() * Math.PI * 2;
+        const d = 9 + Math.random() * 6;
+        const pos = new THREE.Vector3(
+          this.player.pos.x + Math.cos(ang) * d, 0,
+          this.player.pos.z + Math.sin(ang) * d,
+        );
+        const camDir = this.player.camera.getWorldDirection(this.vCamDir);
+        const right = this.vB.crossVectors(camDir, UP).normalize();
+        const toRadio = this.vA.subVectors(pos, this.player.pos).normalize();
+        this.audio.radioBurst(toRadio.dot(right));
+        this.activeEnemy.hearNoise(pos, 26);
+      }
+    }
+  }
+
+  /**
+   * Breath-hold while hidden: sneak toggle = hold breath. Holding drains
+   * the meter; empty = gasp (loud). Not holding while she is close lets
+   * breathing give you away.
+   */
+  private updateBreath(dt: number) {
+    this.gaspCd = Math.max(0, this.gaspCd - dt);
+    const holding = !!this.hiding.active && this.player.sneaking;
+    if (holding) {
+      this.breath = Math.max(0, this.breath - dt / 6);
+      if (this.breath <= 0 && this.gaspCd <= 0) {
+        this.gaspCd = 4;
+        this.player.sneaking = false;
+        this.breath = 0.35;
+        this.audio.gasp();
+        this.fearSpike = Math.min(1, this.fearSpike + 0.3);
+        this.activeEnemy?.hearNoise(this.player.pos.clone(), 13);
+        this.pushHud(true);
+      }
+    } else {
+      this.breath = Math.min(1, this.breath + dt / 3);
+      // audible breathing when she is very close and you are not holding
+      const e = this.activeEnemy;
+      if (this.hiding.active && e && !e.downed && e.state !== "dormant" &&
+          e.pos.distanceTo(this.player.pos) < 4.5 && Math.random() < dt * 0.25) {
+        e.hearNoise(this.player.pos.clone(), 6);
+      }
     }
   }
 
@@ -1323,6 +1784,12 @@ export class Engine {
           const f = dead[Math.floor(Math.random() * dead.length)];
           this.fixtureFlare.set(f.index, 4.5 + Math.random() * 3);
           this.audio.buzz();
+        } else if (Math.random() < 0.22 && this.blackoutT <= 0) {
+          // v0.5 blackout: whole house goes dark for a few seconds
+          this.blackoutT = 5 + Math.random() * 4;
+          this.audio.blackoutSound();
+          this.fearSpike = Math.min(1, this.fearSpike + 0.25);
+          this.vibrate(50);
         } else {
           const near = fixtures.filter(
             (f) => f.state === "on" && f.pos.distanceToSquared(playerPos) < 169,
@@ -1371,6 +1838,9 @@ export class Engine {
           mult = Math.max(mult, (n > -0.3 ? 0.9 : 0.12) * dieOff);
         }
       }
+
+      // v0.5 blackout overrides everything lit
+      if (this.blackoutT > 0) mult *= 0.03;
 
       // Burst events override.
       const burst = this.fixtureBurst.get(f.index);
@@ -1482,11 +1952,21 @@ export class Engine {
         ? this.vA.subVectors(hunter.pos, playerPos).normalize()
         : this.vA.set(0, 0, 0);
       const right = this.vB.crossVectors(camDir, UP).normalize();
+      const zone = this.level.zoneOfWorld(playerPos.x, playerPos.z);
       this.audio.setParams({
         fear: this.fear,
         entityDist: eDist,
         entityPan: isFinite(eDist) ? toEntity.dot(right) : 0,
         chasing: hunter?.state === "chase",
+        alertLevel: !hunter ? 0
+          : hunter.state === "chase" ? 2
+          : hunter.state === "stalk" || hunter.state === "search" ? 1 : 0,
+        zone,
+        sameZone: hunter
+          ? this.level.zoneOfWorld(hunter.pos.x, hunter.pos.z) === zone
+          : true,
+        hidden: !!this.hiding.active,
+        breathHold: !!this.hiding.active && this.player.sneaking,
       });
       this.audio.update(dt);
     }
@@ -1540,6 +2020,10 @@ export class Engine {
       notes: `${this.notesFound}/${this.notes.length}`,
       trappedLeft: Math.ceil(this.player.trappedT),
       esp: this.espScreenPos(),
+      floor: ZONE_NAMES[this.level.zoneOfWorld(this.player.pos.x, this.player.pos.z)] ?? "地面层",
+      subtitle: this.settings.subtitles ? this.subtitleText : null,
+      breath: this.breath,
+      breathHold: !!this.hiding.active && this.player.sneaking,
     });
   }
 

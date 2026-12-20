@@ -22,7 +22,27 @@ export interface AudioParams {
   /** -1..1 stereo direction of the entity relative to look dir */
   entityPan: number;
   chasing: boolean;
+  /** v0.5 music layer: 0 safe / 1 watched (stalk|search) / 2 chase */
+  alertLevel: 0 | 1 | 2;
+  /** v0.5 current zone id (ground/upper/attic/basement/secret/backyard) */
+  zone: string;
+  /** v0.5 she is on the same floor zone — else her sounds are muffled */
+  sameZone: boolean;
+  /** v0.5 player hidden in wardrobe/under-bed */
+  hidden: boolean;
+  /** v0.5 player holding breath while hidden */
+  breathHold: boolean;
 }
+
+/** v0.5 per-zone acoustics: reverb send, sfx lowpass, rain level */
+const ZONE_ACOUSTICS: Record<string, { wet: number; lp: number; rain: number }> = {
+  ground: { wet: 0.3, lp: 12000, rain: 0.035 },
+  upper: { wet: 0.34, lp: 11000, rain: 0.045 },
+  attic: { wet: 0.42, lp: 9000, rain: 0.085 },
+  basement: { wet: 0.52, lp: 4200, rain: 0.008 },
+  secret: { wet: 0.48, lp: 5000, rain: 0.012 },
+  backyard: { wet: 0.07, lp: 16000, rain: 0.14 },
+};
 
 /** key -> filename in public/assets/audio (attribution: public/assets/audio/) */
 const SAMPLE_URLS = {
@@ -58,6 +78,22 @@ export class GameAudio {
   private drone!: GainNode;
   private chaseLayer!: GainNode;
   private breathGain!: GainNode;
+  /** v0.5 sfx lowpass — zone acoustics + cross-floor muffle */
+  private sfxFilter!: BiquadFilterNode;
+  private rainGain: GainNode | null = null;
+  /** v0.5 volume settings 0..1 (persisted by shell, applied here) */
+  private volMaster = 1;
+  private volMusic = 1;
+  private volSfx = 1;
+  /** v0.5 subtitle/event hook — engine shows text for key sounds */
+  onEvent: ((text: string) => void) | null = null;
+  /** v0.5 lightning visual hook — engine flashes the scene */
+  onLightning: (() => void) | null = null;
+  private nextHum = 7;
+  private nextThunder = 22;
+  private nextPiano = 4;
+  private nextChaseBeat = 0;
+  private humNoteIdx = 0;
 
   // sample path: raw bytes fetch at construction, decode after init()
   private rawSamples = new Map<string, Promise<ArrayBuffer | null>>();
@@ -83,6 +119,11 @@ export class GameAudio {
     entityDist: Infinity,
     entityPan: 0,
     chasing: false,
+    alertLevel: 0,
+    zone: "upper",
+    sameZone: true,
+    hidden: false,
+    breathHold: false,
   };
 
   constructor() {
@@ -147,7 +188,7 @@ export class GameAudio {
     this.ctx = ctx;
 
     this.master = ctx.createGain();
-    this.master.gain.value = 0.9;
+    this.master.gain.value = 0.9 * this.volMaster;
     const comp = ctx.createDynamicsCompressor();
     comp.threshold.value = -18;
     comp.knee.value = 18;
@@ -164,14 +205,21 @@ export class GameAudio {
     convolver.connect(this.master);
 
     this.sfx = ctx.createGain();
-    this.sfx.connect(this.master);
-    this.sfx.connect(this.wet);
+    this.sfx.gain.value = this.volSfx;
+    // v0.5: sfx runs through a lowpass so zones/cross-floor can muffle it
+    this.sfxFilter = ctx.createBiquadFilter();
+    this.sfxFilter.type = "lowpass";
+    this.sfxFilter.frequency.value = 12000;
+    this.sfx.connect(this.sfxFilter);
+    this.sfxFilter.connect(this.master);
+    this.sfxFilter.connect(this.wet);
 
     this.noiseBuf = this.makeNoise(2);
 
     this.startRoomTone();
     this.startDrone();
     this.startBreath();
+    this.startRain();
     this.decodeSamples();
   }
 
@@ -368,6 +416,37 @@ export class GameAudio {
     lfo.start();
   }
 
+  /** v0.5 volume settings (0..1 each); safe before init() */
+  setVolumes(master: number, music: number, sfx: number) {
+    this.volMaster = Math.max(0, Math.min(1, master));
+    this.volMusic = Math.max(0, Math.min(1, music));
+    this.volSfx = Math.max(0, Math.min(1, sfx));
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    this.master.gain.setTargetAtTime(0.9 * this.volMaster, t, 0.1);
+    this.sfx.gain.setTargetAtTime(this.volSfx, t, 0.1);
+  }
+
+  /** v0.5 rain: looped filtered noise, level driven by zone in update() */
+  private startRain() {
+    const ctx = this.ctx!;
+    const src = this.noiseSource(true);
+    src.playbackRate.value = 0.85;
+    const lp = ctx.createBiquadFilter();
+    lp.type = "lowpass";
+    lp.frequency.value = 1400;
+    const hp = ctx.createBiquadFilter();
+    hp.type = "highpass";
+    hp.frequency.value = 320;
+    this.rainGain = ctx.createGain();
+    this.rainGain.gain.value = 0;
+    src.connect(lp);
+    lp.connect(hp);
+    hp.connect(this.rainGain);
+    this.rainGain.connect(this.master);
+    src.start();
+  }
+
   /* --------------------------- per-frame --------------------------- */
 
   setParams(p: AudioParams) {
@@ -385,7 +464,17 @@ export class GameAudio {
 
     ramp(this.drone.gain, p.fear * 0.34, 0.8);
     ramp(this.chaseLayer.gain, p.chasing ? 0.16 : 0, p.chasing ? 0.15 : 1.2);
-    ramp(this.breathGain.gain, Math.max(0, p.fear - 0.45) * 0.1, 0.6);
+    ramp(
+      this.breathGain.gain,
+      p.breathHold ? 0 : Math.max(0, p.fear - 0.4) * (p.hidden ? 0.16 : 0.1),
+      p.breathHold ? 0.08 : 0.6,
+    );
+
+    // v0.5 zone acoustics: reverb send, sfx brightness, rain level
+    const ac = ZONE_ACOUSTICS[p.zone] ?? ZONE_ACOUSTICS.ground;
+    ramp(this.wet.gain, ac.wet, 0.8);
+    ramp(this.sfxFilter.frequency, ac.lp, 0.8);
+    if (this.rainGain) ramp(this.rainGain.gain, ac.rain, 1.2);
 
     // Ambient music bed (P7) — starts once decoded, gentle fade-in, ducked
     // ~50% while the chase layer owns the mix.
@@ -401,10 +490,37 @@ export class GameAudio {
         this.musicGain.connect(this.master); // dry — under the drone, no reverb wash
         src.start();
         this.musicSrc = src;
-        this.musicGain.gain.setTargetAtTime(MUSIC_BASE, t, 1.8); // slow fade-in
+        this.musicGain.gain.setTargetAtTime(MUSIC_BASE * this.volMusic, t, 1.8); // slow fade-in
       }
     } else if (this.musicGain) {
-      ramp(this.musicGain.gain, MUSIC_BASE * (p.chasing ? 0.5 : 1), p.chasing ? 0.4 : 1.5);
+      const layer = p.alertLevel === 2 ? 0.45 : p.alertLevel === 1 ? 0.7 : 1;
+      ramp(this.musicGain.gain, MUSIC_BASE * this.volMusic * layer, p.chasing ? 0.4 : 1.5);
+    }
+
+    // v0.5 watched layer: sparse detuned piano-ish plucks while she stalks/searches
+    this.nextPiano -= dt;
+    if (this.nextPiano <= 0) {
+      if (p.alertLevel === 1) this.pianoPluck();
+      this.nextPiano = 2.2 + Math.random() * 2.6;
+    }
+    // v0.5 chase layer heartbeat drum under the saw
+    if (p.alertLevel === 2 && t >= this.nextChaseBeat) {
+      this.chaseBeat();
+      this.nextChaseBeat = t + 0.42;
+    }
+    // v0.5 her humming while patrolling/searching — silence means danger
+    this.nextHum -= dt;
+    if (this.nextHum <= 0) {
+      if (!p.chasing && isFinite(p.entityDist) && p.entityDist < 30) {
+        this.humPhrase(p.entityDist, p.entityPan, !p.sameZone);
+      }
+      this.nextHum = 6 + Math.random() * 7;
+    }
+    // v0.5 thunder: flash first, rumble follows
+    this.nextThunder -= dt;
+    if (this.nextThunder <= 0) {
+      this.thunder();
+      this.nextThunder = 26 + Math.random() * 42;
     }
 
     // Heartbeat (P7): the sample loops, rate/gain driven by the old fear
@@ -426,7 +542,7 @@ export class GameAudio {
       }
     }
     if (this.hbSrc && this.hbGain) {
-      ramp(this.hbSrc.playbackRate, 0.8 + p.fear * 0.6, 0.4);
+      ramp(this.hbSrc.playbackRate, 0.8 + p.fear * 0.6 + (p.breathHold ? 0.18 : 0), 0.4);
       const vol = p.fear > 0.18 ? Math.min(1, (p.fear - 0.15) * 1.3) * 0.5 : 0;
       ramp(this.hbGain.gain, vol, 0.3);
     } else if (p.fear > 0.18) {
@@ -513,7 +629,7 @@ export class GameAudio {
     osc.stop(t + 0.1);
   }
 
-  entityStep(dist: number, pan: number, slug = "hunter") {
+  entityStep(dist: number, pan: number, slug = "hunter", muffled = false) {
     if (!this.ctx || dist > 30) return;
     const ctx = this.ctx;
     const t = ctx.currentTime;
@@ -521,7 +637,16 @@ export class GameAudio {
 
     const panner = ctx.createStereoPanner();
     panner.pan.value = Math.max(-1, Math.min(1, pan));
-    panner.connect(this.sfx);
+    if (muffled) {
+      // v0.5 cross-floor: steps arrive through the ceiling, highs gone
+      const lp = ctx.createBiquadFilter();
+      lp.type = "lowpass";
+      lp.frequency.value = 420;
+      panner.connect(lp);
+      lp.connect(this.sfx);
+    } else {
+      panner.connect(this.sfx);
+    }
 
     // Positional synth thump stays — it carries the weight.
     const osc = ctx.createOscillator();
@@ -931,6 +1056,231 @@ export class GameAudio {
     this.drone.gain.setTargetAtTime(0, t, 0.4);
     this.chaseLayer.gain.setTargetAtTime(0, t, 0.2);
     this.musicGain?.gain.setTargetAtTime(MUSIC_BASE * 0.5, t, 1.2);
+  }
+
+  /* --------------------- v0.5 atmosphere voices --------------------- */
+
+  private dirWord(pan: number): string {
+    return pan < -0.35 ? "左" : pan > 0.35 ? "右" : "前";
+  }
+
+  /**
+   * Her humming — own synthesized tune (minor scale, formant-filtered
+   * sine+triangle with vibrato), positional. Stops when she chases.
+   */
+  private humPhrase(dist: number, pan: number, muffled: boolean) {
+    if (!this.ctx) return;
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+    const vol = Math.min(0.22, 3.2 / (dist + 3)) * (muffled ? 0.55 : 1);
+    const scale = [220, 261.6, 293.7, 329.6, 392, 349.2, 293.7, 261.6];
+    const notes = 3 + Math.floor(Math.random() * 3);
+    const panner = ctx.createStereoPanner();
+    panner.pan.value = Math.max(-1, Math.min(1, pan));
+    const lp = ctx.createBiquadFilter();
+    lp.type = "lowpass";
+    lp.frequency.value = muffled ? 520 : 1900;
+    panner.connect(lp);
+    lp.connect(this.sfx);
+    for (let i = 0; i < notes; i++) {
+      const f = scale[(this.humNoteIdx + i) % scale.length] * (Math.random() < 0.18 ? 0.94 : 1);
+      const at = t + i * 0.62;
+      const dur = 0.58;
+      const osc = ctx.createOscillator();
+      osc.type = "sine";
+      osc.frequency.value = f;
+      const osc2 = ctx.createOscillator();
+      osc2.type = "triangle";
+      osc2.frequency.value = f * 2.01;
+      const vib = ctx.createOscillator();
+      vib.frequency.value = 5.2;
+      const vibG = ctx.createGain();
+      vibG.gain.value = f * 0.012;
+      vib.connect(vibG);
+      vibG.connect(osc.frequency);
+      const bp = ctx.createBiquadFilter();
+      bp.type = "bandpass";
+      bp.frequency.value = 780;
+      bp.Q.value = 1.1;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0, at);
+      g.gain.linearRampToValueAtTime(vol, at + 0.14);
+      g.gain.setValueAtTime(vol, at + dur - 0.16);
+      g.gain.linearRampToValueAtTime(0, at + dur);
+      const g2 = ctx.createGain();
+      g2.gain.value = 0.25;
+      osc.connect(bp);
+      osc2.connect(g2);
+      g2.connect(bp);
+      bp.connect(g);
+      g.connect(panner);
+      osc.start(at); osc.stop(at + dur + 0.05);
+      osc2.start(at); osc2.stop(at + dur + 0.05);
+      vib.start(at); vib.stop(at + dur + 0.05);
+    }
+    this.humNoteIdx = (this.humNoteIdx + notes) % scale.length;
+    this.onEvent?.(
+      muffled ? "她在隔层哼歌……" : `她在${this.dirWord(pan)}边哼歌……`,
+    );
+  }
+
+  /** Watched-layer pluck: detuned piano-ish note, long decay. */
+  private pianoPluck() {
+    if (!this.ctx) return;
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+    const notes = [110, 130.8, 155.6, 164.8, 196, 220];
+    const f = notes[Math.floor(Math.random() * notes.length)];
+    for (const det of [1, 1.003]) {
+      const osc = ctx.createOscillator();
+      osc.type = "triangle";
+      osc.frequency.value = f * det;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.055 * this.volMusic, t);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 2.6);
+      osc.connect(g);
+      g.connect(this.master);
+      g.connect(this.wet);
+      osc.start(t);
+      osc.stop(t + 2.7);
+    }
+  }
+
+  /** Chase drum: low thump on the beat. */
+  private chaseBeat() {
+    if (!this.ctx) return;
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    osc.frequency.setValueAtTime(74, t);
+    osc.frequency.exponentialRampToValueAtTime(34, t + 0.16);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.3 * this.volMusic, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.2);
+    osc.connect(g);
+    g.connect(this.master);
+    osc.start(t);
+    osc.stop(t + 0.22);
+  }
+
+  /** Thunder: lightning flash hook now, crack + rumble a beat later. */
+  thunder() {
+    if (!this.ctx) return;
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+    this.onLightning?.();
+    const delay = 0.5 + Math.random() * 1.4;
+    // crack
+    const crack = this.noiseSource();
+    const chp = ctx.createBiquadFilter();
+    chp.type = "highpass";
+    chp.frequency.value = 900;
+    const cg = ctx.createGain();
+    cg.gain.setValueAtTime(0, t + delay);
+    cg.gain.linearRampToValueAtTime(0.12, t + delay + 0.03);
+    cg.gain.exponentialRampToValueAtTime(0.001, t + delay + 0.5);
+    crack.connect(chp); chp.connect(cg); cg.connect(this.master);
+    crack.start(t + delay, Math.random());
+    crack.stop(t + delay + 0.6);
+    // rumble
+    const rum = this.noiseSource(true);
+    rum.playbackRate.value = 0.4;
+    const rlp = ctx.createBiquadFilter();
+    rlp.type = "lowpass";
+    rlp.frequency.value = 160;
+    const rg = ctx.createGain();
+    rg.gain.setValueAtTime(0, t + delay);
+    rg.gain.linearRampToValueAtTime(0.34, t + delay + 0.4);
+    rg.gain.exponentialRampToValueAtTime(0.001, t + delay + 3.4);
+    rum.connect(rlp); rlp.connect(rg); rg.connect(this.master);
+    rum.start(t + delay, Math.random());
+    rum.stop(t + delay + 3.6);
+    this.onEvent?.("打雷了");
+  }
+
+  /** Radio switching itself on: static + warbling detuned tones. */
+  radioBurst(pan: number) {
+    if (!this.ctx) return;
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+    const dur = 2.8;
+    const panner = ctx.createStereoPanner();
+    panner.pan.value = Math.max(-1, Math.min(1, pan));
+    panner.connect(this.sfx);
+    const stat = this.noiseSource(true);
+    const bp = ctx.createBiquadFilter();
+    bp.type = "bandpass";
+    bp.frequency.value = 1800;
+    bp.Q.value = 0.6;
+    const sg = ctx.createGain();
+    sg.gain.setValueAtTime(0, t);
+    sg.gain.linearRampToValueAtTime(0.09, t + 0.15);
+    sg.gain.setValueAtTime(0.09, t + dur - 0.4);
+    sg.gain.linearRampToValueAtTime(0, t + dur);
+    stat.connect(bp); bp.connect(sg); sg.connect(panner);
+    stat.start(t, Math.random());
+    stat.stop(t + dur + 0.1);
+    // warbling half-tuned music ghost
+    for (let i = 0; i < 5; i++) {
+      const osc = ctx.createOscillator();
+      osc.type = "square";
+      const base = [392, 440, 523.3, 440, 349.2][i];
+      osc.frequency.setValueAtTime(base * 0.98, t + i * 0.5);
+      osc.frequency.linearRampToValueAtTime(base * 1.02, t + i * 0.5 + 0.45);
+      const og = ctx.createGain();
+      og.gain.setValueAtTime(0, t + i * 0.5);
+      og.gain.linearRampToValueAtTime(0.018, t + i * 0.5 + 0.08);
+      og.gain.linearRampToValueAtTime(0, t + i * 0.5 + 0.48);
+      const olp = ctx.createBiquadFilter();
+      olp.type = "lowpass";
+      olp.frequency.value = 1200;
+      osc.connect(olp); olp.connect(og); og.connect(panner);
+      osc.start(t + i * 0.5);
+      osc.stop(t + i * 0.5 + 0.5);
+    }
+    this.onEvent?.(`收音机自己响了（${this.dirWord(pan)}边）`);
+  }
+
+  /** Blackout: mains hum dies with a clunk + zap. */
+  blackoutSound() {
+    if (!this.ctx) return;
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    osc.type = "sawtooth";
+    osc.frequency.setValueAtTime(119, t);
+    osc.frequency.exponentialRampToValueAtTime(38, t + 0.7);
+    const lp = ctx.createBiquadFilter();
+    lp.type = "lowpass";
+    lp.frequency.value = 700;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.07, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.8);
+    osc.connect(lp); lp.connect(g); g.connect(this.sfx);
+    osc.start(t); osc.stop(t + 0.9);
+    this.zap();
+    this.onEvent?.("停电了——屋里全黑了");
+  }
+
+  /** Gasp when breath runs out while hiding. */
+  gasp() {
+    if (!this.ctx) return;
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+    const src = this.noiseSource();
+    const bp = ctx.createBiquadFilter();
+    bp.type = "bandpass";
+    bp.frequency.setValueAtTime(500, t);
+    bp.frequency.linearRampToValueAtTime(1100, t + 0.22);
+    bp.Q.value = 1.4;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(0.16, t + 0.1);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.45);
+    src.connect(bp); bp.connect(g); g.connect(this.sfx);
+    src.start(t, Math.random());
+    src.stop(t + 0.5);
+    this.onEvent?.("你憋不住喘气了！");
   }
 
   dispose() {

@@ -35,7 +35,26 @@ const INITIAL_HUD: HudState = {
   notes: "0/6",
   trappedLeft: 0,
   esp: null,
+  floor: "上层",
+  subtitle: null,
+  breath: 1,
+  breathHold: false,
 };
+
+interface SoundSettings {
+  master: number; music: number; sfx: number;
+  subtitles: boolean; vibration: boolean;
+}
+const DEFAULT_SOUND: SoundSettings = {
+  master: 1, music: 1, sfx: 1, subtitles: true, vibration: true,
+};
+function loadSound(): SoundSettings {
+  try {
+    const raw = localStorage.getItem("laowu-sound");
+    if (raw) return { ...DEFAULT_SOUND, ...JSON.parse(raw) };
+  } catch { /* default */ }
+  return DEFAULT_SOUND;
+}
 
 /** banner subtitle per objective phase (objective text before the dash) */
 const OBJECTIVE_HINTS: Record<string, string> = {
@@ -74,13 +93,20 @@ export default function GameShell() {
   });
   // floating cheat button position (top-center default, draggable)
   const [cheatPos, setCheatPos] = useState<{ x: number; y: number } | null>(null);
-  const cheatDragRef = useRef<{ dx: number; dy: number; moved: boolean } | null>(null);
+  const cheatDragRef = useRef<{ dx: number; dy: number; sx: number; sy: number; moved: boolean } | null>(null);
   const titlePressRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const applyCheat = (patch: Partial<typeof cheat>) => {
     const next = { ...cheat, ...patch };
     setCheat(next);
     const eng = engineRef.current;
     if (eng) { Object.assign(eng.cheatCfg, next); eng.cheatApply(); }
+  };
+  const [sound, setSound] = useState<SoundSettings>(loadSound);
+  const applySound = (patch: Partial<SoundSettings>) => {
+    const next = { ...sound, ...patch };
+    setSound(next);
+    try { localStorage.setItem("laowu-sound", JSON.stringify(next)); } catch { /* ignore */ }
+    engineRef.current?.applyAudioSettings(next);
   };
   const [difficulty, setDifficulty] = useState<string>(() => {
     try { return localStorage.getItem("laowu-difficulty") ?? "normal"; } catch { return "normal"; }
@@ -124,6 +150,7 @@ export default function GameShell() {
 
   const handleReady = useCallback((engine: Engine) => {
     engineRef.current = engine;
+    engine.applyAudioSettings(loadSound());
     setBooted(true);
     if (autoStartRef.current) {
       autoStartRef.current = false;
@@ -255,7 +282,7 @@ export default function GameShell() {
 
           {/* objective — bright + glowing so new players actually see it */}
           <div className="font-elite absolute left-5 top-4 text-sm tracking-[0.25em] text-amber-50/95 [text-shadow:0_0_14px_rgba(255,225,150,0.5)]">
-            {hud.objective} · 第 {hud.day} 天 · 预设 {hud.preset}/5 · {hud.difficulty} · 纸条 {hud.notes} · 🔦{Math.round(hud.battery * 100)}%
+            {hud.objective} · {hud.floor} · 第 {hud.day} 天 · 预设 {hud.preset}/5 · {hud.difficulty} · 纸条 {hud.notes} · 🔦{Math.round(hud.battery * 100)}%
           </div>
 
           {/* objective banner — announces goal changes front and center */}
@@ -347,6 +374,28 @@ export default function GameShell() {
             </div>
           )}
 
+          {/* v0.5 sound subtitles */}
+          {hud.subtitle && (
+            <div className="font-elite absolute bottom-[11%] left-1/2 -translate-x-1/2 whitespace-nowrap rounded bg-black/65 px-4 py-1.5 text-[13px] tracking-[0.2em] text-amber-50/95">
+              {hud.subtitle}
+            </div>
+          )}
+
+          {/* v0.5 breath meter while hidden */}
+          {hud.hidden && (
+            <div className="absolute bottom-[21%] left-1/2 w-44 -translate-x-1/2 text-center">
+              <div className="font-elite mb-1 text-[11px] tracking-[0.3em] text-sky-100/80">
+                {hud.breathHold ? "屏息中…" : "按潜行键屏息"}
+              </div>
+              <div className="h-[4px] overflow-hidden rounded bg-white/10">
+                <div
+                  className={`h-full transition-[width] duration-150 ${hud.breath < 0.3 ? "bg-red-400/90" : "bg-sky-200/80"}`}
+                  style={{ width: `${hud.breath * 100}%` }}
+                />
+              </div>
+            </div>
+          )}
+
           {/* interaction prompt */}
           {hud.prompt && (
             <div className="font-elite absolute bottom-[18%] left-1/2 -translate-x-1/2 animate-pulse text-base tracking-[0.3em] text-amber-100/90 [text-shadow:0_0_12px_rgba(255,220,150,0.5)]">
@@ -368,32 +417,37 @@ export default function GameShell() {
       >
         <button
           aria-label="作弊菜单"
-          className="flex h-12 w-12 touch-none select-none items-center justify-center rounded-full border-2 border-red-500/80 bg-[#14161c]/90 text-[11px] font-bold tracking-widest text-red-100 shadow-[0_4px_18px_rgba(0,0,0,0.65)] backdrop-blur"
+          aria-expanded={showCheats}
+          className={`flex h-14 w-14 touch-none select-none items-center justify-center rounded-full border-2 text-[12px] font-bold tracking-widest shadow-[0_4px_18px_rgba(0,0,0,0.65)] backdrop-blur ${showCheats ? "border-red-300 bg-red-600/90 text-white" : "border-red-500/80 bg-[#14161c]/90 text-red-100"}`}
           onPointerDown={(e) => {
             const r = e.currentTarget.getBoundingClientRect();
-            cheatDragRef.current = { dx: e.clientX - r.left, dy: e.clientY - r.top, moved: false };
-            e.currentTarget.setPointerCapture(e.pointerId);
+            cheatDragRef.current = { dx: e.clientX - r.left, dy: e.clientY - r.top, sx: e.clientX, sy: e.clientY, moved: false };
+            try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* WebView quirk */ }
           }}
           onPointerMove={(e) => {
             const d = cheatDragRef.current;
             if (!d) return;
-            const nx = e.clientX - d.dx, ny = e.clientY - d.dy;
-            if (Math.abs(nx - (cheatPos?.x ?? e.clientX - d.dx)) > 2 || cheatPos) d.moved = true;
+            // v0.4 fix: tap vs drag by 12px threshold. v0.3 marked any
+            // pointermove jitter as a drag, so taps never toggled.
+            if (!d.moved && Math.hypot(e.clientX - d.sx, e.clientY - d.sy) < 12) return;
+            d.moved = true;
             setCheatPos({
-              x: Math.max(0, Math.min(window.innerWidth - 48, nx)),
-              y: Math.max(0, Math.min(window.innerHeight - 48, ny)),
+              x: Math.max(0, Math.min(window.innerWidth - 56, e.clientX - d.dx)),
+              y: Math.max(0, Math.min(window.innerHeight - 56, e.clientY - d.dy)),
             });
           }}
           onPointerUp={() => {
             if (cheatDragRef.current && !cheatDragRef.current.moved) setShowCheats((v) => !v);
             cheatDragRef.current = null;
           }}
+          onPointerCancel={() => { cheatDragRef.current = null; }}
         >
-          作弊
+          {showCheats ? "关闭" : "作弊"}
         </button>
         {showCheats && (
           <div className="absolute left-1/2 top-14 max-h-[78vh] w-72 -translate-x-1/2 overflow-y-auto rounded-2xl border border-white/10 bg-[#14161c]/95 p-4 shadow-[0_12px_40px_rgba(0,0,0,0.8)] backdrop-blur">
             <div className="mb-3 text-center text-sm font-bold tracking-[0.3em] text-red-100">作弊菜单</div>
+            <div className="mb-3 text-center text-[11px] text-zinc-400">ESP 与全部作弊默认关闭，点开关才开</div>
             <div className="flex flex-col gap-3 text-[13px] text-zinc-200">
               <label className="block">
                 <span className="mb-1 flex justify-between"><span>玩家速度</span><span className="text-red-300">×{cheat.playerSpeed.toFixed(1)}</span></span>
@@ -455,15 +509,23 @@ export default function GameShell() {
               <h2 className="vhs-title font-elite text-3xl tracking-[0.35em] text-amber-50/90">
                 CREDITS
               </h2>
-              <div className="font-elite mt-8 flex max-w-md flex-col items-center gap-3 text-center text-[13px] leading-6 tracking-[0.12em] text-amber-100/55">
-                <p>上游游戏作者 Profexor，代码 MIT 许可证；本测试版为二次修改</p>
+              <div className="font-elite mt-8 flex max-h-[62vh] max-w-md flex-col items-center gap-3 overflow-y-auto text-center text-[13px] leading-6 tracking-[0.12em] text-amber-100/55">
+                <p>关于 / 致谢</p>
+                <p>感谢上游开源游戏作者 Profexor（jennofrie/Horror-Granny，代码 MIT 许可证），本作在其基础上二次修改，上游版权声明保留于 LICENSE。</p>
                 <p className="text-amber-100/35">
-                  房子、贴图、引擎与后期效果由代码生成；模型、音乐与音效来自
-                  CC0 / CC-BY 作者，署名见 public/assets/ATTRIBUTION.md。
-                  老太太为程序化自有形象（灰发髻、长裙、围裙），无外部模型。
+                  感谢 CC0 / CC-BY 素材作者：Kenney、Kevin MacLeod、TinyWorlds、Bob Smaude、Ko'asuna、ExileGL，以及 Sketchfab 模型作者 Vlasov Daniil、Slayer4Demons、Oliver Triplett、SuperMopsek、Kuutti Siitonen、donnichols、glezova、Coozy、MaX3Dd、Matthew Collings、sergeilihandristov、FordVFX、MAR.COS.、Marsy、Meerschaum Digital 等；完整署名与来源见 public/assets/ATTRIBUTION.md。
                 </p>
                 <p className="text-amber-100/35">
-                  three.js · next.js · webaudio
+                  感谢 Three.js、Next.js、React、WebAudio 等开源项目。
+                </p>
+                <p className="text-amber-100/35">
+                  感谢 Granny Wiki 贡献者的参考文档，帮助我们理解恐怖逃脱玩法的房间功能与连接逻辑；我们只学习机制与结构原则，户型、角色、素材与文本均为自有。
+                </p>
+                <p className="text-amber-100/35">
+                  本作受经典恐怖逃脱游戏启发，与 DVloper 无任何隶属、合作或背书关系；未使用其模型、贴图、声音、名字或代码。
+                </p>
+                <p className="text-amber-100/35">
+                  本作改动以 AGPLv3 开源；作弊菜单与 ESP 默认关闭，在面板里手动开启。
                 </p>
               </div>
               <div className="mt-7 flex items-center gap-8">
@@ -537,6 +599,46 @@ export default function GameShell() {
                     {d.name}
                   </button>
                 ))}
+              </div>
+
+              {/* v0.5 sound settings */}
+              <div className="mt-6 w-full max-w-sm rounded-xl border border-amber-100/15 bg-black/40 px-5 py-4">
+                <div className="font-elite mb-3 text-center text-[12px] tracking-[0.4em] text-amber-100/60">
+                  声音设置
+                </div>
+                {([
+                  ["master", "主音量"],
+                  ["music", "音乐"],
+                  ["sfx", "音效"],
+                ] as const).map(([key, label]) => (
+                  <label key={key} className="font-elite mb-2 flex items-center gap-3 text-[12px] tracking-[0.2em] text-amber-100/70">
+                    <span className="w-14">{label}</span>
+                    <input
+                      type="range" min={0} max={1} step={0.05} value={sound[key]}
+                      onChange={(e) => applySound({ [key]: Number(e.target.value) })}
+                      className="flex-1 accent-amber-200"
+                    />
+                    <span className="w-10 text-right">{Math.round(sound[key] * 100)}%</span>
+                  </label>
+                ))}
+                <div className="mt-3 flex justify-center gap-3">
+                  {([
+                    ["subtitles", "声音字幕"],
+                    ["vibration", "振动反馈"],
+                  ] as const).map(([key, label]) => (
+                    <button
+                      key={key}
+                      onClick={() => applySound({ [key]: !sound[key] })}
+                      className={`font-elite border px-4 py-1.5 text-[12px] tracking-[0.25em] transition-all ${
+                        sound[key]
+                          ? "border-amber-100 bg-amber-100/90 text-black"
+                          : "border-amber-100/35 text-amber-100/60"
+                      }`}
+                    >
+                      {label}{sound[key] ? " 开" : " 关"}
+                    </button>
+                  ))}
+                </div>
               </div>
 
               <div className="mt-7 flex flex-wrap items-center justify-center gap-4">
