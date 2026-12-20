@@ -67,6 +67,8 @@ export interface HudState {
   timer: string;
   /** v0.6 safe keypad open (entered digits) or null */
   safePad: string | null;
+  /** v0.7 her mood/anger stage label */
+  mood: string;
 }
 
 /** v0.3 difficulty tiers — hardest keeps the user's fly-fast chase ratio. */
@@ -150,6 +152,9 @@ export class Engine {
   private clueRead = false;
   private durability: Record<string, number> = { crowbar: 3, "bolt-cutters": 3 };
   private brokenFloorCd = 0;
+  /** v0.7 light sabotage + barricade */
+  private sabotagedLights = new Map<number, number>();
+  private barricade: { cell: { x: number; z: number }; mesh: THREE.Group; t: number } | null = null;
   /** v0.3 thrown stone */
   private throwCd = 0;
   private stone: { mesh: THREE.Mesh; vel: THREE.Vector3; active: boolean } | null = null;
@@ -701,6 +706,14 @@ export class Engine {
       this.pushHud(true);
     };
     e.onCheckSpot = () => this.onEnemyCheckSpot(e);
+    e.onLearnHide = () => { this.toast("她记住了这个藏身处——换个地方躲"); if (this.settings.subtitles) this.showSubtitle("她记住了这个藏身处"); };
+    e.onFakeLeave = (phase) => {
+      if (phase === "leave") { this.toast("脚步声远去了……真的走了吗？"); if (this.settings.subtitles) this.showSubtitle("脚步声渐渐远去"); }
+      if (phase === "return") { this.toast("脚步声又回来了——她在诈你！"); this.audio.stinger(0.45); if (this.settings.subtitles) this.showSubtitle("脚步声折返——她没走远"); }
+    };
+    e.onAnger = (stage) => { this.toast(["", "她警觉起来了", "她生气了——更快更执着", "她暴怒了——别被她看见"][stage] ?? ""); this.pushHud(true); };
+    e.onSabotageLight = (pos) => this.sabotageLight(pos);
+    e.onBarricade = (pos) => this.placeBarricade(pos);
     e.onStairs = () => { this.toast("楼梯有脚步声——她换层了"); if (this.settings.subtitles) this.showSubtitle("楼梯有脚步声——她换层了"); this.audio.creak("wardrobe"); };
     e.onTeleport = (from, to) => {
       this.vfx.teleportPuff(from, false);
@@ -713,6 +726,74 @@ export class Engine {
     this.audio.stinger(0.55);
     this.toast("屋里有动静了——她醒了");
     this.pushHud(true);
+  }
+
+  /** v0.7: she kills the nearest lit fixture for ~45s */
+  private sabotageLight(pos: THREE.Vector3) {
+    let best: (typeof this.level.fixtures)[number] | null = null; let bd = 64;
+    for (const f of this.level.fixtures) {
+      if (f.state === "off" || this.sabotagedLights.has(f.index)) continue;
+      const d = f.pos.distanceToSquared(pos);
+      if (d < bd) { bd = d; best = f; }
+    }
+    if (!best) return;
+    this.sabotagedLights.set(best.index, 45);
+    this.audio.zap();
+    if (best.pos.distanceTo(this.player.pos) < 18) {
+      this.toast("咔哒——她把灯关了");
+      if (this.settings.subtitles) this.showSubtitle("咔哒——附近的灯被关了");
+    }
+  }
+  /** v0.7: crate shoved into a doorway cell near the hunt (one cell, timed) */
+  private placeBarricade(near: THREE.Vector3) {
+    if (this.barricade) return;
+    const c = this.level.cellOf(near.x, near.z);
+    // find a doorway-ish cell: open cell with walls on two opposite sides, near hunt, not on player/enemy
+    for (let r = 2; r < 9; r++) {
+      for (let dz = -r; dz <= r; dz++) for (let dx = -r; dx <= r; dx++) {
+        const x = c.x + dx, z = c.z + dz;
+        if (this.level.isBlocked(x, z)) continue;
+        const pc = this.level.cellOf(this.player.pos.x, this.player.pos.z);
+        if (Math.abs(x - pc.x) + Math.abs(z - pc.z) < 3) continue;
+        const v = this.level.hasWallV(x, z) && this.level.hasWallV(x + 1, z);
+        const h = this.level.hasWallH(x, z) && this.level.hasWallH(x, z + 1);
+        if (!v && !h) continue;
+        // must still leave a route: neighbours reachable around it (open cells exist both sides)
+        this.level.setBarricade(x, z, true);
+        const g = new THREE.Group();
+        const wood = new THREE.MeshStandardMaterial({ color: 0x7a5c38, roughness: 0.9 });
+        const dark = new THREE.MeshStandardMaterial({ color: 0x543e24, roughness: 0.95 });
+        const box = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.84, 0.84), wood);
+        box.position.y = 0.42; box.castShadow = true; g.add(box);
+        for (const ry of [0.15, 0.7]) {
+          const band = new THREE.Mesh(new THREE.BoxGeometry(0.88, 0.1, 0.88), dark);
+          band.position.y = ry; g.add(band);
+        }
+        g.position.set(this.level.worldX(x), 0, this.level.worldZ(z));
+        g.rotation.y = 0.3;
+        this.scene.add(g);
+        this.barricade = { cell: { x, z }, mesh: g, t: 75 };
+        this.audio.creak("wardrobe");
+        this.toast("她把木箱推过来堵路了——绕过去");
+        if (this.settings.subtitles) this.showSubtitle("木箱拖动声——有路被堵了");
+        return;
+      }
+    }
+  }
+  private updateBarricadeLights(dt: number) {
+    for (const [idx, t] of [...this.sabotagedLights]) {
+      if (t - dt <= 0) this.sabotagedLights.delete(idx);
+      else this.sabotagedLights.set(idx, t - dt);
+    }
+    if (this.barricade) {
+      this.barricade.t -= dt;
+      if (this.barricade.t <= 0) {
+        this.level.setBarricade(this.barricade.cell.x, this.barricade.cell.z, false);
+        this.scene.remove(this.barricade.mesh);
+        this.barricade = null;
+        this.toast("堵路的木箱被挪开了");
+      }
+    }
   }
 
   private onEnemyDeath(e: Enemy) {
@@ -889,7 +970,7 @@ export class Engine {
           Math.hypot(e.pos.x - t.pos.x, e.pos.z - t.pos.z) < 0.45) {
         t.armed = false;
         t.group.visible = false;
-        this.toast("她踩中自己的捕兽夹了！");
+        this.toast("她踩中自己的捕兽夹了！"); e.raiseAnger(1);
         e.knockDown(this.difficulty.downedSeconds + 20);
       }
     }
@@ -1484,7 +1565,7 @@ export class Engine {
       c.ringT -= dt;
       c.mesh.rotation.z = Math.sin(this.elapsed * 40) * 0.15;
       if (Math.random() < dt * 6) this.audio.click();
-      this.activeEnemy?.hearNoise(c.pos.clone(), 26);
+      this.activeEnemy?.hearNoise(c.pos.clone(), 26, "decoy");
       if (c.ringT <= 0) {
         this.scene.remove(c.mesh);
         this.placedClock = null;
@@ -1753,6 +1834,7 @@ export class Engine {
         const before = this.items.locksLeft.length;
         const msg = this.items.tryUnlock(this.tools);
         if (this.items.locksLeft.length < before) {
+          this.activeEnemy?.raiseAnger(1); // v0.7 she hears a lock come off
           // chain=bolt-cutters, bolt=crowbar wear on use
           if (before === 2) this.wearTool("bolt-cutters");
           if (before === 1) this.wearTool("crowbar");
@@ -1930,6 +2012,7 @@ export class Engine {
           playerHead: this.player.camera.position,
           camDir,
           playerSpeed: this.player.speed,
+          playerVel: this.player.vel,
           playerSprinting: this.player.sprinting,
           playerSneaking: this.player.sneaking,
           playerHidden: this.hiding.active !== null,
@@ -1956,6 +2039,7 @@ export class Engine {
         }
       }
       this.updateEnemyDoors(dt);
+      this.updateBarricadeLights(dt);
       this.weapons.update(dt, t, this.enemies);
       this.updateInteractionPrompt(camDir);
       this.updateAtmosphere(dt);
@@ -2078,7 +2162,7 @@ export class Engine {
         const right = this.vB.crossVectors(camDir, UP).normalize();
         const toRadio = this.vA.subVectors(pos, this.player.pos).normalize();
         this.audio.radioBurst(toRadio.dot(right));
-        this.activeEnemy.hearNoise(pos, 26);
+        this.activeEnemy.hearNoise(pos, 26, "decoy");
       }
     }
   }
@@ -2195,6 +2279,7 @@ export class Engine {
         }
       }
 
+      if (this.sabotagedLights.has(f.index)) mult *= 0.02; // v0.7 she turned it off
       // v0.5 blackout overrides everything lit
       if (this.blackoutT > 0) mult *= 0.03;
 
@@ -2315,8 +2400,8 @@ export class Engine {
         entityPan: isFinite(eDist) ? toEntity.dot(right) : 0,
         chasing: hunter?.state === "chase",
         alertLevel: !hunter ? 0
-          : hunter.state === "chase" ? 2
-          : hunter.state === "stalk" || hunter.state === "search" ? 1 : 0,
+          : hunter.state === "chase" || hunter.anger >= 3 ? 2
+          : hunter.state === "stalk" || hunter.state === "search" || hunter.anger >= 1 ? 1 : 0,
         zone,
         sameZone: hunter
           ? this.level.zoneOfWorld(hunter.pos.x, hunter.pos.z) === zone
@@ -2387,6 +2472,7 @@ export class Engine {
       timer: (() => { const t = Math.max(0, Math.floor(this.elapsed - this.startedAt));
         return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`; })(),
       safePad: this.safePadOpen ? this.safeEntry.padEnd(3, "·") : null,
+      mood: hunter ? hunter.mood : "屋里安静",
     });
   }
 

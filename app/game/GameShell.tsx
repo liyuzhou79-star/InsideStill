@@ -41,7 +41,7 @@ const INITIAL_HUD: HudState = {
   breathHold: false,
   pack: "",
   timer: "0:00",
-  safePad: null,
+  safePad: null, mood: "屋里安静",
 };
 
 interface SoundSettings {
@@ -88,6 +88,7 @@ export default function GameShell() {
   const [resuming, setResuming] = useState(false);
   const [banner, setBanner] = useState<{ title: string; hint: string } | null>(null);
   const [showCredits, setShowCredits] = useState(false);
+  const [showSettings, setShowSettings] = useState(false);
   const [showCheats, setShowCheats] = useState(false);
   const [cheat, setCheat] = useState({
     playerSpeed: 1, enemySpeed: 1, invincible: false,
@@ -293,7 +294,7 @@ export default function GameShell() {
 
           {/* objective — bright + glowing so new players actually see it */}
           <div className="font-elite absolute left-5 top-4 text-sm tracking-[0.25em] text-amber-50/95 [text-shadow:0_0_14px_rgba(255,225,150,0.5)]">
-            {hud.objective} · {hud.floor} · 第 {hud.day} 天 · 预设 {hud.preset}/5 · {hud.difficulty} · 纸条 {hud.notes} · 🔦{Math.round(hud.battery * 100)}% · ⏱{hud.timer}
+            {hud.objective} · 她：{hud.mood} · {hud.floor} · 第 {hud.day} 天 · 预设 {hud.preset}/5 · {hud.difficulty} · 纸条 {hud.notes} · 🔦{Math.round(hud.battery * 100)}% · ⏱{hud.timer}
           </div>
           <div className="font-elite absolute left-5 top-10 text-[12px] tracking-[0.2em] text-amber-100/70 [text-shadow:0_0_10px_rgba(0,0,0,0.8)]">
             {hud.pack}
@@ -547,7 +548,7 @@ export default function GameShell() {
                   感谢 CC0 / CC-BY 素材作者：Kenney、Kevin MacLeod、TinyWorlds、Bob Smaude、Ko'asuna、ExileGL，以及 Sketchfab 模型作者 Vlasov Daniil、Slayer4Demons、Oliver Triplett、SuperMopsek、Kuutti Siitonen、donnichols、glezova、Coozy、MaX3Dd、Matthew Collings、sergeilihandristov、FordVFX、MAR.COS.、Marsy、Meerschaum Digital 等；完整署名与来源见 public/assets/ATTRIBUTION.md。
                 </p>
                 <p className="text-amber-100/35">
-                  感谢 Three.js、Next.js、React、WebAudio 等开源项目。敌人形象模型：女巫、白裙女鬼与拄拐老太太来自 Mint（mint.gg）CC0 1.0 静态模型，游戏内程序化动画。
+                  感谢 Three.js、Next.js、React、WebAudio 等开源项目。敌人形象模型：女巫、白裙女鬼与拄拐老太太来自 Mint（mint.gg）CC0 1.0 静态模型，游戏内程序化动画。钢琴采样：Salamander Grand Piano（雅马哈 C5 真钢琴录音），Alexander Holm，CC BY 3.0，经 Tone.js 分发。
                 </p>
                 <p className="text-amber-100/35">
                   感谢 Granny Wiki 贡献者的参考文档，帮助我们理解恐怖逃脱玩法的房间功能与连接逻辑；我们只学习机制与结构原则，户型、角色、素材与文本均为自有。
@@ -569,6 +570,106 @@ export default function GameShell() {
                 className="font-elite mt-10 border border-amber-100/30 px-10 py-2.5 text-sm tracking-[0.4em] text-amber-100/70 transition-all hover:border-amber-100/80 hover:bg-amber-100/5"
               >
                 BACK
+              </ArmedButton>
+            </>
+) : showSettings ? (
+            <>
+              <h2 className="vhs-title font-elite text-3xl tracking-[0.35em] text-amber-50/90">设置</h2>
+              <div className="mt-2 flex w-full max-w-md flex-col items-center pb-2">
+              <div className="mt-7 flex items-center gap-3">
+                <span className="font-elite text-[12px] tracking-[0.3em] text-amber-100/40">难度</span>
+                {[
+                  { id: "easy", name: "简单" },
+                  { id: "normal", name: "正常" },
+                  { id: "fast", name: "飞快" },
+                ].map((d) => (
+                  <button
+                    key={d.id}
+                    onClick={() => pickDifficulty(d.id)}
+                    className={`font-elite border px-5 py-2 text-sm tracking-[0.3em] transition-all ${
+                      difficulty === d.id
+                        ? "border-amber-100 bg-amber-100/90 text-black"
+                        : "border-amber-100/35 text-amber-100/65 hover:border-amber-100/80"
+                    }`}
+                  >
+                    {d.name}
+                  </button>
+                ))}
+              </div>
+
+              {/* v0.6 enemy appearance picker + real 3D drag preview */}
+              <div className="mt-4 w-full max-w-md rounded-xl border border-amber-100/15 bg-black/40 px-5 py-4">
+                <div className="font-elite mb-3 text-center text-[12px] tracking-[0.4em] text-amber-100/60">
+                  敌人形象（拖动预览可旋转，全身）
+                </div>
+                <LookPreview look={enemyLook} />
+                <div className="mt-3 grid grid-cols-3 gap-2">
+                  {[
+                    { id: "witch", name: "女巫" },
+                    { id: "witch-red", name: "血裙女巫" },
+                    { id: "ghost", name: "白裙女鬼" },
+                    { id: "ghost-pale", name: "苍白女鬼" },
+                    { id: "cane", name: "拄拐老太太" },
+                    { id: "procedural", name: "程序化老太太" },
+                  ].map((o) => (
+                    <button key={o.id} onClick={() => pickLook(o.id)}
+                      className={`font-elite whitespace-normal break-keep border px-2 py-2 text-[13px] leading-5 tracking-normal transition-all ${
+                        enemyLook === o.id
+                          ? "border-amber-100 bg-amber-100/90 text-black"
+                          : "border-amber-100/35 text-amber-100/60"}`}>
+                      {o.name}
+                    </button>
+                  ))}
+                </div>
+                <div className="font-elite mt-2 text-center text-[10px] tracking-[0.15em] text-amber-100/35">
+                  女巫/白裙女鬼/拄拐为 CC0 静态模型，游戏内程序化摆动动画；默认女巫
+                </div>
+              </div>
+
+              {/* v0.5 sound settings */}
+              <div className="mt-4 w-full max-w-md rounded-xl border border-amber-100/15 bg-black/40 px-5 py-4">
+                <div className="font-elite mb-3 text-center text-[12px] tracking-[0.4em] text-amber-100/60">
+                  声音设置
+                </div>
+                {([
+                  ["master", "主音量"],
+                  ["music", "音乐"],
+                  ["sfx", "音效"],
+                ] as const).map(([key, label]) => (
+                  <label key={key} className="font-elite mb-2 flex items-center gap-3 text-[12px] tracking-[0.2em] text-amber-100/70">
+                    <span className="w-14">{label}</span>
+                    <input
+                      type="range" min={0} max={1} step={0.05} value={sound[key]}
+                      onChange={(e) => applySound({ [key]: Number(e.target.value) })}
+                      className="flex-1 accent-amber-200"
+                    />
+                    <span className="w-10 text-right">{Math.round(sound[key] * 100)}%</span>
+                  </label>
+                ))}
+                <div className="mt-3 flex justify-center gap-3">
+                  {([
+                    ["subtitles", "声音字幕"],
+                    ["vibration", "振动反馈"],
+                  ] as const).map(([key, label]) => (
+                    <button
+                      key={key}
+                      onClick={() => applySound({ [key]: !sound[key] })}
+                      className={`font-elite border px-4 py-1.5 text-[12px] tracking-[0.25em] transition-all ${
+                        sound[key]
+                          ? "border-amber-100 bg-amber-100/90 text-black"
+                          : "border-amber-100/35 text-amber-100/60"
+                      }`}
+                    >
+                      {label}{sound[key] ? " 开" : " 关"}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              </div>
+              <ArmedButton onClick={() => setShowSettings(false)}
+                className="font-elite mt-5 border border-amber-100/30 px-10 py-2.5 text-sm tracking-[0.4em] text-amber-100/70 transition-all hover:border-amber-100/80 hover:bg-amber-100/5">
+                返回
               </ArmedButton>
             </>
           ) : (
@@ -614,94 +715,6 @@ export default function GameShell() {
                 </div>
               )}
 
-              <div className="mt-7 flex items-center gap-3">
-                <span className="font-elite text-[12px] tracking-[0.3em] text-amber-100/40">难度</span>
-                {[
-                  { id: "easy", name: "简单" },
-                  { id: "normal", name: "正常" },
-                  { id: "fast", name: "飞快" },
-                ].map((d) => (
-                  <button
-                    key={d.id}
-                    onClick={() => pickDifficulty(d.id)}
-                    className={`font-elite border px-5 py-2 text-sm tracking-[0.3em] transition-all ${
-                      difficulty === d.id
-                        ? "border-amber-100 bg-amber-100/90 text-black"
-                        : "border-amber-100/35 text-amber-100/65 hover:border-amber-100/80"
-                    }`}
-                  >
-                    {d.name}
-                  </button>
-                ))}
-              </div>
-
-              {/* v0.6 enemy appearance picker + real 3D drag preview */}
-              <div className="mt-6 w-full max-w-sm rounded-xl border border-amber-100/15 bg-black/40 px-5 py-4">
-                <div className="font-elite mb-3 text-center text-[12px] tracking-[0.4em] text-amber-100/60">
-                  敌人形象（拖动预览可旋转）
-                </div>
-                <LookPreview look={enemyLook} />
-                <div className="mt-3 flex justify-center gap-2">
-                  {[
-                    { id: "witch", name: "女巫" },
-                    { id: "ghost", name: "白裙女鬼" },
-                    { id: "cane", name: "拄拐老太太" },
-                    { id: "procedural", name: "程序化老太太" },
-                  ].map((o) => (
-                    <button key={o.id} onClick={() => pickLook(o.id)}
-                      className={`font-elite border px-3 py-1.5 text-[12px] tracking-[0.15em] transition-all ${
-                        enemyLook === o.id
-                          ? "border-amber-100 bg-amber-100/90 text-black"
-                          : "border-amber-100/35 text-amber-100/60"}`}>
-                      {o.name}
-                    </button>
-                  ))}
-                </div>
-                <div className="font-elite mt-2 text-center text-[10px] tracking-[0.15em] text-amber-100/35">
-                  女巫/白裙女鬼/拄拐为 CC0 静态模型，游戏内程序化摆动动画；默认女巫
-                </div>
-              </div>
-
-              {/* v0.5 sound settings */}
-              <div className="mt-6 w-full max-w-sm rounded-xl border border-amber-100/15 bg-black/40 px-5 py-4">
-                <div className="font-elite mb-3 text-center text-[12px] tracking-[0.4em] text-amber-100/60">
-                  声音设置
-                </div>
-                {([
-                  ["master", "主音量"],
-                  ["music", "音乐"],
-                  ["sfx", "音效"],
-                ] as const).map(([key, label]) => (
-                  <label key={key} className="font-elite mb-2 flex items-center gap-3 text-[12px] tracking-[0.2em] text-amber-100/70">
-                    <span className="w-14">{label}</span>
-                    <input
-                      type="range" min={0} max={1} step={0.05} value={sound[key]}
-                      onChange={(e) => applySound({ [key]: Number(e.target.value) })}
-                      className="flex-1 accent-amber-200"
-                    />
-                    <span className="w-10 text-right">{Math.round(sound[key] * 100)}%</span>
-                  </label>
-                ))}
-                <div className="mt-3 flex justify-center gap-3">
-                  {([
-                    ["subtitles", "声音字幕"],
-                    ["vibration", "振动反馈"],
-                  ] as const).map(([key, label]) => (
-                    <button
-                      key={key}
-                      onClick={() => applySound({ [key]: !sound[key] })}
-                      className={`font-elite border px-4 py-1.5 text-[12px] tracking-[0.25em] transition-all ${
-                        sound[key]
-                          ? "border-amber-100 bg-amber-100/90 text-black"
-                          : "border-amber-100/35 text-amber-100/60"
-                      }`}
-                    >
-                      {label}{sound[key] ? " 开" : " 关"}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
               <div className="mt-7 flex flex-wrap items-center justify-center gap-4">
                 <button
                   onClick={begin}
@@ -718,6 +731,12 @@ export default function GameShell() {
                   className="font-elite border border-amber-100/40 px-8 py-3 text-base tracking-[0.3em] text-amber-100/75 transition-all hover:border-amber-100/80 hover:bg-amber-100/5 hover:text-amber-100"
                 >
                   CREDITS
+                </button>
+                <button
+                  onClick={() => setShowSettings(true)}
+                  className="font-elite border border-amber-100/40 px-8 py-3 text-base tracking-[0.3em] text-amber-100/75 transition-all hover:border-amber-100/80 hover:bg-amber-100/5 hover:text-amber-100"
+                >
+                  设置
                 </button>
               </div>
 
@@ -1070,17 +1089,18 @@ function LookPreview({ look }: { look: string }) {
       const canvas = ref.current;
       if (!canvas || dead) return;
       const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
-      renderer.setSize(300, 240, false);
+      renderer.setSize(340, 300, false);
       renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
       const scene = new THREE.Scene();
-      const cam = new THREE.PerspectiveCamera(38, 300 / 240, 0.1, 50);
-      cam.position.set(0, 1.15, 3.4);
-      cam.lookAt(0, 0.9, 0);
-      scene.add(new THREE.AmbientLight(0xffe2b0, 1.1));
-      const key = new THREE.DirectionalLight(0xffd9a0, 2.2);
+      const cam = new THREE.PerspectiveCamera(34, 340 / 300, 0.1, 50);
+      cam.position.set(0, 0.92, 5.6);
+      cam.lookAt(0, 0.82, 0);
+      scene.add(new THREE.AmbientLight(0xfff2dd, 2.4));
+      scene.add(new THREE.HemisphereLight(0xfff6e0, 0x334, 1.2));
+      const key = new THREE.DirectionalLight(0xffe6bb, 3.6);
       key.position.set(2, 3, 3);
       scene.add(key);
-      const rim = new THREE.DirectionalLight(0x8899ff, 0.9);
+      const rim = new THREE.DirectionalLight(0xaabbff, 1.6);
       rim.position.set(-2, 2, -2);
       scene.add(rim);
       const holder = new THREE.Group();
@@ -1099,13 +1119,13 @@ function LookPreview({ look }: { look: string }) {
         bun.position.set(0, 1.6, 0.06);
         holder.add(skirt, torso, head, bun);
       } else {
-        const slug = look === "witch" ? "witch" : look === "ghost" ? "ghost-woman" : "cane-lady";
+        const slug = look.startsWith("witch") ? "witch" : look.startsWith("ghost") ? "ghost-woman" : "cane-lady";
         try {
           const gltf = await new GLTFLoader().loadAsync(`./assets/models/${slug}/scene.glb`);
           if (dead) return;
           const bbox = new THREE.Box3().setFromObject(gltf.scene);
           const h = Math.max(0.01, bbox.max.y - bbox.min.y);
-          const sc = 1.72 / h;
+          const sc = 1.42 / h;
           gltf.scene.scale.setScalar(sc);
           gltf.scene.position.set(-((bbox.min.x + bbox.max.x) / 2) * sc,
             -bbox.min.y * sc, -((bbox.min.z + bbox.max.z) / 2) * sc);
@@ -1113,7 +1133,7 @@ function LookPreview({ look }: { look: string }) {
             const mesh = o as InstanceType<typeof THREE.Mesh>;
             if (mesh.isMesh) {
               const m = mesh.material as InstanceType<typeof THREE.MeshStandardMaterial>;
-              if (m && "color" in m) m.color.multiplyScalar(0.6);
+              if (m && "color" in m) { m.color.multiplyScalar(look === "ghost-pale" ? 1.3 : 1.05); if (look === "witch-red") m.color.r = Math.min(1, m.color.r * 1.9); }
             }
           });
           holder.add(gltf.scene);
@@ -1151,8 +1171,8 @@ function LookPreview({ look }: { look: string }) {
     })();
     return () => { dead = true; cancelAnimationFrame(raf); cleanup(); };
   }, [look]);
-  return <canvas ref={ref} width={300} height={240}
-    className="mx-auto block touch-none rounded-lg bg-black/50" />;
+  return <canvas ref={ref} width={340} height={300}
+    className="mx-auto block touch-pan-y rounded-lg bg-[#2a2620]" style={{ height: "min(36vh, 230px)", width: "auto", maxWidth: "100%" }} />;
 }
 
 const COLLECTIONS: [string, string][] = [

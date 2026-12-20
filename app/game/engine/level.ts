@@ -170,6 +170,11 @@ export class Level {
   /** v0.3 interior doors (built in build()) */
   readonly doors: DoorState[] = [];
   private closedDoorEdges = new Set<string>();
+  /** v0.7 crate barricade cells she shoves into a doorway (temporary) */
+  readonly barricadeCells = new Set<string>();
+  setBarricade(x: number, z: number, on: boolean) {
+    if (on) this.barricadeCells.add(`${x},${z}`); else this.barricadeCells.delete(`${x},${z}`);
+  }
   /** furniture id -> placeholder mesh, for the GLTF swap-in phase */
   readonly furnitureById = new Map<string, THREE.Mesh>();
 
@@ -225,6 +230,7 @@ export class Level {
   canMove(x: number, z: number, dx: number, dz: number): boolean {
     const nx = x + dx, nz = z + dz;
     if (this.isBlocked(nx, nz)) return false;
+    if (this.barricadeCells.has(`${nx},${nz}`)) return false; // v0.7 crate blocks pathing
     if (this.closedDoorEdges.size > 0) {
       // v0.3: a closed door blocks its two opening edges
       if (dx === 1 && this.closedDoorEdges.has(`V:${x + 1},${z}`)) return false;
@@ -994,6 +1000,13 @@ export class Level {
       if (Math.abs(d.pos.x - p.x) > 2 || Math.abs(d.pos.z - p.z) > 2) continue;
       if (d.kind === "V") resolveBox(d.pos.x - 0.07, d.pos.x + 0.07, d.pos.z - 1, d.pos.z + 1);
       else resolveBox(d.pos.x - 1, d.pos.x + 1, d.pos.z - 0.07, d.pos.z + 0.07);
+    }
+    // v0.7 barricade crate: solid box in its cell
+    for (const key of this.barricadeCells) {
+      const [bx, bz] = key.split(",").map(Number);
+      const wx = this.worldX(bx), wz = this.worldZ(bz);
+      if (Math.abs(wx - p.x) < 2 && Math.abs(wz - p.z) < 2)
+        resolveBox(wx - 0.42, wx + 0.42, wz - 0.42, wz + 0.42);
     }
     // Blocking furniture placeholders (~50 boxes — cheap enough unindexed).
     for (const b of this.furnitureBoxes) {

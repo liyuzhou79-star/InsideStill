@@ -59,3 +59,6 @@ CC-BY assets require credit to the author (listed below). No CC-NC / CC-ND / CC-
 - "Old Woman with Cane" — Mint (mint.gg), CC0 1.0 Universal, static GLB, procedurally animated in-game (bob/sway). Source: https://mint.gg/free-3d-models/old-woman-with-cane
 - Procedural old lady: original in-code design, no external model.
 - "Ghost Woman in White Dress" — Mint (mint.gg), CC0 1.0 Universal, static GLB, procedurally animated in-game. Source: https://mint.gg/free-3d-models/ghost-woman-in-white-dress
+- Piano samples (`audio/piano/*.mp3`): Salamander Grand Piano, Yamaha C5 grand piano recording by Alexander Holm, CC BY 3.0 (https://creativecommons.org/licenses/by/3.0/), MP3 distribution via Tone.js audio (https://github.com/Tonejs/audio/tree/master/salamander). Files unchanged; playback pitch-shifted at most one semitone in-game. Original sparse melody composed for this game.
+- Enemy appearance variants 血裙女巫/苍白女鬼: recolors of the CC0 witch/ghost models above.
+- BGM track (`audio/laowu-bgm-piano.mp3`, 82s loop): original sparse piano composition rendered from Salamander Grand Piano samples (Alexander Holm, CC BY 3.0, see above). User-approved 2026-12-21.

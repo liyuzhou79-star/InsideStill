@@ -12,6 +12,8 @@ export interface EnemyContext {
   playerHead: THREE.Vector3;
   camDir: THREE.Vector3;
   playerSpeed: number;
+  /** v0.7 chase prediction */
+  playerVel?: THREE.Vector3;
   playerSprinting: boolean;
   playerSneaking: boolean;
   /** P5: player is inside a wardrobe / under a bed — invisible, silent */
@@ -85,7 +87,7 @@ const FADE = 0.25;
 /** seen entering within this window = the enemy knows where you went */
 export const CAUGHT_WINDOW = 1.5;
 /** chance per search-waypoint pick to go look inside a nearby hiding spot */
-const PARANOIA_CHANCE = 0.2;
+const PARANOIA_CHANCE = 0.32; // v0.7 she checks hiding spots more
 /** min seconds between two paranoia checks */
 const PARANOIA_COOLDOWN = 8;
 /** only spots within this of the last-seen position are worth a look */
@@ -174,6 +176,49 @@ export class Enemy {
   private peripheralT = 0;
   private prevPos = new THREE.Vector3();
   onStairs: (() => void) | null = null;
+  /** v0.7 AI evolution */
+  anger = 0; // 0 calm .. 3 furious
+  onLearnHide: (() => void) | null = null;
+  onFakeLeave: ((phase: string) => void) | null = null;
+  onSabotageLight: ((pos: THREE.Vector3) => void) | null = null;
+  onBarricade: ((pos: THREE.Vector3) => void) | null = null;
+  onAnger: ((stage: number) => void) | null = null;
+  private hideMemory = new Map<string, number>();
+  private fakeLeave: { phase: number; t: number; back: THREE.Vector3 } | null = null;
+  private fakeLeaveCd = 20;
+  private lightCd = 25;
+  private barricadeCd = 30;
+  private noiseMemory: { x: number; z: number; n: number }[] = [];
+  private wasHidden = false;
+  get mood(): string {
+    if (this.state === "chase") return "追逐中";
+    return ["哼唱巡逻", "警觉", "愤怒", "暴怒"][Math.min(3, this.anger)];
+  }
+  private spotKey(spot: HideSpotState) {
+    return `${spot.def.room}:${spot.def.pos.x.toFixed(1)},${spot.def.pos.z.toFixed(1)}`;
+  }
+  learnHideSpot(spot: HideSpotState, strong = false) {
+    const k = this.spotKey(spot);
+    const n = (this.hideMemory.get(k) ?? 0) + (strong ? 2 : 1);
+    this.hideMemory.set(k, n);
+    try {
+      const raw = JSON.parse(localStorage.getItem("laowu-hide-memory") ?? "{}");
+      raw[k] = Math.min(9, (raw[k] ?? 0) + (strong ? 2 : 1));
+      localStorage.setItem("laowu-hide-memory", JSON.stringify(raw));
+    } catch { /* private mode */ }
+    if (n >= 2) this.onLearnHide?.();
+  }
+  private loadHideMemory() {
+    try {
+      const raw = JSON.parse(localStorage.getItem("laowu-hide-memory") ?? "{}");
+      for (const [k, v] of Object.entries(raw)) if (typeof v === "number") this.hideMemory.set(k, v);
+    } catch { /* ignore */ }
+  }
+  raiseAnger(by = 1) {
+    const before = this.anger;
+    this.anger = Math.min(3, this.anger + by);
+    if (this.anger !== before) this.onAnger?.(this.anger);
+  }
   private waypoint: { x: number; z: number } | null = null;
   private lastKnownPlayer = new THREE.Vector3();
   /** seconds since the player was last visible — starts "never" */
@@ -205,6 +250,7 @@ export class Enemy {
     inst?: GltfInstance,
   ) {
     this.rng = mulberry32(seed ^ 0xbeef);
+    this.loadHideMemory();
     this.hp = cfg.hp;
     if (!inst) {
       // v0.3: procedural body — empty mixer/actions, animate() drives her.
@@ -218,8 +264,9 @@ export class Enemy {
       // procedurally animated), cane old lady (CC0), or procedural lady.
       let look = "witch";
       try { look = localStorage.getItem("laowu-enemy-look") ?? "witch"; } catch { /* default */ }
-      if (look === "witch" || look === "cane" || look === "ghost") {
-        const slug = look === "witch" ? "witch" : look === "ghost" ? "ghost-woman" : "cane-lady";
+      if (["witch", "cane", "ghost", "witch-red", "ghost-pale"].includes(look)) {
+        const slug = look.startsWith("witch") ? "witch" : look.startsWith("ghost") ? "ghost-woman" : "cane-lady";
+        const tint = look === "witch-red" ? 0.62 : look === "ghost-pale" ? 1.25 : 0.55;
         void instantiate(slug).then((inst) => {
           const bbox = new THREE.Box3().setFromObject(inst.root);
           const h = Math.max(0.01, bbox.max.y - bbox.min.y);
@@ -233,7 +280,7 @@ export class Enemy {
             if (mesh.isMesh) {
               mesh.castShadow = true;
               const m = mesh.material as THREE.MeshStandardMaterial;
-              if (m && "color" in m) { m.color.multiplyScalar(0.55); m.roughness = 0.95; }
+              if (m && "color" in m) { m.color.multiplyScalar(tint); if (look === "witch-red") m.color.r = Math.min(1, m.color.r * 1.9); if (look === "ghost-pale") { m.color.g *= 1.05; m.color.b *= 1.2; } m.roughness = 0.95; }
             }
           });
           g.add(inst.root);
@@ -364,7 +411,7 @@ export class Enemy {
    * A stalker/chaser already knows where you are — this wakes roamers and
    * re-aims a searcher at the shot.
    */
-  hearNoise(pos: THREE.Vector3, radius: number) {
+  hearNoise(pos: THREE.Vector3, radius: number, kind = "") {
     if (this.deaf) return;
     if (this.dying || this.dead || this.downedT > 0 || this.state === "dormant") return;
     // v0.4: cross-floor noise is muffled — only loud sounds carry between floors
@@ -372,9 +419,18 @@ export class Enemy {
     const effDist = sameZone ? this.pos.distanceTo(pos) : 14;
     if (effDist > radius * this.hearMult) return;
     this.lastKnownPlayer.copy(pos);
+    // v0.7: repeated decoy (alarm/radio) at same spot -> she learns, searches shorter
+    let decoyFactor = 1;
+    if (kind === "decoy") {
+      const hit = this.noiseMemory.find((m) => Math.hypot(m.x - pos.x, m.z - pos.z) < 4);
+      if (hit) { hit.n++; decoyFactor = Math.max(0.35, 1 - hit.n * 0.22); }
+      else this.noiseMemory.push({ x: pos.x, z: pos.z, n: 1 });
+      if (this.noiseMemory.length > 6) this.noiseMemory.shift();
+    }
     if (this.state === "roam" || this.state === "search") {
       this.waypoint = null; // repath straight at the noise
       this.setState("search");
+      this.searchTimer *= decoyFactor * (1 + this.anger * 0.25);
     }
   }
 
@@ -397,6 +453,7 @@ export class Enemy {
       0,
       spot.def.pos.z + Math.cos(spot.def.yaw) * standoff,
     );
+    this.learnHideSpot(spot, spot.occupied);
     this.checkSpot = { spot, stand };
     this.checkT = 0;
     this.attackT = 0;
@@ -437,6 +494,8 @@ export class Enemy {
     this.checkSpot = null;
     this.checkT = 0;
     this.losLostTime = 999;
+    this.anger = Math.min(1, this.anger);
+    this.fakeLeave = null;
     this.state = "dormant";
     this.root.visible = false;
     this.teleportToCell(cell.x, cell.z);
@@ -482,7 +541,7 @@ export class Enemy {
       this.onScreech?.();
       this.screechTimer = this.cfg.screechInterval;
     }
-    if (s === "search") this.searchTimer = 7;
+    if (s === "search") this.searchTimer = 7 + this.anger * 2.5;
   }
 
   /** Straight-line visibility between enemy and player (grid based). */
@@ -515,6 +574,7 @@ export class Enemy {
         this.lady.rotation.x = 0;
         if (this.lookGlb) this.lookGlb.rotation.x = 0;
         this.losLostTime = 999;
+        this.raiseAnger(1); // v0.7 getting up angry
         this.setState("search");
         this.onRise?.();
       }
@@ -567,6 +627,25 @@ export class Enemy {
     }
     if (!(gridLos && angDeg > 50 && angDeg <= 70)) this.peripheralT = 0;
     this.paranoiaCd -= dt;
+    this.fakeLeaveCd -= dt; this.lightCd -= dt; this.barricadeCd -= dt;
+    // v0.7: if you hide while she recently saw you / is searching nearby, she learns the spot
+    if (ctx.playerHidden && !this.wasHidden && (this.losLostTime < 4 || (this.state === "search" && dist < 16))) {
+      const near = this.hidingSpots
+        .filter((sp) => sp.occupied)
+        .sort((a, b) => a.def.pos.distanceTo(ctx.playerPos) - b.def.pos.distanceTo(ctx.playerPos))[0];
+      if (near) this.learnHideSpot(near, this.losLostTime < 1.5);
+    }
+    this.wasHidden = ctx.playerHidden;
+    // v0.7 light sabotage: passing a lit room, she kills a light (engine applies)
+    if (this.lightCd <= 0 && (this.state === "roam" || this.state === "search") && !this.frozen) {
+      this.lightCd = 55 + this.rng() * 40 - this.anger * 8;
+      this.onSabotageLight?.(this.pos.clone());
+    }
+    // v0.7 barricade: angry she shoves a crate into a doorway near the hunt
+    if (this.barricadeCd <= 0 && this.anger >= 1 && this.state === "search") {
+      this.barricadeCd = 90;
+      this.onBarricade?.(this.lastKnownPlayer.clone());
+    }
 
     // Spawn intro: visible, menacing, but not yet hunting.
     if (this.spawnT > 0) {
@@ -659,8 +738,36 @@ export class Enemy {
       case "search": {
         this.frozen = false;
         this.searchTimer -= dt;
-        if (los && dist < 20) this.setState("chase");
-        else if (this.searchTimer <= 0) this.setState("roam");
+        if (los && dist < 20) { this.fakeLeave = null; this.setState("chase"); }
+        else if (this.fakeLeave) {
+          const fl = this.fakeLeave;
+          fl.t -= dt;
+          if (fl.phase === 0 && fl.t <= 0) { // walked away, now listen outside
+            fl.phase = 1; fl.t = 3.5;
+            this.waypoint = this.level.cellOf(this.pos.x, this.pos.z);
+            this.path = [];
+            this.onFakeLeave?.("listen");
+          } else if (fl.phase === 1 && fl.t <= 0) { // come back and check again
+            fl.phase = 2;
+            this.lastKnownPlayer.copy(fl.back);
+            this.waypoint = null; this.path = []; this.repathTimer = 0;
+            this.searchTimer = 6 + this.anger * 2;
+            this.onFakeLeave?.("return");
+          } else if (fl.phase === 2 && this.searchTimer <= 0) {
+            this.fakeLeave = null; this.setState("roam");
+          }
+        }
+        else if (this.searchTimer <= 0) {
+          // v0.7 fake leave: sometimes footsteps fade, then she returns
+          if (this.fakeLeaveCd <= 0 && this.rng() < 0.55) {
+            this.fakeLeaveCd = 45;
+            const away = this.level.randomOpenCell(this.rng, 10);
+            this.fakeLeave = { phase: 0, t: 6, back: this.lastKnownPlayer.clone() };
+            this.waypoint = away; this.path = []; this.repathTimer = 0;
+            this.searchTimer = 999;
+            this.onFakeLeave?.("leave");
+          } else this.setState("roam");
+        }
         break;
       }
     }
@@ -683,7 +790,7 @@ export class Enemy {
 
     // ---------- pathing ----------
     const m = this.cfg.speedMultipliers;
-    const speed = (this.frozen || this.attackT > 0 || this.hitT > 0
+    const speed = (this.frozen || this.attackT > 0 || this.hitT > 0 || this.fakeLeave?.phase === 1
       ? 0
       : this.state === "chase"
         ? CHASE_SPEED * this.chaseMult
@@ -691,7 +798,8 @@ export class Enemy {
           ? STALK_SPEED * m.stalk
           : this.state === "search"
             ? SEARCH_SPEED * m.search
-            : ROAM_SPEED * m.roam * (dist > 30 && !los ? 1.9 : 1)) * this.cheatSpeedMult;
+            : ROAM_SPEED * m.roam * (dist > 30 && !los ? 1.9 : 1))
+        * (1 + this.anger * (this.state === "chase" ? 0.045 : 0.09)) * this.cheatSpeedMult;
 
     // v0.6 stair transit: she visibly climbs (y rises), crosses, descends
     // on the other floor — no instant pop to a room centre.
@@ -875,7 +983,13 @@ export class Enemy {
     let target: { x: number; z: number };
 
     if (this.state === "chase" || this.state === "stalk") {
-      target = this.level.cellOf(ctx.playerPos.x, ctx.playerPos.z);
+      // v0.7 prediction: aim ahead of player velocity to cut the loop
+      const vel = ctx.playerVel;
+      const lead = this.state === "chase" && vel ? Math.min(2.2, vel.length() * 0.45) : 0;
+      const px = ctx.playerPos.x + (vel ? vel.x * lead * 0.45 : 0);
+      const pz = ctx.playerPos.z + (vel ? vel.z * lead * 0.45 : 0);
+      target = this.level.cellOf(px, pz);
+      if (this.level.isBlocked(target.x, target.z)) target = this.level.cellOf(ctx.playerPos.x, ctx.playerPos.z);
     } else if (this.state === "search") {
       const lk = this.level.cellOf(this.lastKnownPlayer.x, this.lastKnownPlayer.z);
       if (!this.waypoint || (from.x === this.waypoint.x && from.z === this.waypoint.z)) {
@@ -908,7 +1022,17 @@ export class Enemy {
         // v0.6 patrol loop: room centres in her current zone, in sequence,
         // only reachable ones (no unreachable random cells -> no stuck)
         const zone = this.level.zoneOfCell(from.x, from.z);
-        const rooms = ROOMS.filter((r) => (r.zone ?? "ground") === zone);
+        // v0.7: sometimes patrol another floor's loop (walks stairs, no teleport);
+        // and bias toward rooms with hiding spots she has learned you use.
+        const crossZone = this.rng() < 0.3;
+        let rooms = ROOMS.filter((r) => crossZone ? (r.zone ?? "ground") !== zone : (r.zone ?? "ground") === zone);
+        if (rooms.length === 0) rooms = ROOMS.filter((r) => (r.zone ?? "ground") === zone);
+        const learnedRooms = new Set([...this.hideMemory.entries()]
+          .filter(([, n]) => n >= 2).map(([k]) => k.split(":")[0]));
+        if (learnedRooms.size > 0 && this.rng() < 0.5) {
+          const fav = rooms.filter((r) => learnedRooms.has(r.id));
+          if (fav.length > 0) rooms = fav;
+        }
         let picked: { x: number; z: number } | null = null;
         for (let i = 0; i < rooms.length; i++) {
           const r = rooms[(this.patrolIdx + i) % rooms.length];
@@ -1048,13 +1172,16 @@ export class Enemy {
     const roomId = ROOMS[ri].id;
     const cands = this.hidingSpots.filter(
       (s) =>
-        s.def.room === roomId &&
+        (s.def.room === roomId || (this.hideMemory.get(this.spotKey(s)) ?? 0) >= 2) &&
         Math.hypot(
           s.def.pos.x - this.lastKnownPlayer.x,
           s.def.pos.z - this.lastKnownPlayer.z,
-        ) < PARANOIA_RADIUS,
+        ) < PARANOIA_RADIUS + ((this.hideMemory.get(this.spotKey(s)) ?? 0) >= 2 ? 8 : 0),
     );
-    return cands.length > 0 ? cands[Math.floor(this.rng() * cands.length)] : null;
+    if (cands.length === 0) return null;
+    // weighted: spots she remembers you using get checked first
+    cands.sort((a, b) => (this.hideMemory.get(this.spotKey(b)) ?? 0) - (this.hideMemory.get(this.spotKey(a)) ?? 0));
+    return this.rng() < 0.7 ? cands[0] : cands[Math.floor(this.rng() * cands.length)];
   }
 
   /** Skip intermediate waypoints that have direct grid LOS — fewer zigzags. */

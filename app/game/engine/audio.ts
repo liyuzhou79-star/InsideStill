@@ -50,7 +50,7 @@ const SAMPLE_URLS = {
   growl: "monster-growl.ogg",
   heartbeat: "heartbeat.ogg",
   stinger: "jumpscare-stinger.ogg",
-  music: "ambient-dark.mp3",
+  music: "laowu-bgm-piano.mp3",
   step1: "footsteps-wood-1.ogg",
   step2: "footsteps-wood-2.ogg",
   step3: "footsteps-wood-3.ogg",
@@ -65,8 +65,18 @@ const SAMPLE_URLS = {
 } as const;
 type SampleKey = keyof typeof SAMPLE_URLS;
 
+/** v0.7 real piano: Salamander Grand Piano (Yamaha C5 recording) by
+ *  Alexander Holm, CC BY 3.0, via Tone.js audio distribution. Samples
+ *  every minor third; playbackRate covers in-between notes. */
+const PIANO_SAMPLES: [number, string][] = [
+  [33, "A1"], [36, "C2"], [39, "Ds2"], [42, "Fs2"], [45, "A2"],
+  [48, "C3"], [51, "Ds3"], [54, "Fs3"], [57, "A3"], [60, "C4"],
+  [63, "Ds4"], [66, "Fs4"], [69, "A4"], [72, "C5"], [75, "Ds5"],
+  [78, "Fs5"], [81, "A5"],
+];
+
 /** music bed rest level — under the drone/room tone, ducked 50% in chase */
-const MUSIC_BASE = 0.2;
+const MUSIC_BASE = 0.5; // v0.7 approved piano track, mean -23dB
 
 export class GameAudio {
   private ctx: AudioContext | null = null;
@@ -145,6 +155,12 @@ export class GameAudio {
             return null;
           }),
       );
+    }
+    for (const [midi, name] of PIANO_SAMPLES) {
+      const key = `piano-${midi}`;
+      this.rawSamples.set(key, fetch(`./assets/audio/piano/${name}.mp3`)
+        .then((r) => { if (!r.ok) throw new Error(`http ${r.status}`); return r.arrayBuffer(); })
+        .catch((err) => { this.warnSample(key, err); return null; }));
     }
   }
 
@@ -503,16 +519,8 @@ export class GameAudio {
 
     // v0.6 BGM piano (menu + in-game loop): 60BPM, one beat = 1s.
     // Original sparse D-minor line; chase adds a low pulsing layer.
-    if (t >= this.bgmNextAt) {
-      this.bgmNote(this.bgmBeat, p.alertLevel);
-      this.bgmBeat = (this.bgmBeat + 1) % 64;
-      this.bgmNextAt = t + 1.0;
-    }
-    this.nextPiano -= dt;
-    if (this.nextPiano <= 0) {
-      if (p.alertLevel === 1) this.pianoPluck();
-      this.nextPiano = 2.2 + Math.random() * 2.6;
-    }
+    // v0.7: BGM is the approved 82s sampled-piano track looping above
+    // (menu + in-game, ducked in chase). No synth ding, no extra phrases.
     // v0.5 chase layer heartbeat drum under the saw
     if (p.alertLevel === 2 && t >= this.nextChaseBeat) {
       this.chaseBeat();
@@ -1134,65 +1142,47 @@ export class GameAudio {
     );
   }
 
-  /** Watched-layer pluck: detuned piano-ish note, long decay. */
-  /** Original BGM line: [beat, midi] sparse high notes, D natural minor. */
-  private bgmNote(beat: number, alert: number) {
-    if (!this.ctx) return;
-    const line: Record<number, number> = {
-      0: 74, 3: 72, 6: 69, 10: 70, 14: 69,
-      16: 74, 19: 77, 22: 76, 26: 74, 30: 72,
-      32: 69, 35: 70, 38: 74, 42: 72, 46: 69,
-      48: 67, 51: 69, 54: 65, 58: 62, 62: 61,
-    };
-    const vol = this.volMusic * (alert === 2 ? 0.5 : 1);
-    const midi = line[beat];
-    if (midi) this.pianoTone(440 * Math.pow(2, (midi - 69) / 12), 0.075 * vol, 4.5);
-    if (beat % 16 === 0) this.pianoTone(73.4, 0.05 * vol, 7); // low D root
-    if (beat % 16 === 8) this.pianoTone(87.3, 0.035 * vol, 7); // low F
-    if (alert === 2 && beat % 2 === 0) {
-      // chase layer: low minor pulse under the line
-      this.pianoTone(beat % 4 === 0 ? 146.8 : 138.6, 0.06 * this.volMusic, 0.9);
+  /** v0.7 sampled-piano BGM: original sparse phrases, long rests,
+   *  phrase chosen at random so it never loops monotonously. */
+  private schedulePianoPhrase(t: number, alert: number) {
+    const phrases: [number, number, number][][] = [
+      [[0, 74, 0.16], [2.8, 69, 0.13], [5.6, 65, 0.12], [8.6, 64, 0.11], [11.4, 62, 0.12], [0, 38, 0.13], [5.6, 45, 0.1]],
+      [[0, 77, 0.14], [3.4, 76, 0.12], [6.4, 74, 0.13], [9.8, 70, 0.11], [12.6, 69, 0.12], [0, 46, 0.11], [6.4, 53, 0.1]],
+      [[0, 69, 0.13], [3.0, 74, 0.15], [6.8, 72, 0.12], [9.6, 70, 0.11], [13.2, 69, 0.1], [0, 38, 0.12], [6.8, 41, 0.1]],
+      [[0, 62, 0.13], [4.2, 65, 0.12], [8.8, 69, 0.13], [13.0, 67, 0.1], [0, 50, 0.1]],
+      [[0, 70, 0.12], [3.8, 69, 0.13], [7.4, 65, 0.11], [11.0, 62, 0.12], [0, 43, 0.11], [7.4, 38, 0.1]],
+    ];
+    const phrase = phrases[Math.floor(Math.random() * phrases.length)];
+    const vol = this.volMusic * (alert === 2 ? 0.45 : alert === 1 ? 0.7 : 1);
+    let dur = 0;
+    for (const [off, midi, gain] of phrase) {
+      this.playPiano(midi, gain * vol, t + off);
+      dur = Math.max(dur, off);
     }
+    if (alert === 2) {
+      for (let i = 0; i < 4; i++) this.playPiano(i % 2 ? 39 : 38, 0.12 * this.volMusic, t + i * 1.7);
+    }
+    // long silence between phrases: 7-15s, so music breathes
+    this.bgmNextAt = t + dur + 7 + Math.random() * 8;
   }
-  private pianoTone(freq: number, gain: number, decay: number) {
-    const ctx = this.ctx!;
-    const t = ctx.currentTime;
-    for (const [mult, g0] of [[1, 1], [2, 0.35], [3.01, 0.12]] as const) {
-      const osc = ctx.createOscillator();
-      osc.type = mult === 1 ? "triangle" : "sine";
-      osc.frequency.value = freq * mult;
-      const g = ctx.createGain();
-      g.gain.setValueAtTime(gain * g0, t);
-      g.gain.exponentialRampToValueAtTime(0.0001, t + decay);
-      osc.connect(g);
-      g.connect(this.master);
-      const send = ctx.createGain();
-      send.gain.value = 1.6; // long reverb wash
-      g.connect(send);
-      send.connect(this.wet);
-      osc.start(t);
-      osc.stop(t + decay + 0.1);
-    }
-  }
-  private pianoPluck() {
+  private playPiano(midi: number, gain: number, when: number) {
     if (!this.ctx) return;
-    const ctx = this.ctx;
-    const t = ctx.currentTime;
-    const notes = [110, 130.8, 155.6, 164.8, 196, 220];
-    const f = notes[Math.floor(Math.random() * notes.length)];
-    for (const det of [1, 1.003]) {
-      const osc = ctx.createOscillator();
-      osc.type = "triangle";
-      osc.frequency.value = f * det;
-      const g = ctx.createGain();
-      g.gain.setValueAtTime(0.055 * this.volMusic, t);
-      g.gain.exponentialRampToValueAtTime(0.0001, t + 2.6);
-      osc.connect(g);
-      g.connect(this.master);
-      g.connect(this.wet);
-      osc.start(t);
-      osc.stop(t + 2.7);
-    }
+    let best = PIANO_SAMPLES[0];
+    for (const e of PIANO_SAMPLES) if (Math.abs(e[0] - midi) < Math.abs(best[0] - midi)) best = e;
+    const buf = this.buffers.get(`piano-${best[0]}`);
+    if (!buf) return; // samples still loading: silence, never fake synth
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+    src.playbackRate.value = Math.pow(2, (midi - best[0]) / 12);
+    const g = this.ctx.createGain();
+    g.gain.value = gain;
+    src.connect(g);
+    g.connect(this.master);
+    const send = this.ctx.createGain();
+    send.gain.value = 0.55;
+    g.connect(send);
+    send.connect(this.wet);
+    src.start(when);
   }
 
   /** Chase drum: low thump on the beat. */
