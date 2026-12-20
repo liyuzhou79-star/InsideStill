@@ -119,6 +119,14 @@ export default function GameShell() {
     try { localStorage.setItem("laowu-difficulty", id); } catch { /* ignore */ }
     resetRun(false); // engine reads difficulty at construction
   };
+  const [enemyLook, setEnemyLook] = useState<string>(() => {
+    try { return localStorage.getItem("laowu-enemy-look") ?? "witch"; } catch { return "witch"; }
+  });
+  const pickLook = (id: string) => {
+    setEnemyLook(id);
+    try { localStorage.setItem("laowu-enemy-look", id); } catch { /* ignore */ }
+    resetRun(false);
+  };
   const isTouch = useMediaQuery("(pointer: coarse)");
   const portrait = useMediaQuery("(orientation: portrait)");
 
@@ -525,6 +533,7 @@ export default function GameShell() {
 
       {/* --------------------------- START MENU --------------------------- */}
       {state === "idle" && (
+        <div onPointerDown={() => engineRef.current?.unlockAudio()}>
         <Overlay vhs>
           {showCredits ? (
             <>
@@ -538,7 +547,7 @@ export default function GameShell() {
                   感谢 CC0 / CC-BY 素材作者：Kenney、Kevin MacLeod、TinyWorlds、Bob Smaude、Ko'asuna、ExileGL，以及 Sketchfab 模型作者 Vlasov Daniil、Slayer4Demons、Oliver Triplett、SuperMopsek、Kuutti Siitonen、donnichols、glezova、Coozy、MaX3Dd、Matthew Collings、sergeilihandristov、FordVFX、MAR.COS.、Marsy、Meerschaum Digital 等；完整署名与来源见 public/assets/ATTRIBUTION.md。
                 </p>
                 <p className="text-amber-100/35">
-                  感谢 Three.js、Next.js、React、WebAudio 等开源项目。
+                  感谢 Three.js、Next.js、React、WebAudio 等开源项目。敌人形象模型：女巫、白裙女鬼与拄拐老太太来自 Mint（mint.gg）CC0 1.0 静态模型，游戏内程序化动画。
                 </p>
                 <p className="text-amber-100/35">
                   感谢 Granny Wiki 贡献者的参考文档，帮助我们理解恐怖逃脱玩法的房间功能与连接逻辑；我们只学习机制与结构原则，户型、角色、素材与文本均为自有。
@@ -626,6 +635,33 @@ export default function GameShell() {
                 ))}
               </div>
 
+              {/* v0.6 enemy appearance picker + real 3D drag preview */}
+              <div className="mt-6 w-full max-w-sm rounded-xl border border-amber-100/15 bg-black/40 px-5 py-4">
+                <div className="font-elite mb-3 text-center text-[12px] tracking-[0.4em] text-amber-100/60">
+                  敌人形象（拖动预览可旋转）
+                </div>
+                <LookPreview look={enemyLook} />
+                <div className="mt-3 flex justify-center gap-2">
+                  {[
+                    { id: "witch", name: "女巫" },
+                    { id: "ghost", name: "白裙女鬼" },
+                    { id: "cane", name: "拄拐老太太" },
+                    { id: "procedural", name: "程序化老太太" },
+                  ].map((o) => (
+                    <button key={o.id} onClick={() => pickLook(o.id)}
+                      className={`font-elite border px-3 py-1.5 text-[12px] tracking-[0.15em] transition-all ${
+                        enemyLook === o.id
+                          ? "border-amber-100 bg-amber-100/90 text-black"
+                          : "border-amber-100/35 text-amber-100/60"}`}>
+                      {o.name}
+                    </button>
+                  ))}
+                </div>
+                <div className="font-elite mt-2 text-center text-[10px] tracking-[0.15em] text-amber-100/35">
+                  女巫/白裙女鬼/拄拐为 CC0 静态模型，游戏内程序化摆动动画；默认女巫
+                </div>
+              </div>
+
               {/* v0.5 sound settings */}
               <div className="mt-6 w-full max-w-sm rounded-xl border border-amber-100/15 bg-black/40 px-5 py-4">
                 <div className="font-elite mb-3 text-center text-[12px] tracking-[0.4em] text-amber-100/60">
@@ -691,6 +727,7 @@ export default function GameShell() {
             </>
           )}
         </Overlay>
+      </div>
       )}
 
       {/* ----------------------------- 已暂停 ----------------------------- */}
@@ -1019,6 +1056,103 @@ function useMediaQuery(query: string) {
     () => window.matchMedia(query).matches,
     () => false, // SSR: assume desktop, corrected on hydration
   );
+}
+
+function LookPreview({ look }: { look: string }) {
+  const ref = useRef<HTMLCanvasElement | null>(null);
+  useEffect(() => {
+    let dead = false;
+    let raf = 0;
+    let cleanup = () => {};
+    void (async () => {
+      const THREE = await import("three");
+      const { GLTFLoader } = await import("three/addons/loaders/GLTFLoader.js");
+      const canvas = ref.current;
+      if (!canvas || dead) return;
+      const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+      renderer.setSize(300, 240, false);
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+      const scene = new THREE.Scene();
+      const cam = new THREE.PerspectiveCamera(38, 300 / 240, 0.1, 50);
+      cam.position.set(0, 1.15, 3.4);
+      cam.lookAt(0, 0.9, 0);
+      scene.add(new THREE.AmbientLight(0xffe2b0, 1.1));
+      const key = new THREE.DirectionalLight(0xffd9a0, 2.2);
+      key.position.set(2, 3, 3);
+      scene.add(key);
+      const rim = new THREE.DirectionalLight(0x8899ff, 0.9);
+      rim.position.set(-2, 2, -2);
+      scene.add(rim);
+      const holder = new THREE.Group();
+      scene.add(holder);
+      if (look === "procedural") {
+        const dress = new THREE.MeshStandardMaterial({ color: 0x3a3348, roughness: 0.95 });
+        const skin = new THREE.MeshStandardMaterial({ color: 0xd8c4ae, roughness: 0.85 });
+        const skirt = new THREE.Mesh(new THREE.CylinderGeometry(0.21, 0.42, 0.95, 14), dress);
+        skirt.position.y = 0.48;
+        const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.19, 0.34, 6, 12), dress);
+        torso.position.set(0, 1.12, 0.07); torso.rotation.x = 0.38;
+        const head = new THREE.Mesh(new THREE.SphereGeometry(0.135, 16, 13), skin);
+        head.position.set(0, 1.47, 0.17);
+        const bun = new THREE.Mesh(new THREE.SphereGeometry(0.075, 12, 10),
+          new THREE.MeshStandardMaterial({ color: 0x9a9a98, roughness: 0.9 }));
+        bun.position.set(0, 1.6, 0.06);
+        holder.add(skirt, torso, head, bun);
+      } else {
+        const slug = look === "witch" ? "witch" : look === "ghost" ? "ghost-woman" : "cane-lady";
+        try {
+          const gltf = await new GLTFLoader().loadAsync(`./assets/models/${slug}/scene.glb`);
+          if (dead) return;
+          const bbox = new THREE.Box3().setFromObject(gltf.scene);
+          const h = Math.max(0.01, bbox.max.y - bbox.min.y);
+          const sc = 1.72 / h;
+          gltf.scene.scale.setScalar(sc);
+          gltf.scene.position.set(-((bbox.min.x + bbox.max.x) / 2) * sc,
+            -bbox.min.y * sc, -((bbox.min.z + bbox.max.z) / 2) * sc);
+          gltf.scene.traverse((o) => {
+            const mesh = o as InstanceType<typeof THREE.Mesh>;
+            if (mesh.isMesh) {
+              const m = mesh.material as InstanceType<typeof THREE.MeshStandardMaterial>;
+              if (m && "color" in m) m.color.multiplyScalar(0.6);
+            }
+          });
+          holder.add(gltf.scene);
+        } catch { /* preview stays empty */ }
+      }
+      let yaw = 0.4, pitch = 0, dragging = false, lx = 0, ly = 0;
+      const down = (e: PointerEvent) => { dragging = true; lx = e.clientX; ly = e.clientY; };
+      const move = (e: PointerEvent) => {
+        if (!dragging) return;
+        yaw += (e.clientX - lx) * 0.012;
+        pitch = Math.max(-0.5, Math.min(0.5, pitch + (e.clientY - ly) * 0.008));
+        lx = e.clientX; ly = e.clientY;
+      };
+      const up = () => { dragging = false; };
+      canvas.addEventListener("pointerdown", down);
+      window.addEventListener("pointermove", move);
+      window.addEventListener("pointerup", up);
+      const t0 = performance.now();
+      const tick = () => {
+        if (dead) return;
+        const t = (performance.now() - t0) / 1000;
+        holder.rotation.y = yaw + (dragging ? 0 : t * 0.5);
+        holder.rotation.x = pitch;
+        holder.position.y = Math.abs(Math.sin(t * 3.2)) * 0.03;
+        renderer.render(scene, cam);
+        raf = requestAnimationFrame(tick);
+      };
+      tick();
+      cleanup = () => {
+        canvas.removeEventListener("pointerdown", down);
+        window.removeEventListener("pointermove", move);
+        window.removeEventListener("pointerup", up);
+        renderer.dispose();
+      };
+    })();
+    return () => { dead = true; cancelAnimationFrame(raf); cleanup(); };
+  }, [look]);
+  return <canvas ref={ref} width={300} height={240}
+    className="mx-auto block touch-none rounded-lg bg-black/50" />;
 }
 
 const COLLECTIONS: [string, string][] = [

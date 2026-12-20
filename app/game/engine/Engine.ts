@@ -367,6 +367,11 @@ export class Engine {
     try { navigator.vibrate?.(pattern); } catch { /* unsupported */ }
   }
 
+  /** Menu BGM: browsers need a gesture before audio can start. */
+  unlockAudio() {
+    this.audio.init();
+    void this.audio.resume();
+  }
   start() {
     if (this.state !== "idle") return;
     this.audio.init();
@@ -1365,6 +1370,41 @@ export class Engine {
     // secret area: low lintels make it feel squeezed (zone identity)
     for (const [lx, lz] of [[126, 46], [132, 52], [125, 55]] as const) {
       add(box(2.2, 0.5, 0.3, darkWood), lx, 2.45, lz);
+    }
+
+    /* ---- v0.6 imaginative structure fill (own details) ---- */
+    // under-mezzanine nook: stacked trunks + hanging coats silhouettes
+    add(box(1.1, 0.55, 0.6, crateMat), 32.6, 0.28, 26.5, 0.2);
+    add(box(0.9, 0.45, 0.5, darkWood), 32.6, 0.78, 26.5, -0.15);
+    for (let i = 0; i < 3; i++) {
+      const coat = new THREE.Mesh(new THREE.CapsuleGeometry(0.16, 0.7, 4, 8),
+        new THREE.MeshStandardMaterial({ color: [0x2e2a33, 0x3a2f28, 0x26302c][i], roughness: 1 }));
+      add(coat, 33.55, 1.35, 29.5 + i * 0.75);
+    }
+    // landing reading corner: armchair silhouette + floor lamp glow
+    add(box(0.85, 0.5, 0.8, new THREE.MeshStandardMaterial({ color: 0x4a3436, roughness: 1 })), 72, 0.25, 14);
+    add(box(0.85, 0.8, 0.18, new THREE.MeshStandardMaterial({ color: 0x4a3436, roughness: 1 })), 72, 0.7, 14.35);
+    const lampShade = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.22, 0.26, 12), glowMat);
+    add(lampShade, 73.2, 1.55, 14);
+    add(box(0.05, 1.5, 0.05, darkWood), 73.2, 0.75, 14);
+    // attic round window moonlight disc on gable wall
+    const moonWin = new THREE.Mesh(new THREE.CircleGeometry(0.55, 24),
+      new THREE.MeshStandardMaterial({ color: 0x36485c, emissive: 0x24384c, emissiveIntensity: 0.9, roughness: 0.3 }));
+    moonWin.rotation.y = Math.PI / 2;
+    add(moonWin, 120.25, 1.9, 5.5);
+    // backyard fence line + dead tree silhouette
+    for (let i = 0; i < 14; i++) {
+      add(box(0.09, 1.25, 0.04, darkWood), 1 + i * 1.35, 0.62, 70.6, (i % 3) * 0.06);
+    }
+    add(box(18, 0.08, 0.05, darkWood), 9.5, 1.05, 70.6);
+    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.24, 3.2, 8), darkWood);
+    trunk.rotation.z = 0.12;
+    add(trunk, 5, 1.6, 66);
+    for (let i = 0; i < 4; i++) {
+      const branch = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.07, 1.6, 6), darkWood);
+      branch.rotation.z = 0.7 + i * 0.35;
+      branch.rotation.y = i * 1.5;
+      add(branch, 5.2, 3.1, 66);
     }
 
     /* ---- floating dust motes (foyer/attic/upper) ---- */

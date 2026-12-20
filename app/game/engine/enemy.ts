@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { Level, groundHeightWorld } from "./level";
-import { GltfInstance } from "./gltf";
+import { GltfInstance, instantiate } from "./gltf";
 import { mulberry32, Rand, randRange } from "./rng";
 import { HOUSE_OX, HOUSE_OZ, PORTALS, ROOMS } from "./house";
 import { CHECK_STANDOFF, HideSpotState } from "./hiding";
@@ -137,6 +137,9 @@ export class Enemy {
   private ladyHead!: THREE.Group;
   private ladySkirt!: THREE.Mesh;
   private ladyPhase = 0;
+  /** v0.6 selectable appearance: witch (default) / cane / procedural */
+  private lookGlb: THREE.Group | null = null;
+  private lookPhase = 0;
   /** v0.3 ESP: outline/fill shells synced to body meshes */
   private espPairs: { src: THREE.Mesh; outline: THREE.Mesh; fill: THREE.Mesh }[] = [];
   espOutline = false;
@@ -159,6 +162,16 @@ export class Enemy {
   private portalHop: { at: { x: number; z: number }; to: { x: number; z: number } } | null = null;
   /** v0.6 on foyer mezzanine/stair ramp (vs walking under it) */
   private elevated = false;
+  /** v0.6 anti-stuck + patrol loop + stair transit (no visible teleport) */
+  private stuckPos = new THREE.Vector3();
+  private stuckT = 0;
+  private patrolIdx = 0;
+  private searchMemory: { x: number; z: number }[] = [];
+  private transit: { to: { x: number; z: number }; t: number; phase: number } | null = null;
+  /** v0.6 vision cone: 100deg total core, 50-70deg peripheral, head scan */
+  private scanPhase = 0;
+  private scanOffset = 0;
+  private peripheralT = 0;
   private prevPos = new THREE.Vector3();
   onStairs: (() => void) | null = null;
   private waypoint: { x: number; z: number } | null = null;
@@ -201,6 +214,49 @@ export class Enemy {
       this.buildOldLady();
       this.root.add(this.lady);
       this.root.visible = false;
+      // v0.6 appearance picker (settings): default Witch (CC0 static GLB,
+      // procedurally animated), cane old lady (CC0), or procedural lady.
+      let look = "witch";
+      try { look = localStorage.getItem("laowu-enemy-look") ?? "witch"; } catch { /* default */ }
+      if (look === "witch" || look === "cane" || look === "ghost") {
+        const slug = look === "witch" ? "witch" : look === "ghost" ? "ghost-woman" : "cane-lady";
+        void instantiate(slug).then((inst) => {
+          const bbox = new THREE.Box3().setFromObject(inst.root);
+          const h = Math.max(0.01, bbox.max.y - bbox.min.y);
+          const sc = 1.72 / h;
+          const g = new THREE.Group();
+          g.scale.setScalar(sc);
+          g.position.set(-((bbox.min.x + bbox.max.x) / 2) * sc, -bbox.min.y * sc,
+            -((bbox.min.z + bbox.max.z) / 2) * sc);
+          inst.root.traverse((o) => {
+            const mesh = o as THREE.Mesh;
+            if (mesh.isMesh) {
+              mesh.castShadow = true;
+              const m = mesh.material as THREE.MeshStandardMaterial;
+              if (m && "color" in m) { m.color.multiplyScalar(0.55); m.roughness = 0.95; }
+            }
+          });
+          g.add(inst.root);
+          this.lookGlb = g;
+          this.root.add(g);
+          this.lady.visible = false;
+          // ESP shells for the GLB body too
+          const outlineMat = new THREE.MeshBasicMaterial({
+            color: 0xff2a2a, side: THREE.BackSide, depthTest: false, transparent: true, opacity: 0.95 });
+          const fillMat = new THREE.MeshBasicMaterial({
+            color: 0xff2a2a, depthTest: false, transparent: true, opacity: 0.55 });
+          const srcs: THREE.Mesh[] = [];
+          g.traverse((o) => { if ((o as THREE.Mesh).isMesh) srcs.push(o as THREE.Mesh); });
+          for (const src of srcs) {
+            const outline = new THREE.Mesh(src.geometry, outlineMat);
+            outline.renderOrder = 998; outline.visible = this.espOutline; outline.matrixAutoUpdate = false;
+            const fill = new THREE.Mesh(src.geometry, fillMat);
+            fill.renderOrder = 997; fill.visible = this.espFill; fill.matrixAutoUpdate = false;
+            this.root.add(outline, fill);
+            this.espPairs.push({ src, outline, fill });
+          }
+        }).catch(() => { /* keep procedural lady */ });
+      }
       return;
     }
     this.mixer = inst.mixer;
@@ -375,6 +431,7 @@ export class Enemy {
     this.collapse = false;
     this.modelGroup.rotation.x = 0;
     this.lady.rotation.x = 0;
+        if (this.lookGlb) this.lookGlb.rotation.x = 0;
     this.attackT = 0;
     this.hitT = 0;
     this.checkSpot = null;
@@ -447,6 +504,7 @@ export class Enemy {
       const rise = this.downedT < 1.5 ? Math.max(0, this.downedT / 1.5) : 1;
       this.modelGroup.rotation.x = -ease * rise * Math.PI / 2;
       this.lady.rotation.x = -ease * rise * Math.PI / 2;
+      if (this.lookGlb) this.lookGlb.rotation.x = -ease * rise * Math.PI / 2;
       this.root.position.copy(this.pos);
       this.root.rotation.y = this.heading;
       this.mixer.update(dt);
@@ -455,6 +513,7 @@ export class Enemy {
         this.collapse = false;
         this.modelGroup.rotation.x = 0;
         this.lady.rotation.x = 0;
+        if (this.lookGlb) this.lookGlb.rotation.x = 0;
         this.losLostTime = 999;
         this.setState("search");
         this.onRise?.();
@@ -484,8 +543,29 @@ export class Enemy {
 
     const toPlayer = this.vToPlayer.subVectors(ctx.playerPos, this.pos);
     const dist = toPlayer.length();
-    // A hidden player is simply not there: no LOS, no noise, no tracking.
-    const los = this.hasLOS(ctx.playerPos) && !ctx.playerHidden && !this.blind;
+    // v0.6 vision cone: core 100deg total (50deg each side of facing,
+    // facing includes head-scan sway), distance by difficulty
+    // (noticeMult) and player stance; 50-70deg peripheral only notices
+    // movement/sprint after a delay; behind her you are invisible
+    // unless you make noise (hearing) or touch her.
+    this.scanPhase += dt;
+    this.scanOffset = this.state === "chase" ? 0 : Math.sin(this.scanPhase * 0.65) * 0.45;
+    const facing = this.heading + this.scanOffset;
+    let angDiff = Math.atan2(toPlayer.x, toPlayer.z) - facing;
+    while (angDiff > Math.PI) angDiff -= Math.PI * 2;
+    while (angDiff < -Math.PI) angDiff += Math.PI * 2;
+    const angDeg = Math.abs(angDiff) * 180 / Math.PI;
+    const viewDist = (ctx.playerSneaking ? 11 : 22) * this.noticeMult;
+    const gridLos = this.hasLOS(ctx.playerPos) && !ctx.playerHidden && !this.blind;
+    let los = false;
+    if (gridLos && dist < 1.3) los = true; // touch
+    else if (gridLos && angDeg <= 50 && dist <= viewDist) los = true;
+    else if (gridLos && angDeg <= 70 && dist <= viewDist * 0.8
+      && (ctx.playerSprinting || !ctx.playerSneaking)) {
+      this.peripheralT += dt;
+      if (this.peripheralT > (ctx.playerSprinting ? 0.45 : 0.9)) los = true;
+    }
+    if (!(gridLos && angDeg > 50 && angDeg <= 70)) this.peripheralT = 0;
     this.paranoiaCd -= dt;
 
     // Spawn intro: visible, menacing, but not yet hunting.
@@ -526,9 +606,13 @@ export class Enemy {
         if (dist < noticeRange && (los || ctx.playerSprinting)) this.setState("stalk");
         // Horror director: if the player has been "safe" too long, close in.
         this.farFromPlayerTime = dist > 38 ? this.farFromPlayerTime + dt : 0;
-        if (this.farFromPlayerTime > 30 && !los) {
+        if (this.farFromPlayerTime > 24 && !los) {
+          // v0.6: NO teleport relocation — she walks toward your area
+          // through doors/stairs (catch-up pace while far and unseen).
           this.farFromPlayerTime = 0;
-          this.relocateNear(ctx.playerPos, 8, 14);
+          const pc = this.level.cellOf(ctx.playerPos.x, ctx.playerPos.z);
+          this.waypoint = pc;
+          this.repathTimer = 0;
         }
         break;
       }
@@ -607,20 +691,37 @@ export class Enemy {
           ? STALK_SPEED * m.stalk
           : this.state === "search"
             ? SEARCH_SPEED * m.search
-            : ROAM_SPEED * m.roam) * this.cheatSpeedMult;
+            : ROAM_SPEED * m.roam * (dist > 30 && !los ? 1.9 : 1)) * this.cheatSpeedMult;
 
-    // v0.4: reached the stairs — emerge on the other floor
+    // v0.6 stair transit: she visibly climbs (y rises), crosses, descends
+    // on the other floor — no instant pop to a room centre.
+    if (this.transit) {
+      const tr = this.transit;
+      tr.t += dt;
+      if (tr.phase === 0) {
+        this.pos.y = Math.min(2.4, tr.t * 3);
+        if (tr.t > 0.85) {
+          tr.phase = 1; tr.t = 0;
+          this.vTeleportFrom.copy(this.pos);
+          const keepY = this.pos.y;
+          this.teleportToCell(tr.to.x, tr.to.z);
+          this.pos.y = keepY;
+          this.onTeleport?.(this.vTeleportFrom, this.pos);
+          this.onStairs?.();
+        }
+      } else {
+        this.pos.y = Math.max(0, 2.4 - tr.t * 3);
+        if (tr.t > 0.85) { this.transit = null; this.pos.y = 0; this.repathTimer = 0; }
+      }
+      this.animate(dt, 1.2);
+      return;
+    }
     if (this.portalHop) {
       const wx = this.level.worldX(this.portalHop.at.x);
       const wz = this.level.worldZ(this.portalHop.at.z);
       if (Math.hypot(wx - this.pos.x, wz - this.pos.z) < 0.9) {
-        const to = this.portalHop.to;
+        this.transit = { to: this.portalHop.to, t: 0, phase: 0 };
         this.portalHop = null;
-        this.vTeleportFrom.copy(this.pos);
-        this.teleportToCell(to.x, to.z);
-        this.onTeleport?.(this.vTeleportFrom, this.pos);
-        this.onStairs?.();
-        this.repathTimer = 0;
       }
     }
     this.repathTimer -= dt;
@@ -643,6 +744,22 @@ export class Enemy {
       this.stepAlongPath(dt, speed, this.state === "chase" ? 9 : 5);
     }
 
+    // v0.6 anti-stuck: intended to move but barely moved -> sidestep+repath
+    this.stuckT += dt;
+    if (this.stuckT > 1.1) {
+      const moved = Math.hypot(this.pos.x - this.stuckPos.x, this.pos.z - this.stuckPos.z);
+      if (speed > 0.4 && moved < 0.14 && !this.frozen) {
+        const side = this.rng() < 0.5 ? 1 : -1;
+        this.pos.x += Math.cos(this.heading) * 0.5 * side;
+        this.pos.z -= Math.sin(this.heading) * 0.5 * side;
+        this.level.collide(this.pos, 0.38);
+        this.waypoint = null;
+        this.path = [];
+        this.repathTimer = 0;
+      }
+      this.stuckPos.copy(this.pos);
+      this.stuckT = 0;
+    }
     this.animate(dt, speed);
   }
 
@@ -772,16 +889,38 @@ export class Enemy {
             return;
           }
         }
-        this.waypoint = {
-          x: lk.x + Math.round(randRange(this.rng, -3, 3)),
-          z: lk.z + Math.round(randRange(this.rng, -3, 3)),
-        };
-        if (this.level.isBlocked(this.waypoint.x, this.waypoint.z)) this.waypoint = lk;
+        for (let tries = 0; tries < 6; tries++) {
+          this.waypoint = {
+            x: lk.x + Math.round(randRange(this.rng, -4, 4)),
+            z: lk.z + Math.round(randRange(this.rng, -4, 4)),
+          };
+          const seen = this.searchMemory.some(
+            (m) => Math.abs(m.x - this.waypoint!.x) + Math.abs(m.z - this.waypoint!.z) < 3);
+          if (!seen) break;
+        }
+        if (!this.waypoint || this.level.isBlocked(this.waypoint.x, this.waypoint.z)) this.waypoint = lk;
+        this.searchMemory.push({ x: this.waypoint.x, z: this.waypoint.z });
+        if (this.searchMemory.length > 5) this.searchMemory.shift();
       }
       target = this.waypoint;
     } else {
       if (!this.waypoint || (from.x === this.waypoint.x && from.z === this.waypoint.z)) {
-        this.waypoint = this.level.randomOpenCell(this.rng, 16);
+        // v0.6 patrol loop: room centres in her current zone, in sequence,
+        // only reachable ones (no unreachable random cells -> no stuck)
+        const zone = this.level.zoneOfCell(from.x, from.z);
+        const rooms = ROOMS.filter((r) => (r.zone ?? "ground") === zone);
+        let picked: { x: number; z: number } | null = null;
+        for (let i = 0; i < rooms.length; i++) {
+          const r = rooms[(this.patrolIdx + i) % rooms.length];
+          const c = {
+            x: Math.floor((r.rect.x0 + r.rect.x1) / 2) + HOUSE_OX,
+            z: Math.floor((r.rect.z0 + r.rect.z1) / 2) + HOUSE_OZ,
+          };
+          if (c.x === from.x && c.z === from.z) continue;
+          if (this.level.isBlocked(c.x, c.z)) continue;
+          if (this.aStar(from, c)) { picked = c; this.patrolIdx += i + 1; break; }
+        }
+        this.waypoint = picked ?? this.level.randomOpenCell(this.rng, 8);
       }
       target = this.waypoint;
     }
@@ -799,6 +938,12 @@ export class Enemy {
     }
     const path = this.aStar(from, target);
     if (path) this.path = path;
+    else {
+      // unreachable target: drop it and repath next tick (never freeze)
+      this.waypoint = null;
+      this.path = [];
+      this.repathTimer = Math.min(this.repathTimer, 0.15);
+    }
   }
 
   /** BFS over floor zones via enemy-usable portals; return first portal to take. */
@@ -1126,6 +1271,16 @@ export class Enemy {
   }
 
   private animateLady(dt: number, speed: number) {
+    if (this.lookGlb) {
+      // static CC0 model: procedural shuffle — bob, sway, chase lean
+      this.lookPhase += dt * (2.4 + speed * 1.9);
+      const amp = Math.min(1, speed / 3);
+      this.lookGlb.position.y = Math.abs(Math.sin(this.lookPhase)) * 0.055 * amp;
+      this.lookGlb.rotation.z = Math.sin(this.lookPhase) * 0.045 * (0.4 + amp);
+      this.lookGlb.rotation.x = 0.06 + amp * 0.14 + (this.attackT > 0 ? 0.25 : 0);
+      this.syncEsp();
+      return;
+    }
     if (!this.ladyArmL) return;
     this.ladyPhase += dt * (2.2 + speed * 1.7);
     const swing = Math.min(1, speed / 3) * 0.55;

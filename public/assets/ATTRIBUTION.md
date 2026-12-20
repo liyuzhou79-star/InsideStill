@@ -53,3 +53,9 @@ CC-BY assets require credit to the author (listed below). No CC-NC / CC-ND / CC-
 | blood-splatter-hi.png | Blood Splatter (hi-res decal with alpha) | ExileGL | CC0 | https://opengameart.org/content/blood-splatter |
 
 ---
+
+## Enemy appearance models (v0.6, selectable in settings)
+- "Medieval Witch Character" — Mint (mint.gg), CC0 1.0 Universal, static GLB, procedurally animated in-game (bob/sway). Source: https://mint.gg/free-3d-models/medieval-witch-character
+- "Old Woman with Cane" — Mint (mint.gg), CC0 1.0 Universal, static GLB, procedurally animated in-game (bob/sway). Source: https://mint.gg/free-3d-models/old-woman-with-cane
+- Procedural old lady: original in-code design, no external model.
+- "Ghost Woman in White Dress" — Mint (mint.gg), CC0 1.0 Universal, static GLB, procedurally animated in-game. Source: https://mint.gg/free-3d-models/ghost-woman-in-white-dress

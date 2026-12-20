@@ -92,6 +92,10 @@ export class GameAudio {
   private nextHum = 7;
   private nextThunder = 22;
   private nextPiano = 4;
+  /** v0.6 original BGM: slow eerie piano, ~60BPM D minor, sparse high
+   *  notes over long reverb. Original composition (not copied melody). */
+  private bgmBeat = 0;
+  private bgmNextAt = 0;
   private nextChaseBeat = 0;
   private humNoteIdx = 0;
 
@@ -497,7 +501,13 @@ export class GameAudio {
       ramp(this.musicGain.gain, MUSIC_BASE * this.volMusic * layer, p.chasing ? 0.4 : 1.5);
     }
 
-    // v0.5 watched layer: sparse detuned piano-ish plucks while she stalks/searches
+    // v0.6 BGM piano (menu + in-game loop): 60BPM, one beat = 1s.
+    // Original sparse D-minor line; chase adds a low pulsing layer.
+    if (t >= this.bgmNextAt) {
+      this.bgmNote(this.bgmBeat, p.alertLevel);
+      this.bgmBeat = (this.bgmBeat + 1) % 64;
+      this.bgmNextAt = t + 1.0;
+    }
     this.nextPiano -= dt;
     if (this.nextPiano <= 0) {
       if (p.alertLevel === 1) this.pianoPluck();
@@ -1125,6 +1135,45 @@ export class GameAudio {
   }
 
   /** Watched-layer pluck: detuned piano-ish note, long decay. */
+  /** Original BGM line: [beat, midi] sparse high notes, D natural minor. */
+  private bgmNote(beat: number, alert: number) {
+    if (!this.ctx) return;
+    const line: Record<number, number> = {
+      0: 74, 3: 72, 6: 69, 10: 70, 14: 69,
+      16: 74, 19: 77, 22: 76, 26: 74, 30: 72,
+      32: 69, 35: 70, 38: 74, 42: 72, 46: 69,
+      48: 67, 51: 69, 54: 65, 58: 62, 62: 61,
+    };
+    const vol = this.volMusic * (alert === 2 ? 0.5 : 1);
+    const midi = line[beat];
+    if (midi) this.pianoTone(440 * Math.pow(2, (midi - 69) / 12), 0.075 * vol, 4.5);
+    if (beat % 16 === 0) this.pianoTone(73.4, 0.05 * vol, 7); // low D root
+    if (beat % 16 === 8) this.pianoTone(87.3, 0.035 * vol, 7); // low F
+    if (alert === 2 && beat % 2 === 0) {
+      // chase layer: low minor pulse under the line
+      this.pianoTone(beat % 4 === 0 ? 146.8 : 138.6, 0.06 * this.volMusic, 0.9);
+    }
+  }
+  private pianoTone(freq: number, gain: number, decay: number) {
+    const ctx = this.ctx!;
+    const t = ctx.currentTime;
+    for (const [mult, g0] of [[1, 1], [2, 0.35], [3.01, 0.12]] as const) {
+      const osc = ctx.createOscillator();
+      osc.type = mult === 1 ? "triangle" : "sine";
+      osc.frequency.value = freq * mult;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(gain * g0, t);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + decay);
+      osc.connect(g);
+      g.connect(this.master);
+      const send = ctx.createGain();
+      send.gain.value = 1.6; // long reverb wash
+      g.connect(send);
+      send.connect(this.wet);
+      osc.start(t);
+      osc.stop(t + decay + 0.1);
+    }
+  }
   private pianoPluck() {
     if (!this.ctx) return;
     const ctx = this.ctx;
