@@ -30,7 +30,14 @@ const cache = new Map<string, Promise<GLTF>>();
 export function loadGLTF(url: string): Promise<GLTF> {
   let p = cache.get(url);
   if (!p) {
-    p = loader.loadAsync(url);
+    // v0.8: file:// WebView fetch can fail on the relative path; retry
+    // the absolute android_asset path before giving up.
+    p = loader.loadAsync(url).catch(async (err) => {
+      if (url.startsWith("./assets/")) {
+        return loader.loadAsync(`file:///android_asset/${url.slice(2)}`);
+      }
+      throw err;
+    });
     cache.set(url, p);
   }
   return p;

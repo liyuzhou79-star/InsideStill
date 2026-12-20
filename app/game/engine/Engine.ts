@@ -11,7 +11,7 @@ import { Weapons, WEAPONS, WEAPON_SLOTS, AMMO_PER_BOX, WeaponId } from "./weapon
 import { Hiding, HIDE_EXIT_TIME } from "./hiding";
 import { FURNITURE_SLUGS, loadFurnitureModels } from "./furniture";
 import { randRange } from "./rng";
-import { hxToWorld, hzToWorld, PORTALS, ZONE_NAMES } from "./house";
+import { DOORWAYS, hxToWorld, hzToWorld, PORTALS, ZONE_NAMES } from "./house";
 
 export type GameState = "idle" | "playing" | "paused" | "dying" | "dead" | "won";
 
@@ -1232,20 +1232,28 @@ export class Engine {
         this.scene.add(g);
       }
     }
-    // Searchable drawers/cabinets across floors (own placement).
-    const drawerDefs: [number, number, string][] = [
-      [76, 1, "battery"], [85, 1, "ammo"], [94, 10, "battery"], [104, 6, "note"],
-      [127, 10, "ammo"], [143, 10, "battery"], [75, 46, "ammo"], [102, 46, "battery"],
-      [137, 51, "ammo"], [24, 62, "battery"], [20, 1, "ammo"], [44, 17, "battery"],
+    // v0.8 searchable drawers: 2-4 per main room, all wall-hugging
+    // (axis-aligned, centre walkway clear), loot cycles battery/ammo/note.
+    const drawerDefs: [number, number][] = [
+      [74, 0.55], [78, 0.55], [84, 0.55], [88, 0.55], [92, 0.55], [98, 10.45],
+      [102, 0.55], [108, 14.45], [74, 16.55], [80, 26.45], [86, 16.55], [93, 26.45],
+      [122, 0.55], [134, 10.45], [138, 0.55], [150, 10.45], [122, 12.55],
+      [136, 12.55], [142, 22.45], [72, 36.55], [80, 46.45], [84, 36.55],
+      [94, 50.45], [98, 36.55], [98, 48.55], [108, 62.45], [122, 36.55],
+      [142, 44.45], [122, 46.55], [130, 58.45], [134, 46.55], [134, 58.45],
+      [15, 8.55], [25, 17.45], [29, 0.55], [36, 10.45], [1, 23], [12, 42.45],
+      [21, 42.45], [32, 23], [41, 23], [48, 42.45], [21, 52.55], [28, 62.45],
+      [1, 70.45], [18, 53], [20, 0.55], [44, 17.45],
     ];
     const wood = new THREE.MeshStandardMaterial({ color: 0x6f5232, roughness: 0.85 });
-    for (const [hx, hz, loot] of drawerDefs) {
+    const lootCycle = ["battery", "ammo", "note", "ammo"];
+    drawerDefs.forEach(([hx, hz], i) => {
       const mesh = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.9, 0.55), wood);
       mesh.position.set(hxToWorld(hx), 0.45, hzToWorld(hz));
       mesh.castShadow = true; mesh.receiveShadow = true;
       this.scene.add(mesh);
-      this.drawers.push({ pos: mesh.position.clone(), loot, searched: false, mesh });
-    }
+      this.drawers.push({ pos: mesh.position.clone(), loot: lootCycle[i % lootCycle.length], searched: false, mesh });
+    });
     // Broken attic floor visual (dark hole patch in jail).
     const hole = new THREE.Mesh(
       new THREE.BoxGeometry(1.3, 0.03, 1.3),
@@ -1267,7 +1275,6 @@ export class Engine {
     const railMat = new THREE.MeshStandardMaterial({ color: 0x7a5c3a, roughness: 0.8 });
     const crateMat = new THREE.MeshStandardMaterial({ color: 0x8a6f47, roughness: 0.95 });
     const barrelMat = new THREE.MeshStandardMaterial({ color: 0x5d4a33, roughness: 0.9 });
-    const paperMat = new THREE.MeshStandardMaterial({ color: 0xcbbfa5, roughness: 1 });
     const glowMat = new THREE.MeshBasicMaterial({ color: 0xffd9a0 });
     const add = (mesh: THREE.Mesh, hx: number, y: number, hz: number, ry = 0) => {
       mesh.position.set(hxToWorld(hx), y, hzToWorld(hz));
@@ -1339,27 +1346,49 @@ export class Engine {
     }
     add(box(11.4, 0.07, 0.08, railMat), 84.3, 0.9, 15.45);
 
-    /* ---- clutter per zone: crates, barrels, paper piles (own scatter) ---- */
+    /* ---- v0.8 clutter cleanup: no centre scatter. At most two
+       wall-corner, axis-aligned crate/barrel stacks per zone. ---- */
     const clutter: [number, number, number][] = [
-      // hx, hz, kind 0 crate 1 barrel 2 papers
-      [72, 2, 0], [88, 10, 2], [97, 2, 1], [108, 6, 0], [101, 14, 0],
-      [122, 2, 0], [150, 10, 1], [121, 22, 0], [142, 22, 2], [135, 3, 0],
-      [72, 45, 1], [94, 50, 0], [108, 45, 1], [71, 62, 0], [97, 62, 1],
-      [122, 44, 0], [142, 58, 2], [121, 58, 1],
-      [2, 53, 1], [18, 70, 0], [28, 53, 0], [3, 42, 2], [58, 42, 0],
-      [45, 2, 2], [15, 1, 1], [37, 17, 0],
+      // hx, hz, kind 0 crate 1 barrel — all in room corners against walls
+      [70.6, 10.4, 0], [108.4, 26.4, 0], [120.6, 22.4, 0], [150.4, 0.6, 1],
+      [70.6, 62.4, 0], [108.4, 62.4, 1], [120.6, 58.4, 0], [142.4, 36.6, 0],
+      [0.6, 70.4, 1], [18.4, 52.6, 0], [58.4, 42.4, 0], [0.6, 0.6, 1],
     ];
     for (const [hx, hz, kind] of clutter) {
       if (kind === 0) {
-        add(box(0.85, 0.85, 0.85, crateMat), hx, 0.43, hz, (hx * 13 + hz * 7) % 3 * 0.4);
-        if ((hx + hz) % 3 === 0) add(box(0.62, 0.62, 0.62, crateMat), hx, 1.16, hz, 0.5);
-      } else if (kind === 1) {
+        add(box(0.85, 0.85, 0.85, crateMat), hx, 0.43, hz);
+      } else {
         const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.38, 0.95, 12), barrelMat);
         add(barrel, hx, 0.48, hz);
-      } else {
-        add(box(0.7, 0.09, 0.5, paperMat), hx, 0.05, hz, (hx + hz) % 5 * 0.35);
-        add(box(0.55, 0.07, 0.42, paperMat), hx + 0.15, 0.13, hz, 0.8);
       }
+    }
+
+    /* ---- v0.8 window light direction: one moonlit window panel on an
+       exterior wall of each main room (frame + weak emissive pane), so
+       orientation reads from window side, not uniform brightness. ---- */
+    const paneMat = new THREE.MeshStandardMaterial({
+      color: 0x2c3a48, roughness: 0.25, metalness: 0.2,
+      emissive: 0x16222e, emissiveIntensity: 0.65 });
+    // [hx, hz, rotY] pane centre on wall face; rotY 0 = north/south wall
+    const windows: [number, number, number][] = [
+      [75.5, 0.18, 0], [94.5, 0.18, 0], [76.5, 27.82, 0], [89.5, 27.82, 0],
+      [20, 0.18, 0], [32.5, 0.18, 0], [44.5, 0.18, 0], [6.5, 43.82, 0],
+      [44.5, 43.82, 0], [54.5, 22.18, 0], [127.5, 0.18, 0], [143.5, 0.18, 0],
+      [88.5, 36.18, 0], [131.5, 36.18, 0], [24.5, 52.18, 0],
+    ];
+    for (const [hx, hz, ry] of windows) {
+      add(box(1.3, 1.7, 0.09, darkWood), hx, 1.75, hz, ry);
+      add(box(1.12, 1.52, 0.06, paneMat), hx, 1.75, hz + (hz % 1 < 0.5 ? 0.03 : -0.03), ry);
+      add(box(0.05, 1.52, 0.07, darkWood), hx, 1.75, hz + (hz % 1 < 0.5 ? 0.04 : -0.04), ry);
+      add(box(1.12, 0.05, 0.07, darkWood), hx, 1.75, hz + (hz % 1 < 0.5 ? 0.04 : -0.04), ry);
+    }
+
+    /* ---- v0.8 door thresholds: a worn strip across every doorway so
+       openings read at a glance and sightlines run along walls. ---- */
+    const threshMat = new THREE.MeshStandardMaterial({ color: 0x54432c, roughness: 0.95 });
+    for (const d of DOORWAYS) {
+      if (d.kind === "V") add(box(0.34, 0.035, 2, threshMat), d.x, 0.018, d.z + 1);
+      else add(box(2, 0.035, 0.34, threshMat), d.x + 1, 0.018, d.z);
     }
 
     /* ---- basement car body (own low-poly) + workbench clutter ---- */
@@ -1489,7 +1518,7 @@ export class Engine {
     }
 
     /* ---- floating dust motes (foyer/attic/upper) ---- */
-    const dustCount = 700;
+    const dustCount = 240; // v0.8 cleanup: less visual noise
     const dustPos = new Float32Array(dustCount * 3);
     const dustZones: [number, number, number, number][] = [
       [20, 22, 33, 43], [70, 0, 109, 27], [120, 0, 151, 23],
@@ -2330,7 +2359,7 @@ export class Engine {
       const c = candidates[i];
       if (c) {
         light.position.set(c.f.pos.x, c.f.pos.y - 0.18, c.f.pos.z);
-        light.intensity = 7 * c.mult; // tungsten lamps — dimmer than fluorescents
+        light.intensity = 5.2 * c.mult; // v0.8 one weak light per room // tungsten lamps — dimmer than fluorescents
         // light color tracks the panel so anomaly zones wash the room
         light.color.setRGB(c.f.base[0] * 0.53, c.f.base[1] * 0.53, c.f.base[2] * 0.54);
       } else {

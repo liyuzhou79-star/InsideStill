@@ -1078,6 +1078,8 @@ function useMediaQuery(query: string) {
 }
 
 function LookPreview({ look }: { look: string }) {
+  const [loadError, setLoadError] = useState(false);
+  useEffect(() => { setLoadError(false); }, [look]);
   const ref = useRef<HTMLCanvasElement | null>(null);
   useEffect(() => {
     let dead = false;
@@ -1121,7 +1123,8 @@ function LookPreview({ look }: { look: string }) {
       } else {
         const slug = look.startsWith("witch") ? "witch" : look.startsWith("ghost") ? "ghost-woman" : "cane-lady";
         try {
-          const gltf = await new GLTFLoader().loadAsync(`./assets/models/${slug}/scene.glb`);
+          const gltf = await new GLTFLoader().loadAsync(`./assets/models/${slug}/scene.glb`)
+            .catch(() => new GLTFLoader().loadAsync(`file:///android_asset/assets/models/${slug}/scene.glb`));
           if (dead) return;
           const bbox = new THREE.Box3().setFromObject(gltf.scene);
           const h = Math.max(0.01, bbox.max.y - bbox.min.y);
@@ -1137,7 +1140,7 @@ function LookPreview({ look }: { look: string }) {
             }
           });
           holder.add(gltf.scene);
-        } catch { /* preview stays empty */ }
+        } catch { if (!dead) setLoadError(true); }
       }
       let yaw = 0.4, pitch = 0, dragging = false, lx = 0, ly = 0;
       const down = (e: PointerEvent) => { dragging = true; lx = e.clientX; ly = e.clientY; };
@@ -1171,8 +1174,17 @@ function LookPreview({ look }: { look: string }) {
     })();
     return () => { dead = true; cancelAnimationFrame(raf); cleanup(); };
   }, [look]);
-  return <canvas ref={ref} width={340} height={300}
-    className="mx-auto block touch-pan-y rounded-lg bg-[#2a2620]" style={{ height: "min(36vh, 230px)", width: "auto", maxWidth: "100%" }} />;
+  return (
+    <div className="relative mx-auto w-fit max-w-full">
+      <canvas ref={ref} width={340} height={300}
+        className="mx-auto block touch-pan-y rounded-lg bg-[#2a2620]" style={{ height: "min(36vh, 230px)", width: "auto", maxWidth: "100%" }} />
+      {loadError && look !== "procedural" && (
+        <p className="absolute inset-x-2 bottom-2 rounded bg-black/70 px-2 py-1 text-center text-xs text-amber-200">
+          模型加载失败，游戏内将使用程序化老太太
+        </p>
+      )}
+    </div>
+  );
 }
 
 const COLLECTIONS: [string, string][] = [

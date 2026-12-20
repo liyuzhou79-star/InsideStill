@@ -302,7 +302,10 @@ export class Enemy {
             this.root.add(outline, fill);
             this.espPairs.push({ src, outline, fill });
           }
-        }).catch(() => { /* keep procedural lady */ });
+        }).catch((err) => {
+          // keep procedural lady, but record why (settings/diagnosis)
+          try { localStorage.setItem("laowu-model-error", `${slug}: ${String(err).slice(0, 120)}`); } catch { /* ignore */ }
+        });
       }
       return;
     }
