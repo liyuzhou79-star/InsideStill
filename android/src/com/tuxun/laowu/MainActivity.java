@@ -17,6 +17,11 @@ public class MainActivity extends Activity {
         s.setDomStorageEnabled(true);
         s.setMediaPlaybackRequiresUserGesture(false);
         s.setAllowFileAccess(true);
+        // v0.8 fix: GLTFLoader fetches ./assets/models/*.glb via fetch();
+        // from a file:// page that is CORS-blocked unless file-URL access
+        // is allowed - every non-procedural enemy model silently failed.
+        s.setAllowFileAccessFromFileURLs(true);
+        s.setAllowUniversalAccessFromFileURLs(true);
         s.setLoadWithOverviewMode(true);
         s.setUseWideViewPort(true);
         web.setWebViewClient(new WebViewClient());
