@@ -106,9 +106,9 @@ export const ACHIEVEMENTS = [
 
 /** v0.3 difficulty tiers — hardest keeps the user's fly-fast chase ratio. */
 export const DIFFICULTIES = [
-  { id: "easy", name: "简单", chaseMult: 0.78, hearMult: 0.75, noticeMult: 0.8, downedSeconds: 60 },
-  { id: "normal", name: "正常", chaseMult: 0.88, hearMult: 1, noticeMult: 1, downedSeconds: 45 },
-  { id: "fast", name: "飞快", chaseMult: 0.95, hearMult: 1.25, noticeMult: 1.15, downedSeconds: 30 },
+  { id: "easy", name: "简单", chaseMult: 0.75, hearMult: 0.75, noticeMult: 0.8, downedSeconds: 60 },
+  { id: "normal", name: "正常", chaseMult: 0.88, hearMult: 1, noticeMult: 1, downedSeconds: 50 },
+  { id: "fast", name: "飞快", chaseMult: 0.95, hearMult: 1.18, noticeMult: 1.15, downedSeconds: 30 },
 ] as const;
 
 export interface EngineCallbacks {

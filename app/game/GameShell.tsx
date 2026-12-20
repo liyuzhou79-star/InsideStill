@@ -59,6 +59,44 @@ function loadSound(): SoundSettings {
   return DEFAULT_SOUND;
 }
 
+export const APP_VERSION = "0.11-test";
+const SAVE_KEYS_PREFIX = "laowu-";
+function collectSave(): string {
+  const data: Record<string, string> = {};
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith(SAVE_KEYS_PREFIX) && k !== "laowu-save-v1") data[k] = localStorage.getItem(k) ?? "";
+    }
+  } catch { /* ignore */ }
+  return btoa(unescape(encodeURIComponent(JSON.stringify({ v: 1, app: "laowu", data }))));
+}
+function applySaveCode(code: string): boolean {
+  try {
+    const obj = JSON.parse(decodeURIComponent(escape(atob(code.trim())))) as { app?: string; data?: Record<string, string> };
+    if (obj.app !== "laowu" || !obj.data) return false;
+    for (const [k, v] of Object.entries(obj.data)) if (k.startsWith(SAVE_KEYS_PREFIX)) localStorage.setItem(k, v);
+    return true;
+  } catch { return false; }
+}
+function saveSummary() {
+  let st: Record<string, number> = {}; let ach = 0; let col = 0;
+  try {
+    st = JSON.parse(localStorage.getItem("laowu-stats") ?? "{}");
+    ach = (JSON.parse(localStorage.getItem("laowu-achievements") ?? "[]") as string[]).length;
+    col = (JSON.parse(localStorage.getItem("laowu-collections") ?? "[]") as string[]).length;
+  } catch { /* fresh */ }
+  return { runs: st.runs ?? 0, escapes: st.escapes ?? 0, fastest: st.fastest ?? 0, ach, col };
+}
+const TUTORIAL_STEPS: [string, string][] = [
+  ["你在老屋里醒来", "五天时间。找黄铜钥匙、断线钳、撬棍，开大门三道锁逃出去；也能走地窖管道或棚屋侧门。"],
+  ["移动与看向", "左摇杆移动、右半屏拖动看向，摇杆推满是冲刺。冲刺快，但脚步声会把她引来。"],
+  ["她听得见", "走路、响地板、开抽屉、扔东西都有声。潜行（SNEAK）几乎无声，背后她看不见——绕到她身后走。"],
+  ["躲起来", "衣柜和床底能躲。被她看见躲进去会被拖出来；躲时按潜行屏息，憋不住喘气会暴露。"],
+  ["开锁与工具", "一次只能拿一件工具。武器只能放倒她一阵子，她会爬起来——趁她倒地赶紧搜。"],
+  ["被抓不结束", "被抓就过一天，醒来继续，已开的锁保留。第五天被抓才是真失败。戴耳机，听她的哼唱方位。"],
+];
+
 /** banner subtitle per objective phase (objective text before the dash) */
 const OBJECTIVE_HINTS: Record<string, string> = {
   "找开锁工具": "黄铜钥匙、断线钳、撬棍——开大门三道锁",
@@ -89,6 +127,12 @@ export default function GameShell() {
   const [banner, setBanner] = useState<{ title: string; hint: string } | null>(null);
   const [showCredits, setShowCredits] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
+  const [showTutorial, setShowTutorial] = useState(false);
+  const [tutorialStep, setTutorialStep] = useState(0);
+  const [saveCode, setSaveCode] = useState("");
+  const [saveMsg, setSaveMsg] = useState("");
+  const [logOn, setLogOn] = useState<boolean>(() => { try { return localStorage.getItem("laowu-log") === "1"; } catch { return false; } });
+  const [sensitivity, setSensitivity] = useState<number>(() => { try { return Number(localStorage.getItem("laowu-sensitivity") ?? 1) || 1; } catch { return 1; } });
   const [showCheats, setShowCheats] = useState(false);
   const [cheat, setCheat] = useState({
     playerSpeed: 1, enemySpeed: 1, invincible: false,
@@ -198,7 +242,17 @@ export default function GameShell() {
     if (isTouch && portrait) engineRef.current?.pause();
   }, [isTouch, portrait]);
 
-  const begin = () => engineRef.current?.start();
+  const begin = () => {
+    let seen = true;
+    try { seen = localStorage.getItem("laowu-tutorial-seen") === "1"; } catch { /* ignore */ }
+    if (!seen) { setTutorialStep(0); setShowTutorial(true); return; }
+    engineRef.current?.start();
+  };
+  const finishTutorial = (startAfter: boolean) => {
+    try { localStorage.setItem("laowu-tutorial-seen", "1"); } catch { /* ignore */ }
+    setShowTutorial(false);
+    if (startAfter) engineRef.current?.start();
+  };
   const resume = () => {
     setResuming(true);
     engineRef.current?.resume();
@@ -453,6 +507,38 @@ export default function GameShell() {
       )}
 
 
+      {showTutorial && state === "idle" && (
+        <div className="absolute inset-0 z-30 flex items-center justify-center bg-black/85 px-6">
+          <div className="w-full max-w-md rounded-3xl border border-amber-100/25 bg-[#14110a] px-7 py-7 text-center shadow-[0_20px_60px_rgba(0,0,0,0.9)]">
+            <div className="font-elite text-[11px] tracking-[0.5em] text-amber-100/40">新手引导 {tutorialStep + 1}/{TUTORIAL_STEPS.length}</div>
+            <h3 className="font-elite mt-3 text-2xl tracking-[0.2em] text-amber-50">{TUTORIAL_STEPS[tutorialStep][0]}</h3>
+            <p className="font-elite mt-4 min-h-20 text-left text-[14px] leading-7 text-amber-100/70">{TUTORIAL_STEPS[tutorialStep][1]}</p>
+            <div className="mt-2 flex justify-center gap-1.5">
+              {TUTORIAL_STEPS.map((_, i) => (
+                <span key={i} className={`h-1.5 w-5 rounded-full ${i === tutorialStep ? "bg-amber-100" : "bg-amber-100/20"}`} />
+              ))}
+            </div>
+            <div className="mt-6 flex items-center justify-between gap-3">
+              <button className="font-elite px-3 py-2 text-[12px] tracking-[0.25em] text-amber-100/45"
+                onClick={() => finishTutorial(false)}>跳过</button>
+              <div className="flex gap-2">
+                {tutorialStep > 0 && (
+                  <button className="font-elite border border-amber-100/35 px-5 py-2.5 text-sm tracking-[0.25em] text-amber-100/75"
+                    onClick={() => setTutorialStep(tutorialStep - 1)}>上一步</button>
+                )}
+                {tutorialStep < TUTORIAL_STEPS.length - 1 ? (
+                  <button className="font-elite bg-amber-100/90 px-6 py-2.5 text-sm tracking-[0.25em] text-black"
+                    onClick={() => setTutorialStep(tutorialStep + 1)}>下一步</button>
+                ) : (
+                  <button className="font-elite bg-amber-100/90 px-6 py-2.5 text-sm tracking-[0.25em] text-black"
+                    onClick={() => finishTutorial(true)}>进入老屋</button>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* v0.3 cheat menu: floating circular button (top-center, draggable) */}
       <div
         className="absolute z-40"
@@ -555,8 +641,50 @@ export default function GameShell() {
           {showCredits ? (
             <>
               <h2 className="vhs-title font-elite text-3xl tracking-[0.35em] text-amber-50/90">
-                CREDITS
+                关于
               </h2>
+              <div className="mt-5 flex w-full max-w-md items-center gap-4 rounded-3xl border border-amber-100/20 bg-black/50 px-6 py-5">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src="./icon.png" alt="" className="h-16 w-16 rounded-2xl" />
+                <div className="text-left">
+                  <div className="font-elite text-xl tracking-[0.25em] text-amber-50">老屋惊魂</div>
+                  <div className="font-elite mt-1 text-[12px] tracking-[0.2em] text-amber-100/50">版本 v{APP_VERSION} · AGPLv3 开源</div>
+                </div>
+              </div>
+              <div className="mt-4 w-full max-w-md overflow-hidden rounded-2xl border border-amber-100/15 bg-black/40 text-left">
+                <div className="font-elite px-5 pt-3 text-[11px] tracking-[0.4em] text-amber-100/40">关于</div>
+                {[
+                  ["查看源码", "github.com/liyuzhou79-star/TuxunLaowu", "https://github.com/liyuzhou79-star/TuxunLaowu"],
+                  ["开源许可", "本作改动 AGPLv3，上游代码 MIT", "https://github.com/liyuzhou79-star/TuxunLaowu/blob/main/LICENSE"],
+                  ["取得更新", "发布页下载最新测试版", "https://github.com/liyuzhou79-star/TuxunLaowu/releases"],
+                ].map(([t, sub, href]) => (
+                  <a key={t} href={href} target="_blank" rel="noopener noreferrer" className="flex items-center justify-between gap-3 px-5 py-3 hover:bg-white/5">
+                    <span><span className="font-elite block text-[14px] text-amber-50/90">{t}</span>
+                    <span className="font-elite block text-[11px] text-amber-100/40">{sub}</span></span>
+                    <span className="text-amber-100/40">›</span>
+                  </a>
+                ))}
+                <div className="font-elite px-5 pt-2 text-[11px] tracking-[0.4em] text-amber-100/40">侦错</div>
+                <button className="flex w-full items-center justify-between px-5 py-3 text-left hover:bg-white/5"
+                  onClick={() => { const n = !logOn; setLogOn(n); try { localStorage.setItem("laowu-log", n ? "1" : "0"); } catch { /* ignore */ } }}>
+                  <span><span className="font-elite block text-[14px] text-amber-50/90">保存日志</span>
+                  <span className="font-elite block text-[11px] text-amber-100/40">记录版本与存档摘要，方便反馈问题</span></span>
+                  <span className={`relative h-6 w-11 shrink-0 rounded-full ${logOn ? "bg-amber-200" : "bg-zinc-600"}`}>
+                    <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-white transition-all ${logOn ? "left-[22px]" : "left-0.5"}`} /></span>
+                </button>
+                <button className="flex w-full items-center justify-between px-5 py-3 text-left hover:bg-white/5"
+                  onClick={() => {
+                    const sm = saveSummary();
+                    const text = `老屋惊魂 v${APP_VERSION} 日志\n总局 ${sm.runs} 逃脱 ${sm.escapes} 成就 ${sm.ach}/8 收藏 ${sm.col}/8\n难度 ${difficulty} 模式 ${mode} 形象 ${enemyLook} 画质 ${quality}\n`;
+                    const a = document.createElement("a");
+                    a.href = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
+                    a.download = "laowu-log.txt"; a.click(); URL.revokeObjectURL(a.href);
+                  }}>
+                  <span><span className="font-elite block text-[14px] text-amber-50/90">导出日志</span>
+                  <span className="font-elite block text-[11px] text-amber-100/40">下载 laowu-log.txt</span></span>
+                  <span className="text-amber-100/40">›</span>
+                </button>
+              </div>
               <div className="font-elite mt-8 flex max-h-[62vh] max-w-md flex-col items-center gap-3 overflow-y-auto text-center text-[13px] leading-6 tracking-[0.12em] text-amber-100/55">
                 <p>关于 / 致谢</p>
                 <p>感谢上游开源游戏作者 Profexor（jennofrie/Horror-Granny，代码 MIT 许可证），本作在其基础上二次修改，上游版权声明保留于 LICENSE。</p>
@@ -585,7 +713,7 @@ export default function GameShell() {
                 onClick={() => setShowCredits(false)}
                 className="font-elite mt-10 border border-amber-100/30 px-10 py-2.5 text-sm tracking-[0.4em] text-amber-100/70 transition-all hover:border-amber-100/80 hover:bg-amber-100/5"
               >
-                BACK
+                返回
               </ArmedButton>
             </>
 ) : showSettings ? (
@@ -727,6 +855,41 @@ export default function GameShell() {
                 </div>
               </div>
 
+              <div className="mt-4 w-full max-w-md rounded-xl border border-amber-100/15 bg-black/40 px-5 py-4">
+                <div className="font-elite mb-3 text-center text-[12px] tracking-[0.4em] text-amber-100/60">视角灵敏度</div>
+                <label className="font-elite flex items-center gap-3 text-[12px] tracking-[0.2em] text-amber-100/70">
+                  <span className="w-14">看向</span>
+                  <input type="range" min={0.4} max={2} step={0.1} value={sensitivity}
+                    onChange={(e) => { const v = Number(e.target.value); setSensitivity(v); try { localStorage.setItem("laowu-sensitivity", String(v)); } catch { /* ignore */ } }}
+                    className="flex-1 accent-amber-200" />
+                  <span className="w-10 text-right">×{sensitivity.toFixed(1)}</span>
+                </label>
+              </div>
+
+              <div className="mt-4 w-full max-w-md rounded-xl border border-amber-100/15 bg-black/40 px-5 py-4">
+                <div className="font-elite mb-3 text-center text-[12px] tracking-[0.4em] text-amber-100/60">存档管理</div>
+                <div className="grid grid-cols-2 gap-2">
+                  <button className="font-elite border border-amber-100/35 px-2 py-2 text-[13px] text-amber-100/75"
+                    onClick={() => { const c = collectSave(); setSaveCode(c); try { localStorage.setItem("laowu-save-v1", c); } catch { /* ignore */ }
+                      void navigator.clipboard?.writeText(c).catch(() => {}); setSaveMsg("存档码已生成并复制，粘贴保存好"); }}>导出存档码</button>
+                  <button className="font-elite border border-amber-100/35 px-2 py-2 text-[13px] text-amber-100/75"
+                    onClick={() => { if (applySaveCode(saveCode)) { setSaveMsg("导入成功，正在重开…"); setTimeout(() => resetRun(false), 600); } else setSaveMsg("存档码不对，检查粘贴内容"); }}>导入存档码</button>
+                </div>
+                <textarea value={saveCode} onChange={(e) => setSaveCode(e.target.value)} rows={3}
+                  placeholder="导出后这里会出现存档码；导入时把存档码粘贴到这里"
+                  className="font-elite mt-2 w-full rounded border border-amber-100/20 bg-black/50 px-3 py-2 text-[11px] text-amber-100/80" />
+                {saveMsg && <div className="font-elite mt-2 text-center text-[11px] text-amber-100/60">{saveMsg}</div>}
+                <div className="mt-3 flex justify-center gap-3">
+                  <button className="font-elite border border-amber-100/35 px-4 py-1.5 text-[12px] tracking-[0.25em] text-amber-100/70"
+                    onClick={() => { setShowSettings(false); setTutorialStep(0); setShowTutorial(true); }}>重看新手引导</button>
+                  <button className="font-elite border border-red-300/40 px-4 py-1.5 text-[12px] tracking-[0.25em] text-red-200/80"
+                    onClick={() => { if (saveMsg === "再点一次确认清空") {
+                        try { const ks: string[] = []; for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k?.startsWith("laowu-")) ks.push(k); } ks.forEach((k) => localStorage.removeItem(k)); } catch { /* ignore */ }
+                        setSaveMsg("已清空，正在重开…"); setTimeout(() => resetRun(false), 600);
+                      } else setSaveMsg("再点一次确认清空"); }}>清空存档</button>
+                </div>
+              </div>
+
               </div>
               <ArmedButton onClick={() => setShowSettings(false)}
                 className="font-elite mt-5 border border-amber-100/30 px-10 py-2.5 text-sm tracking-[0.4em] text-amber-100/70 transition-all hover:border-amber-100/80 hover:bg-amber-100/5">
@@ -736,7 +899,7 @@ export default function GameShell() {
           ) : (
             <>
               <div className="flicker-slow font-elite text-[11px] tracking-[0.6em] text-amber-200/40">
-                测试版
+                测试版 · v{APP_VERSION}
               </div>
               <h1
                 className="vhs-title font-elite mt-3 select-none text-5xl tracking-[0.14em] text-amber-50/95 sm:text-6xl"
@@ -791,7 +954,13 @@ export default function GameShell() {
                   onClick={() => setShowCredits(true)}
                   className="font-elite border border-amber-100/40 px-8 py-3 text-base tracking-[0.3em] text-amber-100/75 transition-all hover:border-amber-100/80 hover:bg-amber-100/5 hover:text-amber-100"
                 >
-                  CREDITS
+                  关于
+                </button>
+                <button
+                  onClick={() => { setTutorialStep(0); setShowTutorial(true); }}
+                  className="font-elite border border-amber-100/40 px-8 py-3 text-base tracking-[0.3em] text-amber-100/75 transition-all hover:border-amber-100/80 hover:bg-amber-100/5 hover:text-amber-100"
+                >
+                  新手引导
                 </button>
                 <button
                   onClick={() => setShowSettings(true)}
@@ -801,7 +970,11 @@ export default function GameShell() {
                 </button>
               </div>
 
-              <p className="font-elite mt-6 text-[11px] tracking-[0.3em] text-amber-100/25">
+              {(() => { const sm = saveSummary(); return (
+                <div className="font-elite mt-6 w-full max-w-md rounded-2xl border border-amber-100/15 bg-black/40 px-5 py-3 text-center text-[12px] leading-6 tracking-[0.15em] text-amber-100/60">
+                  存档：总局 {sm.runs} · 逃脱 {sm.escapes} · 成就 {sm.ach}/8 · 收藏 {sm.col}/8{sm.fastest ? ` · 最快 ${Math.floor(sm.fastest / 60)}:${String(sm.fastest % 60).padStart(2, "0")}` : ""}
+                </div> ); })()}
+              <p className="font-elite mt-4 text-[11px] tracking-[0.3em] text-amber-100/25">
                 强烈建议戴耳机
               </p>
             </>
@@ -1021,7 +1194,8 @@ function TouchControls({
         onPointerMove={(e) => {
           const last = lookLast.current;
           if (!last || last.id !== e.pointerId) return;
-          engineRef.current?.touchLook((e.clientX - last.x) * 2.4, (e.clientY - last.y) * 2.4);
+          { let sens = 1; try { sens = Number(localStorage.getItem("laowu-sensitivity") ?? 1) || 1; } catch { /* default */ }
+            engineRef.current?.touchLook((e.clientX - last.x) * 2.4 * sens, (e.clientY - last.y) * 2.4 * sens); }
           lookLast.current = { id: e.pointerId, x: e.clientX, y: e.clientY };
         }}
         onPointerUp={() => (lookLast.current = null)}
