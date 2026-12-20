@@ -59,7 +59,7 @@ function loadSound(): SoundSettings {
   return DEFAULT_SOUND;
 }
 
-export const APP_VERSION = "0.12-test";
+export const APP_VERSION = "0.13-test";
 const SAVE_KEYS_PREFIX = "laowu-";
 function collectSave(): string {
   const data: Record<string, string> = {};
@@ -1471,7 +1471,7 @@ function GalleryBlock() {
       <p className="mt-3 text-center leading-6 text-amber-100/50">
         统计：总局 {st.runs ?? 0} · 逃脱 {st.escapes ?? 0} · 失败 {st.failures ?? 0} · 被抓 {st.catches ?? 0} 次
         {st.fastest ? ` · 最快 ${Math.floor(st.fastest / 60)}:${String(st.fastest % 60).padStart(2, "0")}` : ""}
-        <br />路线：大门 {st["route-front"] ?? 0} · 管道 {st["route-pipe"] ?? 0} · 棚屋 {st["route-shed"] ?? 0} · 修车 {st["route-car"] ?? 0}
+        <br />路线：大门 {st["route-front"] ?? 0} · 管道 {st["route-pipe"] ?? 0} · 棚屋 {st["route-shed"] ?? 0} · 修车 {st["route-car"] ?? 0} · 下水道 {st["route-sewer"] ?? 0}
       </p>
     </div>
   );

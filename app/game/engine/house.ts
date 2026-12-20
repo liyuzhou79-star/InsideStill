@@ -178,6 +178,15 @@ export const ROOMS: RoomDef[] = [
   { id: "backyard", name: "后院", zone: "backyard", rect: { x0: 0, z0: 52, x1: 19, z1: 71 }, floor: "concrete", wall: "plaster", lamps: [{ x: 10, z: 61, state: "on" }] },
   { id: "shed", name: "棚屋", zone: "backyard", rect: { x0: 20, z0: 52, x1: 29, z1: 63 }, floor: "wood", wall: "plaster", lamps: [{ x: 24, z: 57, state: "off" }] },
   { id: "shed-tunnel", name: "棚屋隧道口", zone: "backyard", rect: { x0: 20, z0: 64, x1: 29, z1: 71 }, floor: "concrete", wall: "concrete", lamps: [{ x: 24, z: 67, state: "off" }] },
+  // ---- v0.13 sewer (x+120,z+64) own layout ----
+  { id: "sewer-entry", name: "下水道入口", zone: "sewer", rect: { x0: 120, z0: 64, x1: 129, z1: 75 }, floor: "concrete", wall: "concrete", lamps: [{ x: 124, z: 69, state: "flicker" }] },
+  { id: "sewer-pipe", name: "管道房", zone: "sewer", rect: { x0: 130, z0: 64, x1: 143, z1: 75 }, floor: "concrete", wall: "concrete", lamps: [{ x: 136, z: 69, state: "on" }] },
+  { id: "sewer-cupboard-a", name: "柜子间甲", zone: "sewer", rect: { x0: 144, z0: 64, x1: 151, z1: 73 }, floor: "tile", wall: "tile", lamps: [{ x: 147, z: 68, state: "off" }] },
+  { id: "sewer-hall", name: "下水道走廊", zone: "sewer", rect: { x0: 120, z0: 76, x1: 143, z1: 79 }, floor: "concrete", wall: "concrete", lamps: [{ x: 131, z: 77, state: "flicker" }] },
+  { id: "sewer-crank", name: "摇柄隧道", zone: "sewer", rect: { x0: 144, z0: 74, x1: 151, z1: 83 }, floor: "concrete", wall: "concrete", lamps: [{ x: 147, z: 78, state: "off" }] },
+  { id: "sewer-chest", name: "宝箱间", zone: "sewer", rect: { x0: 120, z0: 80, x1: 131, z1: 91 }, floor: "concrete", wall: "concrete", lamps: [{ x: 125, z: 85, state: "on" }] },
+  { id: "sewer-drain", name: "排水道", zone: "sewer", rect: { x0: 132, z0: 80, x1: 143, z1: 91 }, floor: "tile", wall: "tile", lamps: [{ x: 137, z: 85, state: "flicker" }] },
+  { id: "sewer-cupboard-b", name: "柜子间乙", zone: "sewer", rect: { x0: 144, z0: 84, x1: 151, z1: 91 }, floor: "tile", wall: "tile", lamps: [{ x: 147, z: 87, state: "off" }] },
 ];
 
 /* ------------------------------ doorways ------------------------------ */
@@ -264,6 +273,16 @@ export const DOORWAYS: DoorwayDef[] = [
   { kind: "V", x: 20, z: 56, between: ["backyard", "shed"] },
   { kind: "H", x: 23, z: 64, between: ["shed", "shed-tunnel"] },
 
+  { kind: "V", x: 130, z: 68, between: ["sewer-entry", "sewer-pipe"] },
+  { kind: "V", x: 144, z: 67, between: ["sewer-pipe", "sewer-cupboard-a"] },
+  { kind: "H", x: 124, z: 76, between: ["sewer-entry", "sewer-hall"] },
+  { kind: "H", x: 136, z: 76, between: ["sewer-pipe", "sewer-hall"] },
+  { kind: "H", x: 147, z: 74, between: ["sewer-cupboard-a", "sewer-crank"] },
+  { kind: "H", x: 124, z: 80, between: ["sewer-hall", "sewer-chest"] },
+  { kind: "H", x: 136, z: 80, between: ["sewer-hall", "sewer-drain"] },
+  { kind: "V", x: 132, z: 84, between: ["sewer-chest", "sewer-drain"] },
+  { kind: "V", x: 144, z: 87, between: ["sewer-drain", "sewer-cupboard-b"] },
+  { kind: "H", x: 147, z: 84, between: ["sewer-crank", "sewer-cupboard-b"] },
 ];
 
 /**
@@ -491,8 +510,9 @@ export const PORTALS: PortalDef[] = [
   { id: "secret-basement", label: "秘密区下行梯", a: { x: 125, z: 55 }, b: { x: 75, z: 44 } },
   { id: "window-backyard", label: "翻窗去后院", a: { x: 20, z: 17 }, b: { x: 10, z: 55 } },
   { id: "shed-tunnel-portal", label: "隧道去地下", a: { x: 24, z: 67 }, b: { x: 88, z: 58 } },
+  { id: "trapdoor-sewer", label: "开活板门下下水道", a: { x: 6, z: 32 }, b: { x: 124, z: 68 }, lockedTool: "brass-key", enemyUsable: false },
   { id: "vent-attic-bathroom", label: "钻通风管下去", a: { x: 130, z: 2 }, b: { x: 85, z: 5 }, oneWay: true, enemyUsable: false },
 ];
 export const ZONE_NAMES: Record<string, string> = {
-  ground: "地面层", upper: "上层", attic: "阁楼", basement: "地下室", secret: "秘密区", backyard: "后院",
+  ground: "地面层", upper: "上层", attic: "阁楼", basement: "地下室", secret: "秘密区", backyard: "后院", sewer: "下水道",
 };

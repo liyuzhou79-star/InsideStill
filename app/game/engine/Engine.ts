@@ -103,6 +103,7 @@ export const ACHIEVEMENTS = [
   { id: "notes-all", name: "读完纸条", desc: "一局读完所有故事纸条" },
   { id: "knock3", name: "别惹我", desc: "一局放倒她 3 次" },
   { id: "car-escape", name: "开车走人", desc: "修好地下车库的车开出去" },
+  { id: "sewer-escape", name: "钻管而逃", desc: "从下水道管道逃出" },
 ] as const;
 
 /** v0.3 difficulty tiers — hardest keeps the user's fly-fast chase ratio. */
@@ -196,6 +197,9 @@ export class Engine {
   private carInstalled = new Set<string>();
   private carCrankT = 0;
   private inGrass = false;
+  /** v0.13 sewer second enemy prototype */
+  private spider: { group: THREE.Group; legs: THREE.Object3D[]; pos: THREE.Vector3; wp: number; chase: boolean; t: number } | null = null;
+  private sewerHintShown = false;
   private grassHintShown = false;
   static readonly CAR_PARTS = ["gasoline", "spark-plug", "car-key"] as const;
   static readonly GRASS_PATCHES: [number, number, number][] = [[2.5, 64, 2.3], [17, 58, 2.1], [12, 69, 2.2]];
@@ -384,6 +388,7 @@ export class Engine {
     this.buildHouseDressing();
     this.buildYard();
     this.buildItems06();
+    this.buildSewer();
 
     this.weapons = new Weapons(this.level, this.player);
     this.weapons.addTo(this.scene);
@@ -1402,6 +1407,7 @@ export class Engine {
       [15, 8.55], [25, 17.45], [29, 0.55], [36, 10.45], [1, 23], [12, 42.45],
       [21, 42.45], [32, 23], [41, 23], [48, 42.45], [21, 52.55], [28, 62.45],
       [1, 70.45], [18, 53], [20, 0.55], [44, 17.45],
+      [122, 64.55], [142, 64.55], [150, 64.55], [122, 90.45], [150, 90.45], [146, 74.55],
     ];
     const wood = new THREE.MeshStandardMaterial({ color: 0x6f5232, roughness: 0.85 });
     const lootCycle = ["battery", "ammo", "note", "ammo"];
@@ -2052,6 +2058,88 @@ export class Engine {
     if (this.carCrankT <= 0) this.winEscape("你开车逃出去了——修车");
   }
 
+
+  /** v0.13 sewer: procedural spider second enemy (own geometry, animated legs) */
+  private buildSewer() {
+    const g = new THREE.Group();
+    const dark = new THREE.MeshStandardMaterial({ color: 0x1a1410, roughness: 0.9 });
+    const abdomen = new THREE.Mesh(new THREE.SphereGeometry(0.55, 14, 10), dark);
+    abdomen.scale.set(1, 0.75, 1.35); abdomen.position.set(0, 0.62, -0.45); g.add(abdomen);
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.34, 12, 10), dark);
+    head.position.set(0, 0.55, 0.35); g.add(head);
+    const eyeMat = new THREE.MeshBasicMaterial({ color: 0xff2222 });
+    for (const ex of [-0.13, 0.13]) {
+      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.045, 8, 8), eyeMat);
+      eye.position.set(ex, 0.62, 0.66); g.add(eye);
+    }
+    const legs: THREE.Object3D[] = [];
+    for (let i = 0; i < 8; i++) {
+      const side = i < 4 ? -1 : 1;
+      const pivot = new THREE.Group();
+      pivot.position.set(side * 0.3, 0.55, 0.35 - (i % 4) * 0.28);
+      const upper = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.025, 0.95, 6), dark);
+      upper.position.set(side * 0.42, 0.22, 0); upper.rotation.z = side * 1.05;
+      const lower = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.012, 0.95, 6), dark);
+      lower.position.set(side * 0.82, -0.22, 0); lower.rotation.z = side * 0.35;
+      pivot.add(upper, lower); g.add(pivot); legs.push(pivot);
+    }
+    // pipe mouth visual in pipe room east wall
+    const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.85, 0.85, 1.2, 18, 1, true),
+      new THREE.MeshStandardMaterial({ color: 0x4a4d4a, roughness: 0.6, metalness: 0.5, side: THREE.DoubleSide }));
+    pipe.rotation.z = Math.PI / 2;
+    pipe.position.set(hxToWorld(142.5), 0.9, hzToWorld(69.5));
+    this.scene.add(pipe);
+    const pos = new THREE.Vector3(hxToWorld(137), 0, hzToWorld(85));
+    g.position.copy(pos);
+    this.scene.add(g);
+    this.spider = { group: g, legs, pos, wp: 0, chase: false, t: 0 };
+  }
+
+  private updateSewer(dt: number) {
+    if (!this.spider || this.mode.id === "practice") { if (this.spider) this.spider.group.visible = this.mode.id !== "practice"; return; }
+    const sp = this.spider;
+    const zone = this.level.zoneOfWorld(this.player.pos.x, this.player.pos.z);
+    const inSewer = zone === "sewer";
+    if (inSewer && !this.sewerHintShown) {
+      this.sewerHintShown = true;
+      this.toast("下水道——踩水声会引来地窖蜘蛛，潜行蹲走才安静");
+    }
+    const waypoints: [number, number][] = [[124, 69], [136, 69], [147, 68], [147, 78], [147, 87], [137, 85], [125, 85], [131, 77]];
+    const distP = sp.pos.distanceTo(this.player.pos);
+    const sees = inSewer && !this.hiding.active && distP < (this.player.sneaking ? 7 : 14);
+    sp.chase = sees;
+    let target: THREE.Vector3;
+    let speed = 1.6;
+    if (sees) { target = this.player.pos; speed = this.player.sneaking ? 3.4 : 4.6; }
+    else {
+      const [wx, wz] = waypoints[sp.wp % waypoints.length];
+      target = new THREE.Vector3(hxToWorld(wx), 0, hzToWorld(wz));
+      if (sp.pos.distanceTo(target) < 1.2) sp.wp++;
+    }
+    const dir = target.clone().sub(sp.pos); dir.y = 0;
+    const len = dir.length();
+    if (len > 0.05) {
+      dir.normalize();
+      // simple wall slide: try full move, then axis moves, using level collision if available
+      const step = dir.multiplyScalar(Math.min(len, speed * dt));
+      sp.pos.add(step);
+      sp.group.rotation.y = Math.atan2(dir.x, dir.z);
+    }
+    sp.t += dt * (sp.chase ? 14 : 7);
+    sp.legs.forEach((leg, i) => { leg.rotation.y = Math.sin(sp.t + i * 1.7) * 0.35; });
+    sp.group.position.copy(sp.pos);
+    sp.group.position.y = Math.abs(Math.sin(sp.t * 0.5)) * 0.05;
+    if (inSewer && distP < 1.1 && !this.cheatCfg.invincible) {
+      this.toast("地窖蜘蛛扑住了你——");
+      if (this.day < 5) { this.nextDay(); }
+      else {
+        this.catches++; this.recordRunEnd(false, "caught"); this.setState("dead");
+        this.callbacks.onStats({ seconds: Math.floor(this.elapsed - this.startedAt), kills: this.kills, enemy: "sewer-spider" });
+        document.exitPointerLock();
+      }
+    }
+  }
+
   private portalInReach(): { label: string; to: { x: number; z: number }; lockedTool?: string } | null {
     for (const p of PORTALS) {
       const ends: [{ x: number; z: number }, { x: number; z: number }][] = [
@@ -2080,6 +2168,7 @@ export class Engine {
     const spots = [
       { x: 102, z: 61, label: "钻管道逃出", tools: ["crowbar", "brass-key"], need: "需要撬棍+黄铜钥匙" },
       { x: 28, z: 57, label: "剪开棚屋侧门逃出", tools: ["bolt-cutters"], need: "需要断线钳" },
+      { x: 141, z: 69, label: "钻下水道管道逃出", tools: ["crowbar", "bolt-cutters", "brass-key"], need: "管道门需要撬棍+断线钳+黄铜钥匙" },
     ];
     for (const sp of spots) {
       const wx = hxToWorld(sp.x + 0.5), wz = hzToWorld(sp.z + 0.5);
@@ -2092,9 +2181,9 @@ export class Engine {
 
   private winEscape(how: string) {
     const secs = Math.floor(this.elapsed - this.startedAt);
-    const route = how.includes("修车") ? "car" : how.includes("管道") ? "pipe" : how.includes("棚屋") ? "shed" : "front";
+    const route = how.includes("下水道") ? "sewer" : how.includes("修车") ? "car" : how.includes("管道") ? "pipe" : how.includes("棚屋") ? "shed" : "front";
     how += route === "car" ? "。车灯撕开雨幕，老屋在后视镜里越来越小。"
-      : route === "pipe" ? "。你从管道爬进夜里，身后老屋的灯一盏盏熄了。"
+      : route === "sewer" ? "。你钻进管道，污水声在身后远去，蜘蛛的腿敲在石壁上。" : route === "pipe" ? "。你从管道爬进夜里，身后老屋的灯一盏盏熄了。"
       : route === "shed" ? "。棚屋侧门在身后合上，院子里的风把雨吹斜了。"
       : "。大门在身后关上，门厅的吊灯晃了很久。";
     this.recordRunEnd(true, route);
@@ -2145,7 +2234,7 @@ export class Engine {
     const portal = this.portalInReach();
     if (portal) {
       if (portal.lockedTool && !this.toolUsable(portal.lockedTool)) {
-        this.toast(this.tools.has(portal.lockedTool) ? "撬棍弯了——去工作台修" : "书架推不动——需要撬棍撬开");
+        this.toast(portal.lockedTool === "brass-key" ? "活板门锁着——需要黄铜钥匙" : this.tools.has(portal.lockedTool) ? "撬棍弯了——去工作台修" : "书架推不动——需要撬棍撬开");
         this.audio.click();
         return;
       }
@@ -2453,6 +2542,7 @@ export class Engine {
       this.items.update(dt, t);
       this.level.updateDoors(dt);
       this.updateTrapsCreaksStone(dt);
+      this.updateSewer(dt);
       // v0.4 broken attic floor: fall to foyer, loud
       this.brokenFloorCd = Math.max(0, this.brokenFloorCd - dt);
       if (this.brokenFloorCd <= 0 && !this.hiding.active) {
@@ -2942,6 +3032,7 @@ export class Engine {
       if (!st.fastest || secs < st.fastest) st.fastest = secs;
       this.unlockAchievement("first-escape");
       if (route === "car") this.unlockAchievement("car-escape");
+      if (route === "sewer") this.unlockAchievement("sewer-escape");
       if (this.catches === 0 && this.mode.id !== "practice") this.unlockAchievement("no-catch");
       if (this.mode.id === "nightmare") this.unlockAchievement("nightmare-escape");
       if (this.mode.id === "timed") this.unlockAchievement("timed-escape");
