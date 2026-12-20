@@ -23,6 +23,7 @@ const HorrorShader = {
     uGlitch: { value: 0 },
     uBeat: { value: 0 },
     uDeath: { value: 0 },
+    uGrain: { value: 1 },
   },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
@@ -38,6 +39,7 @@ const HorrorShader = {
     uniform float uGlitch;
     uniform float uBeat;
     uniform float uDeath;
+    uniform float uGrain;
     varying vec2 vUv;
 
     float hash(vec2 p) {
@@ -66,7 +68,7 @@ const HorrorShader = {
 
       // --- film grain
       float grain = hash(uv * vec2(1920.0, 1080.0) + fract(uTime) * 113.0) - 0.5;
-      col += grain * (0.045 + uFear * 0.085 + uGlitch * 0.06);
+      col += grain * uGrain * (0.045 + uFear * 0.085 + uGlitch * 0.06);
 
       // --- slight fear desaturation + cold lift in the blacks
       float luma = dot(col, vec3(0.299, 0.587, 0.114));
@@ -122,6 +124,15 @@ export class GameFX {
     this.composer.addPass(this.horror);
 
     this.setSize(width, height, renderer.getPixelRatio());
+  }
+
+  /** v0.10 post tiers: smooth drops bloom+FXAA and halves grain */
+  setQuality(id: string) {
+    this.bloom.enabled = id !== "smooth";
+    this.bloom.strength = id === "pretty" ? 0.55 : 0.35;
+    this.fxaa.enabled = id !== "smooth";
+    const u = this.horror.uniforms as typeof HorrorShader.uniforms;
+    u.uGrain.value = id === "smooth" ? 0.45 : id === "pretty" ? 1 : 0.75;
   }
 
   setSize(width: number, height: number, pixelRatio: number) {

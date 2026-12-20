@@ -71,7 +71,18 @@ export interface HudState {
   mood: string;
   /** v0.9 mode label */
   mode: string;
+  /** v0.10 fps + quality tier label */
+  fps: number;
+  quality: string;
 }
+
+/** v0.10 quality tiers — promise: tier means exactly these costs, auto adapts resolution only */
+export const QUALITIES = [
+  { id: "auto", name: "自动", pr: 1.5, shadow: 1024, lights: 9, far: 46, aniso: 4 },
+  { id: "smooth", name: "流畅", pr: 1, shadow: 512, lights: 6, far: 34, aniso: 2 },
+  { id: "balanced", name: "均衡", pr: 1.5, shadow: 1024, lights: 9, far: 46, aniso: 4 },
+  { id: "pretty", name: "精美", pr: 2, shadow: 2048, lights: 12, far: 70, aniso: 8 },
+] as const;
 
 /** v0.9 modes (benchmark: practice she absent, nightmare darker, extra locks) */
 export const MODES = [
@@ -225,6 +236,14 @@ export class Engine {
   /** v0.5 settings from shell (persisted there) */
   private settings = { subtitles: true, vibration: true };
   private hudTimer = 0;
+  /** v0.10 quality + fps + dynamic resolution */
+  private quality: (typeof QUALITIES)[number] = QUALITIES[0];
+  private dynPr = 1.5;
+  private fpsEma = 60;
+  private fpsShown = 60;
+  private dynTimer = 0;
+  private dust: THREE.Points | null = null;
+  private beam: THREE.Mesh | null = null;
   private lastPrompt: string | null = null;
   /** crosshair hit-marker seconds left (P4) */
   private hitFlashT = 0;
@@ -272,9 +291,13 @@ export class Engine {
       antialias: false,
       powerPreference: "high-performance",
     });
+    try {
+      const q = localStorage.getItem("laowu-quality");
+      this.quality = QUALITIES.find((x) => x.id === q) ?? QUALITIES[0];
+    } catch { /* auto */ }
+    this.dynPr = this.quality.pr;
     this.renderer.setSize(width, height, false);
-    // Render at the device's native pixel ratio (capped — phones report 3+).
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, this.dynPr));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -291,6 +314,10 @@ export class Engine {
     // v0.5 lightning flash light (intensity driven in loop)
     this.lightningLight = new THREE.AmbientLight(0xcfe0ff, 0);
     this.scene.add(this.lightningLight);
+    // v0.10 cold moonlight wash (no shadow cost) — windows feel like night outside
+    const moon = new THREE.DirectionalLight(0x8fb4e8, 0.35);
+    moon.position.set(18, 30, -12);
+    this.scene.add(moon);
     this.audio.onEvent = (text) => { if (this.settings.subtitles) this.showSubtitle(text); };
     this.audio.onLightning = () => { this.lightningT = 0.55; this.vibrate(35); };
 
@@ -388,12 +415,81 @@ export class Engine {
     }
 
     this.fx = new GameFX(this.renderer, this.scene, this.player.camera, width, height);
+    this.buildDustAndBeam();
+    this.applyQuality(this.quality.id, true);
 
     this.attachInput();
     this.loop();
   }
 
   /* ----------------------------- lifecycle ----------------------------- */
+
+  /** v0.10 dust motes in flashlight + fake volumetric beam cone */
+  private buildDustAndBeam() {
+    const N = 420;
+    const pos = new Float32Array(N * 3);
+    for (let i = 0; i < N; i++) {
+      pos[i * 3] = (Math.random() - 0.5) * 16;
+      pos[i * 3 + 1] = Math.random() * 3;
+      pos[i * 3 + 2] = (Math.random() - 0.5) * 16;
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+    this.dust = new THREE.Points(geo, new THREE.PointsMaterial({
+      color: 0xffe9c4, size: 0.035, transparent: true, opacity: 0.55,
+      depthWrite: false, blending: THREE.AdditiveBlending,
+    }));
+    this.dust.frustumCulled = false;
+    this.scene.add(this.dust);
+    const cone = new THREE.ConeGeometry(1.55, 7, 24, 1, true);
+    cone.translate(0, -3.5, 0);
+    cone.rotateX(-Math.PI / 2);
+    this.beam = new THREE.Mesh(cone, new THREE.MeshBasicMaterial({
+      color: 0xffedb8, transparent: true, opacity: 0.055,
+      depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: false,
+    }));
+    this.beam.frustumCulled = false;
+    this.beam.renderOrder = 9;
+    this.scene.add(this.beam);
+  }
+
+  /** v0.10 quality tier — live, no restart. Auto = balanced costs + dynamic resolution. */
+  applyQuality(id: string, silent = false) {
+    const q = QUALITIES.find((x) => x.id === id) ?? QUALITIES[0];
+    this.quality = q;
+    this.dynPr = q.pr;
+    try { localStorage.setItem("laowu-quality", q.id); } catch { /* ignore */ }
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, this.dynPr));
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = q.id === "smooth" ? THREE.BasicShadowMap : THREE.PCFSoftShadowMap;
+    const fl = this.player.flashlight;
+    if (fl.shadow.mapSize.x !== q.shadow) {
+      fl.shadow.mapSize.set(q.shadow, q.shadow);
+      if (fl.shadow.map) { fl.shadow.map.dispose(); fl.shadow.map = null; }
+    }
+    this.player.camera.far = q.far;
+    this.player.camera.updateProjectionMatrix();
+    const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
+    const aniso = Math.min(q.aniso, maxAniso);
+    this.scene.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      const mats = Array.isArray(mesh.material) ? mesh.material : mesh.material ? [mesh.material] : [];
+      for (const m of mats) {
+        const mm = m as THREE.MeshStandardMaterial;
+        for (const t of [mm.map, mm.normalMap, mm.roughnessMap]) {
+          if (t && t.anisotropy !== aniso) { t.anisotropy = aniso; t.needsUpdate = true; }
+        }
+      }
+    });
+    this.fx?.setQuality(q.id);
+    if (this.dust) this.dust.visible = q.id !== "smooth";
+    if (this.beam) this.beam.visible = q.id === "pretty" || q.id === "balanced" || q.id === "auto";
+    const w = this.container.clientWidth, h = this.container.clientHeight;
+    this.renderer.setSize(w, h, false);
+    this.fx?.setSize(w, h, this.renderer.getPixelRatio());
+    if (!silent) this.toast(`画质：${q.name}${q.id === "auto" ? "（按帧率自动调分辨率）" : ""}`);
+    this.pushHud(true);
+  }
 
   /** v0.5 sound settings from shell; safe any time */
   applyAudioSettings(s: {
@@ -2070,9 +2166,47 @@ export class Engine {
     if (this.disposed) return;
     this.raf = requestAnimationFrame(this.loop);
 
-    const dt = Math.min(0.05, this.clock.getDelta());
+    const rawDt = this.clock.getDelta();
+    const dt = Math.min(0.05, rawDt);
     this.elapsed += dt;
     const t = this.elapsed;
+    // v0.10 fps meter + auto dynamic resolution (step, never jump)
+    if (rawDt > 0.001 && rawDt < 0.5) {
+      this.fpsEma += (1 / rawDt - this.fpsEma) * 0.05;
+      this.fpsShown = Math.round(this.fpsEma);
+    }
+    if (this.quality.id === "auto" && this.state === "playing") {
+      this.dynTimer += dt;
+      if (this.dynTimer > 1.2) {
+        this.dynTimer = 0;
+        let next = this.dynPr;
+        if (this.fpsEma < 42 && next > 0.85) next = Math.max(0.85, next - 0.15);
+        else if (this.fpsEma > 57 && next < 1.5) next = Math.min(1.5, next + 0.1);
+        if (next !== this.dynPr) {
+          this.dynPr = next;
+          this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, next));
+          const w = this.container.clientWidth, h = this.container.clientHeight;
+          this.renderer.setSize(w, h, false);
+          this.fx.setSize(w, h, this.renderer.getPixelRatio());
+        }
+      }
+    }
+    if (this.dust && this.dust.visible) {
+      this.dust.position.set(this.player.pos.x, 0.2 + Math.sin(t * 0.13) * 0.15, this.player.pos.z);
+      this.dust.rotation.y = t * 0.008;
+    }
+    if (this.beam) {
+      const on = this.player.flashlightOn && !this.hiding.active;
+      this.beam.visible = on && this.quality.id !== "smooth";
+      if (on) {
+        this.beam.position.copy(this.player.camera.position);
+        this.player.camera.getWorldDirection(this.vCamDir);
+        this.vA.copy(this.player.camera.position).add(this.vCamDir);
+        this.beam.lookAt(this.vA);
+        (this.beam.material as THREE.MeshBasicMaterial).opacity =
+          this.quality.id === "pretty" ? 0.07 : 0.045;
+      }
+    }
 
     if (this.state === "playing") {
       // Watchdog: the pointer lock died without an event (browser quirk) —
@@ -2436,7 +2570,7 @@ export class Engine {
     candidates.sort((a, b) => a.d - b.d);
     for (let i = 0; i < POOL_SIZE; i++) {
       const light = this.lightPool[i];
-      const c = candidates[i];
+      const c = i < this.quality.lights ? candidates[i] : undefined;
       if (c) {
         light.position.set(c.f.pos.x, c.f.pos.y - 0.18, c.f.pos.z);
         light.intensity = 5.2 * c.mult; // v0.8 one weak light per room // tungsten lamps — dimmer than fluorescents
@@ -2586,6 +2720,8 @@ export class Engine {
       safePad: this.safePadOpen ? this.safeEntry.padEnd(3, "·") : null,
       mood: this.mode.id === "practice" ? "练习·她不在家" : hunter ? hunter.mood : "屋里安静",
       mode: this.mode.name,
+      fps: this.fpsShown,
+      quality: this.quality.name,
     });
   }
 

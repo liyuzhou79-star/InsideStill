@@ -41,7 +41,7 @@ const INITIAL_HUD: HudState = {
   breathHold: false,
   pack: "",
   timer: "0:00",
-  safePad: null, mood: "屋里安静", mode: "普通",
+  safePad: null, mood: "屋里安静", mode: "普通", fps: 60, quality: "自动",
 };
 
 interface SoundSettings {
@@ -135,6 +135,14 @@ export default function GameShell() {
     setEnemyLook(id);
     try { localStorage.setItem("laowu-enemy-look", id); } catch { /* ignore */ }
     resetRun(false);
+  };
+  const [quality, setQuality] = useState<string>(() => {
+    try { return localStorage.getItem("laowu-quality") ?? "auto"; } catch { return "auto"; }
+  });
+  const pickQuality = (id: string) => {
+    setQuality(id);
+    try { localStorage.setItem("laowu-quality", id); } catch { /* ignore */ }
+    engineRef.current?.applyQuality(id);
   };
   const isTouch = useMediaQuery("(pointer: coarse)");
   const portrait = useMediaQuery("(orientation: portrait)");
@@ -302,7 +310,7 @@ export default function GameShell() {
 
           {/* objective — bright + glowing so new players actually see it */}
           <div className="font-elite absolute left-5 top-4 text-sm tracking-[0.25em] text-amber-50/95 [text-shadow:0_0_14px_rgba(255,225,150,0.5)]">
-            {hud.objective} · {hud.mode}模式 · 她：{hud.mood} · {hud.floor} · 第 {hud.day} 天 · 预设 {hud.preset}/5 · {hud.difficulty} · 纸条 {hud.notes} · 🔦{Math.round(hud.battery * 100)}% · ⏱{hud.timer}
+            {hud.objective} · {hud.mode}模式 · 她：{hud.mood} · {hud.floor} · 第 {hud.day} 天 · 预设 {hud.preset}/5 · {hud.difficulty} · 纸条 {hud.notes} · 🔦{Math.round(hud.battery * 100)}% · ⏱{hud.timer} · {hud.fps}帧 · 画质{hud.quality}
           </div>
           <div className="font-elite absolute left-5 top-10 text-[12px] tracking-[0.2em] text-amber-100/70 [text-shadow:0_0_10px_rgba(0,0,0,0.8)]">
             {hud.pack}
@@ -654,6 +662,28 @@ export default function GameShell() {
                 </div>
                 <div className="font-elite mt-2 text-center text-[10px] tracking-[0.15em] text-amber-100/35">
                   女巫/白裙女鬼/拄拐为 CC0 静态模型，游戏内程序化摆动动画；默认女巫
+                </div>
+              </div>
+
+              {/* v0.10 quality tiers */}
+              <div className="mt-4 w-full max-w-md rounded-xl border border-amber-100/15 bg-black/40 px-5 py-4">
+                <div className="font-elite mb-3 text-center text-[12px] tracking-[0.4em] text-amber-100/60">画质</div>
+                <div className="grid grid-cols-4 gap-2">
+                  {[
+                    { id: "auto", name: "自动" },
+                    { id: "smooth", name: "流畅" },
+                    { id: "balanced", name: "均衡" },
+                    { id: "pretty", name: "精美" },
+                  ].map((q) => (
+                    <button key={q.id} onClick={() => pickQuality(q.id)}
+                      className={`font-elite whitespace-normal break-keep border px-2 py-2 text-[13px] leading-5 transition-all ${
+                        quality === q.id ? "border-amber-100 bg-amber-100/90 text-black" : "border-amber-100/35 text-amber-100/60"}`}>
+                      {q.name}
+                    </button>
+                  ))}
+                </div>
+                <div className="font-elite mt-2 text-center text-[10px] leading-4 tracking-[0.12em] text-amber-100/35">
+                  自动按帧率调分辨率 · 流畅关泛光降阴影保帧 · 精美全开 · 点选立刻生效
                 </div>
               </div>
 
