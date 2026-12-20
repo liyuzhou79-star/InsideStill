@@ -102,6 +102,7 @@ export const ACHIEVEMENTS = [
   { id: "collector", name: "收藏家", desc: "集齐 8 件收藏品" },
   { id: "notes-all", name: "读完纸条", desc: "一局读完所有故事纸条" },
   { id: "knock3", name: "别惹我", desc: "一局放倒她 3 次" },
+  { id: "car-escape", name: "开车走人", desc: "修好地下车库的车开出去" },
 ] as const;
 
 /** v0.3 difficulty tiers — hardest keeps the user's fly-fast chase ratio. */
@@ -191,6 +192,13 @@ export class Engine {
   private clueRead = false;
   private durability: Record<string, number> = { crowbar: 3, "bolt-cutters": 3 };
   private brokenFloorCd = 0;
+  /** v0.12 car escape: installed parts + cranking + grass hiding */
+  private carInstalled = new Set<string>();
+  private carCrankT = 0;
+  private inGrass = false;
+  private grassHintShown = false;
+  static readonly CAR_PARTS = ["gasoline", "spark-plug", "car-key"] as const;
+  static readonly GRASS_PATCHES: [number, number, number][] = [[2.5, 64, 2.3], [17, 58, 2.1], [12, 69, 2.2]];
   /** v0.7 light sabotage + barricade */
   private sabotagedLights = new Map<number, number>();
   private barricade: { cell: { x: number; z: number }; mesh: THREE.Group; t: number } | null = null;
@@ -374,6 +382,7 @@ export class Engine {
     this.buildTrapsCreaksNotes();
     this.buildPortalsDrawers();
     this.buildHouseDressing();
+    this.buildYard();
     this.buildItems06();
 
     this.weapons = new Weapons(this.level, this.player);
@@ -980,7 +989,7 @@ export class Engine {
   private buildTrapsCreaksNotes() {
     // Bear traps near doorways (house-local coords, own placement).
     const trapSpots: [number, number][] = [
-      [21, 20], [10, 17], [44, 20], [36, 31], [15, 26], [53, 13],
+      [21, 20], [10, 17], [44, 20], [36, 31], [15, 26], [53, 13], [10, 60], [18, 64], [24, 61],
     ];
     const steel = new THREE.MeshStandardMaterial({ color: 0x555a60, roughness: 0.45, metalness: 0.8 });
     const rust = new THREE.MeshStandardMaterial({ color: 0x6e4a30, roughness: 0.8, metalness: 0.4 });
@@ -1032,7 +1041,7 @@ export class Engine {
       { x: 32, y: 0.85, z: 3.6, text: "纸条：「大门三道锁，工具散在屋里。别想一次拿完。」" },
       { x: 20, y: 0.85, z: 13.9, text: "纸条：「她踩自己的夹子也会倒。门关上，她要推一会儿。」" },
       { x: 56, y: 0.9, z: 6.9, text: "纸条：「缝纫机停了以后，她就开始哼歌。哼歌时她不在找你。」" },
-      { x: 4, y: 1.0, z: 16.9, text: "纸条：「车库的车少了零件。先想大门，别贪。」" },
+      { x: 4, y: 1.0, z: 16.9, text: "纸条：「地下车库的车缺汽油、火花塞和车钥匙。装一件响一声，发动更响。」" },
       { x: 54.5, y: 0.95, z: 23.2, text: "纸条：「婴儿房没有婴儿。摇椅自己动的时候，躲好。」" },
     ];
     const paperMat = new THREE.MeshStandardMaterial({
@@ -1194,7 +1203,7 @@ export class Engine {
     this.pushHud(true);
   }
   cheatGiveAll() {
-    for (const t of ["brass-key", "bolt-cutters", "crowbar"]) this.tools.add(t);
+    for (const t of ["brass-key", "bolt-cutters", "crowbar", ...Engine.CAR_PARTS]) this.tools.add(t);
     for (const id of WEAPON_SLOTS) this.weapons.give(id);
     this.weapons.addAmmo(99);
     this.player.battery = 1;
@@ -1686,6 +1695,107 @@ export class Engine {
     this.scene.add(dust);
   }
 
+
+  /** v0.12 yard & periphery: grass, fence, dog house, well, night sky.
+      Own low-poly geometry; landmarks hug the edges, centre stays clear. */
+  private buildYard() {
+    const add = (mesh: THREE.Mesh, hx: number, y: number, hz: number, ry = 0) => {
+      mesh.position.set(hxToWorld(hx), y, hzToWorld(hz));
+      mesh.rotation.y = ry;
+      mesh.castShadow = true; mesh.receiveShadow = true;
+      this.scene.add(mesh); return mesh;
+    };
+    const box = (w: number, h: number, d: number, m: THREE.Material) =>
+      new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m);
+    const darkWood = new THREE.MeshStandardMaterial({ color: 0x46331f, roughness: 0.92 });
+    const wood = new THREE.MeshStandardMaterial({ color: 0x6f5232, roughness: 0.85 });
+    // grass ground over the yard rect + dirt path stones shed-ward
+    const grass = new THREE.Mesh(new THREE.PlaneGeometry(20, 20),
+      new THREE.MeshStandardMaterial({ color: 0x22331e, roughness: 1 }));
+    grass.rotation.x = -Math.PI / 2;
+    add(grass, 10, 0.015, 61.5).castShadow = false;
+    const stoneMat = new THREE.MeshStandardMaterial({ color: 0x5a5a52, roughness: 0.95 });
+    for (let i = 0; i < 7; i++) {
+      const st = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.48, 0.06, 9), stoneMat);
+      add(st, 11 + i * 1.25, 0.03, 56.5 + (i % 2) * 0.35).castShadow = false;
+    }
+    // perimeter picket fence (inside the low yard wall line)
+    const picket = (hx: number, hz: number, ry: number) =>
+      add(box(0.09, 1.3, 0.04, darkWood), hx, 0.65, hz, ry);
+    for (let i = 0; i <= 26; i++) {
+      picket(0.4 + i * 0.72, 71.55, (i % 3) * 0.05);
+      picket(0.4 + i * 0.72, 52.45, (i % 4) * 0.04);
+    }
+    for (let i = 0; i <= 26; i++) picket(0.45, 52.6 + i * 0.72, Math.PI / 2 + (i % 3) * 0.05);
+    add(box(19.4, 0.08, 0.05, darkWood), 10, 1.05, 71.55);
+    add(box(19.4, 0.08, 0.05, darkWood), 10, 1.05, 52.45);
+    add(box(0.05, 0.08, 19.4, darkWood), 0.45, 1.05, 62);
+    // dog house against south fence: walls, sloped roof, dark mouth, bowl, chain
+    add(box(1.5, 0.9, 1.3, wood), 16.5, 0.45, 69.8);
+    const roofL = add(box(1.75, 0.07, 0.95, darkWood), 16.5, 1.12, 69.45); roofL.rotation.x = 0.55;
+    const roofR = add(box(1.75, 0.07, 0.95, darkWood), 16.5, 1.12, 70.15); roofR.rotation.x = -0.55;
+    add(box(0.62, 0.62, 0.06, new THREE.MeshStandardMaterial({ color: 0x070605, roughness: 1 })), 16.5, 0.38, 69.12);
+    const bowl = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.15, 0.1, 12),
+      new THREE.MeshStandardMaterial({ color: 0x7a7f84, roughness: 0.4, metalness: 0.7 }));
+    add(bowl, 15.4, 0.05, 68.9);
+    for (let i = 0; i < 6; i++) {
+      const link = new THREE.Mesh(new THREE.TorusGeometry(0.06, 0.015, 6, 10),
+        new THREE.MeshStandardMaterial({ color: 0x555a60, roughness: 0.45, metalness: 0.8 }));
+      link.rotation.x = Math.PI / 2;
+      add(link, 16.9 + i * 0.14, 0.03, 68.7 - i * 0.05);
+    }
+    // well in the NW corner: stone ring, posts, little roof, bucket
+    const ring = new THREE.Mesh(new THREE.CylinderGeometry(0.75, 0.85, 0.8, 14, 1, true), stoneMat);
+    add(ring, 4, 0.4, 55);
+    const wellDark = new THREE.Mesh(new THREE.CircleGeometry(0.72, 14),
+      new THREE.MeshBasicMaterial({ color: 0x030507 }));
+    wellDark.rotation.x = -Math.PI / 2;
+    add(wellDark, 4, 0.55, 55).castShadow = false;
+    for (const px of [3.25, 4.75]) add(box(0.1, 1.7, 0.1, darkWood), px, 0.85, 55);
+    const wRoof = add(box(2, 0.07, 1.5, darkWood), 4, 1.85, 55); wRoof.rotation.z = 0.14;
+    add(box(0.34, 0.34, 0.34, wood), 4, 1.05, 55);
+    // grass tufts: sparse short + tall in the three hiding patches
+    const tuftMat = new THREE.MeshStandardMaterial({ color: 0x2c4426, roughness: 1 });
+    const tallMat = new THREE.MeshStandardMaterial({ color: 0x38542e, roughness: 1 });
+    let seed = 12345;
+    const rnd = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
+    for (let i = 0; i < 150; i++) {
+      const hx = 0.8 + rnd() * 18.4, hz = 52.8 + rnd() * 18.4;
+      if (Math.abs(hz - 56.7) < 0.8 && hx > 10) continue; // keep path clear
+      const t = new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.42, 5), tuftMat);
+      add(t, hx, 0.2, hz, rnd() * 3).castShadow = false;
+    }
+    for (const [cx, cz, r] of Engine.GRASS_PATCHES) {
+      for (let i = 0; i < 46; i++) {
+        const a = rnd() * Math.PI * 2, d = Math.sqrt(rnd()) * r;
+        const t = new THREE.Mesh(new THREE.ConeGeometry(0.17, 1.15, 5), tallMat);
+        add(t, cx + Math.cos(a) * d, 0.55, cz + Math.sin(a) * d, rnd() * 3).castShadow = false;
+      }
+    }
+    // night sky over the yard: moon disc + stars (fog off so they read)
+    const moon = new THREE.Mesh(new THREE.CircleGeometry(2.2, 28),
+      new THREE.MeshBasicMaterial({ color: 0xdfe8f2, fog: false }));
+    moon.position.set(hxToWorld(2), 26, hzToWorld(88));
+    moon.lookAt(hxToWorld(10), 1.6, hzToWorld(61));
+    this.scene.add(moon);
+    const halo = new THREE.Mesh(new THREE.CircleGeometry(3.4, 28),
+      new THREE.MeshBasicMaterial({ color: 0x8fb4e8, transparent: true, opacity: 0.16, fog: false }));
+    halo.position.copy(moon.position).add(new THREE.Vector3(0, 0, 0.4));
+    halo.lookAt(hxToWorld(10), 1.6, hzToWorld(61));
+    this.scene.add(halo);
+    const starPos = new Float32Array(260 * 3);
+    for (let i = 0; i < 260; i++) {
+      starPos[i * 3] = hxToWorld(-14 + rnd() * 58);
+      starPos[i * 3 + 1] = 17 + rnd() * 16;
+      starPos[i * 3 + 2] = hzToWorld(48 + rnd() * 52);
+    }
+    const starGeo = new THREE.BufferGeometry();
+    starGeo.setAttribute("position", new THREE.BufferAttribute(starPos, 3));
+    this.scene.add(new THREE.Points(starGeo, new THREE.PointsMaterial({
+      color: 0xcdd8e8, size: 0.14, fog: false, transparent: true, opacity: 0.85,
+    })));
+  }
+
   /* ---------------- v0.6 item depth ---------------- */
   private toolUsable(t: string) {
     return this.tools.has(t) && (this.durability[t] === undefined || this.durability[t] > 0);
@@ -1875,6 +1985,73 @@ export class Engine {
     return true;
   }
 
+  /** v0.12 grass hiding: sneaking inside a tall-grass patch hides you */
+  private updateGrass() {
+    const was = this.inGrass;
+    this.inGrass = false;
+    if (this.player.sneaking && !this.hiding.active) {
+      for (const [hx, hz, r] of Engine.GRASS_PATCHES) {
+        if (Math.hypot(hxToWorld(hx) - this.player.pos.x, hzToWorld(hz) - this.player.pos.z) < r) {
+          this.inGrass = true; break;
+        }
+      }
+    }
+    if (this.inGrass && !was && !this.grassHintShown) {
+      this.grassHintShown = true;
+      this.toast("蹲进草丛了——她看不见你，站起来就暴露");
+    }
+  }
+  private carInReach(): boolean {
+    return Math.hypot(hxToWorld(88.5) - this.player.pos.x, hzToWorld(43.5) - this.player.pos.z) < 2.8;
+  }
+  private carPrompt(): string | null {
+    if (!this.carInReach()) return null;
+    if (this.carCrankT > 0) return `引擎打火中…守住车边 ${Math.ceil(this.carCrankT)} 秒`;
+    const held = Engine.CAR_PARTS.find((t) => this.tools.has(t) && !this.carInstalled.has(t));
+    if (held) return `互动：给旧车装${TOOL_NAMES[held]}（${this.carInstalled.size}/3，会出声）`;
+    const missing = Engine.CAR_PARTS.filter((t) => !this.carInstalled.has(t));
+    if (missing.length) return `旧车还缺：${missing.map((t) => TOOL_NAMES[t]).join("、")}（已装 ${this.carInstalled.size}/3）`;
+    return "互动：发动引擎开车逃出（很响，她会来）";
+  }
+  private interactCar(): boolean {
+    if (!this.carInReach() || this.carCrankT > 0) return false;
+    const held = Engine.CAR_PARTS.find((t) => this.tools.has(t) && !this.carInstalled.has(t));
+    if (held) {
+      this.carInstalled.add(held);
+      this.tools.delete(held);
+      this.audio.click();
+      this.activeEnemy?.hearNoise(this.player.pos.clone(), 20);
+      this.toast(`装上${TOOL_NAMES[held]}（${this.carInstalled.size}/3）——动静不小` +
+        (this.carInstalled.size >= 3 ? "，三件齐了，能发动了！" : ""));
+      this.pushHud(true);
+      return true;
+    }
+    if (this.carInstalled.size >= 3) {
+      this.carCrankT = 3;
+      this.audio.stinger(0.5);
+      this.activeEnemy?.hearNoise(this.player.pos.clone(), 45);
+      this.toast("引擎轰轰打火——守在车边别走，她听见了！");
+      if (this.settings.subtitles) this.showSubtitle("引擎打火声传遍整栋屋子");
+      this.pushHud(true);
+      return true;
+    }
+    this.toast(this.carPrompt() ?? "旧车缺零件");
+    this.audio.click();
+    return true;
+  }
+  private updateCar(dt: number) {
+    if (this.carCrankT <= 0) return;
+    if (!this.carInReach()) {
+      this.carCrankT = 0;
+      this.toast("你离开车边，引擎熄火了——回来再发动");
+      this.pushHud(true);
+      return;
+    }
+    this.carCrankT -= dt;
+    if (Math.random() < dt * 8) this.audio.click();
+    if (this.carCrankT <= 0) this.winEscape("你开车逃出去了——修车");
+  }
+
   private portalInReach(): { label: string; to: { x: number; z: number }; lockedTool?: string } | null {
     for (const p of PORTALS) {
       const ends: [{ x: number; z: number }, { x: number; z: number }][] = [
@@ -1915,8 +2092,9 @@ export class Engine {
 
   private winEscape(how: string) {
     const secs = Math.floor(this.elapsed - this.startedAt);
-    const route = how.includes("管道") ? "pipe" : how.includes("棚屋") ? "shed" : "front";
-    how += route === "pipe" ? "。你从管道爬进夜里，身后老屋的灯一盏盏熄了。"
+    const route = how.includes("修车") ? "car" : how.includes("管道") ? "pipe" : how.includes("棚屋") ? "shed" : "front";
+    how += route === "car" ? "。车灯撕开雨幕，老屋在后视镜里越来越小。"
+      : route === "pipe" ? "。你从管道爬进夜里，身后老屋的灯一盏盏熄了。"
       : route === "shed" ? "。棚屋侧门在身后合上，院子里的风把雨吹斜了。"
       : "。大门在身后关上，门厅的吊灯晃了很久。";
     this.recordRunEnd(true, route);
@@ -1956,6 +2134,7 @@ export class Engine {
       this.pushHud(true);
       return;
     }
+    if (this.interactCar()) return;
     const esc = this.escapeInReach();
     if (esc) {
       if (esc.ok) { for (const t of ["crowbar", "bolt-cutters"]) if (this.tools.has(t)) this.wearTool(t); this.winEscape("你逃出去了——" + esc.label); }
@@ -2013,7 +2192,7 @@ export class Engine {
         this.toast("电池换上——手电回满");
       } else if (p.kind === "tool") {
         this.tools.add(p.item);
-        this.toast(`拿到${TOOL_NAMES[p.item]}——去大门开锁`);
+        this.toast((Engine.CAR_PARTS as readonly string[]).includes(p.item) ? `拿到${TOOL_NAMES[p.item]}——带去地下车库装到旧车上` : `拿到${TOOL_NAMES[p.item]}——去大门开锁`);
       } else if (p.kind === "weapon") {
         const id = p.item as WeaponId;
         this.weapons.give(id);
@@ -2253,6 +2432,8 @@ export class Engine {
       }
 
       const camDir = this.player.camera.getWorldDirection(this.vCamDir);
+      this.updateGrass();
+      this.updateCar(dt);
       for (const e of this.enemies) {
         if (this.cheats.freeze && !e.dying) continue;
         e.update(dt, {
@@ -2263,7 +2444,7 @@ export class Engine {
           playerVel: this.player.vel,
           playerSprinting: this.player.sprinting,
           playerSneaking: this.player.sneaking,
-          playerHidden: this.hiding.active !== null,
+          playerHidden: this.hiding.active !== null || this.inGrass,
           flashlightOn: this.player.flashlightOn,
           time: t,
         });
@@ -2372,7 +2553,8 @@ export class Engine {
       const door = this.level.doorInReach(this.player.camera.position, camDir);
       const escP = this.escapeInReach();
       const portalP = this.portalInReach();
-      if (escP) prompt = escP.ok ? escP.label : escP.need;
+      if (this.carPrompt()) prompt = this.carPrompt();
+      else if (escP) prompt = escP.ok ? escP.label : escP.need;
       else if (this.prompt06()) prompt = this.prompt06();
       else if (portalP) prompt = portalP.label;
       else if (this.drawerInReach()) prompt = "搜抽屉";
@@ -2708,7 +2890,8 @@ export class Engine {
       subtitle: this.settings.subtitles ? this.subtitleText : null,
       breath: this.breath,
       breathHold: !!this.hiding.active && this.player.sneaking,
-      pack: `⏰闹钟${this.clocks}[Q] · 🩹绷带${this.bandages}[H] · 收藏${this.collectionsFound.size}/8` +
+      pack: `⏰闹钟${this.clocks}[Q] · 🩹绷带${this.bandages}[H] · 收藏${this.collectionsFound.size}/8 · 🚗修车${this.carInstalled.size}/3` +
+        (this.inGrass ? " · 🌿草丛隐蔽" : "") +
         (this.player.injured ? " · ⚠腿受伤" : "") +
         [...this.tools].filter((t) => this.durability[t] !== undefined)
           .map((t) => ` · ${TOOL_NAMES[t]}耐久${this.durability[t]}`).join(""),
@@ -2758,6 +2941,7 @@ export class Engine {
       st[`route-${route}`] = (st[`route-${route}`] ?? 0) + 1;
       if (!st.fastest || secs < st.fastest) st.fastest = secs;
       this.unlockAchievement("first-escape");
+      if (route === "car") this.unlockAchievement("car-escape");
       if (this.catches === 0 && this.mode.id !== "practice") this.unlockAchievement("no-catch");
       if (this.mode.id === "nightmare") this.unlockAchievement("nightmare-escape");
       if (this.mode.id === "timed") this.unlockAchievement("timed-escape");

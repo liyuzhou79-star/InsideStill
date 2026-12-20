@@ -59,7 +59,7 @@ function loadSound(): SoundSettings {
   return DEFAULT_SOUND;
 }
 
-export const APP_VERSION = "0.11-test";
+export const APP_VERSION = "0.12-test";
 const SAVE_KEYS_PREFIX = "laowu-";
 function collectSave(): string {
   const data: Record<string, string> = {};
@@ -89,10 +89,10 @@ function saveSummary() {
   return { runs: st.runs ?? 0, escapes: st.escapes ?? 0, fastest: st.fastest ?? 0, ach, col };
 }
 const TUTORIAL_STEPS: [string, string][] = [
-  ["你在老屋里醒来", "五天时间。找黄铜钥匙、断线钳、撬棍，开大门三道锁逃出去；也能走地窖管道或棚屋侧门。"],
+  ["你在老屋里醒来", "五天时间。找黄铜钥匙、断线钳、撬棍，开大门三道锁逃出去；也能走地窖管道、棚屋侧门，或找汽油/火花塞/车钥匙修地下车库的车开出去。"],
   ["移动与看向", "左摇杆移动、右半屏拖动看向，摇杆推满是冲刺。冲刺快，但脚步声会把她引来。"],
   ["她听得见", "走路、响地板、开抽屉、扔东西都有声。潜行（SNEAK）几乎无声，背后她看不见——绕到她身后走。"],
-  ["躲起来", "衣柜和床底能躲。被她看见躲进去会被拖出来；躲时按潜行屏息，憋不住喘气会暴露。"],
+  ["躲起来", "衣柜和床底能躲，后院高草丛潜行蹲入也能躲。被她看见躲进去会被拖出来；躲时按潜行屏息，憋不住喘气会暴露。"],
   ["开锁与工具", "一次只能拿一件工具。武器只能放倒她一阵子，她会爬起来——趁她倒地赶紧搜。"],
   ["被抓不结束", "被抓就过一天，醒来继续，已开的锁保留。第五天被抓才是真失败。戴耳机，听她的哼唱方位。"],
 ];
@@ -1471,7 +1471,7 @@ function GalleryBlock() {
       <p className="mt-3 text-center leading-6 text-amber-100/50">
         统计：总局 {st.runs ?? 0} · 逃脱 {st.escapes ?? 0} · 失败 {st.failures ?? 0} · 被抓 {st.catches ?? 0} 次
         {st.fastest ? ` · 最快 ${Math.floor(st.fastest / 60)}:${String(st.fastest % 60).padStart(2, "0")}` : ""}
-        <br />路线：大门 {st["route-front"] ?? 0} · 管道 {st["route-pipe"] ?? 0} · 棚屋 {st["route-shed"] ?? 0}
+        <br />路线：大门 {st["route-front"] ?? 0} · 管道 {st["route-pipe"] ?? 0} · 棚屋 {st["route-shed"] ?? 0} · 修车 {st["route-car"] ?? 0}
       </p>
     </div>
   );

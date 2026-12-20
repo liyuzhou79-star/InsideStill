@@ -1027,7 +1027,7 @@ export class Enemy {
         const zone = this.level.zoneOfCell(from.x, from.z);
         // v0.7: sometimes patrol another floor's loop (walks stairs, no teleport);
         // and bias toward rooms with hiding spots she has learned you use.
-        const crossZone = this.rng() < 0.3;
+        const crossZone = zone === "backyard" ? this.rng() < 0.8 : this.rng() < 0.3; // v0.12: she chases out, then heads back in
         let rooms = ROOMS.filter((r) => crossZone ? (r.zone ?? "ground") !== zone : (r.zone ?? "ground") === zone);
         if (rooms.length === 0) rooms = ROOMS.filter((r) => (r.zone ?? "ground") === zone);
         const learnedRooms = new Set([...this.hideMemory.entries()]

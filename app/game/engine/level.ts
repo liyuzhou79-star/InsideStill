@@ -524,12 +524,17 @@ export class Level {
 
   /** v0.6: foyer walls rise two stories so the mezzanine overlook is real */
   private wallHeightAt(ax: number, az: number, bx: number, bz: number): number {
+    let yard = false;
     for (const [cx, cz] of [[ax, az], [bx, bz]] as const) {
       if (cx < 0 || cz < 0 || cx >= this.size || cz >= this.size) continue;
       const ri = this.roomOf[cz * this.size + cx];
-      if (ri >= 0 && ROOMS[ri].id === "foyer") return WALL_H * 2;
+      if (ri < 0) continue;
+      if (ROOMS[ri].id === "foyer") return WALL_H * 2;
+      // v0.12: shed/tunnel keep full walls; open yard gets fence height
+      if (ROOMS[ri].id === "shed" || ROOMS[ri].id === "shed-tunnel") return WALL_H;
+      if (ROOMS[ri].id === "backyard") yard = true;
     }
-    return WALL_H;
+    return yard ? 1.7 : WALL_H;
   }
 
   build(scene: THREE.Scene) {
@@ -610,6 +615,7 @@ export class Level {
     // Ceiling: one plaster quad per room (v0.4 floors are separate zones).
     const ceils = new GeoBuilder();
     for (const room of ROOMS) {
+      if (room.id === "backyard") continue; // v0.12 open sky over the yard
       const cx0 = hxToWorld(room.rect.x0), cx1 = hxToWorld(room.rect.x1 + 1);
       const cz0 = hzToWorld(room.rect.z0), cz1 = hzToWorld(room.rect.z1 + 1);
       const ceilH = room.id === "foyer" ? WALL_H * 2 : WALL_H; // v0.6 two-story foyer

@@ -424,6 +424,9 @@ export const ITEM_PRESETS: PresetItem[][] = [
     { item: "crowbar", room: "attic-mannequin", pos: { x: 127, y: 0.6, z: 9 } },
     { item: "axe", room: "garage-south", pos: { x: 4, y: 0.6, z: 16.5 } },
     { item: "ammo-9mm", room: "study", pos: { x: 37.7, y: 1.4, z: 3.5 } },
+    { item: "gasoline", room: "backyard", pos: { x: 16, y: 0.5, z: 68 } },
+    { item: "spark-plug", room: "basement-garage", pos: { x: 94, y: 0.9, z: 50 } },
+    { item: "car-key", room: "upper-study", pos: { x: 89, y: 0.9, z: 20 } },
   ],
   [ // 预设 2
     { item: "brass-key", room: "secret-closet", pos: { x: 137, y: 0.9, z: 49 } },
@@ -431,6 +434,9 @@ export const ITEM_PRESETS: PresetItem[][] = [
     { item: "crowbar", room: "shed", pos: { x: 24, y: 0.9, z: 55 } },
     { item: "shovel", room: "storage", pos: { x: 51, y: 0.9, z: 16.5 } },
     { item: "ammo-9mm", room: "dressing", pos: { x: 53, y: 1.0, z: 0.75 } },
+    { item: "gasoline", room: "garage-south", pos: { x: 6, y: 0.5, z: 17 } },
+    { item: "spark-plug", room: "backyard", pos: { x: 3, y: 0.5, z: 68 } },
+    { item: "car-key", room: "secret-mid", pos: { x: 125, y: 0.9, z: 52 } },
   ],
   [ // 预设 3
     { item: "brass-key", room: "attic-nursery", pos: { x: 144, y: 0.95, z: 1.7 } },
@@ -438,6 +444,9 @@ export const ITEM_PRESETS: PresetItem[][] = [
     { item: "crowbar", room: "workshop", pos: { x: 1, y: 1.0, z: 6 } },
     { item: "handgun", room: "study", pos: { x: 32, y: 0.82, z: 1 } },
     { item: "ammo-9mm", room: "closet", pos: { x: 51.5, y: 1.25, z: 34.8 } },
+    { item: "gasoline", room: "backyard", pos: { x: 17, y: 0.5, z: 54 } },
+    { item: "spark-plug", room: "workshop", pos: { x: 4, y: 0.9, z: 6 } },
+    { item: "car-key", room: "attic-special", pos: { x: 138, y: 0.9, z: 17 } },
   ],
   [ // 预设 4
     { item: "brass-key", room: "upper-bedroom-b", pos: { x: 76, y: 0.9, z: 20 } },
@@ -445,6 +454,9 @@ export const ITEM_PRESETS: PresetItem[][] = [
     { item: "crowbar", room: "dining", pos: { x: 20, y: 0.82, z: 13.4 } },
     { item: "axe", room: "workshop", pos: { x: 6, y: 1.0, z: 1 } },
     { item: "ammo-9mm", room: "cloakroom", pos: { x: 35.5, y: 0.6, z: 27.8 } },
+    { item: "gasoline", room: "basement-dirt", pos: { x: 72, y: 0.5, z: 45 } },
+    { item: "spark-plug", room: "shed", pos: { x: 27, y: 0.9, z: 60 } },
+    { item: "car-key", room: "kitchen", pos: { x: 20, y: 0.9, z: 4 } },
   ],
   [ // 预设 5
     { item: "brass-key", room: "basement-sauna", pos: { x: 102, y: 0.7, z: 41 } },
@@ -452,6 +464,9 @@ export const ITEM_PRESETS: PresetItem[][] = [
     { item: "crowbar", room: "upper-storage", pos: { x: 102, y: 0.9, z: 21 } },
     { item: "handgun", room: "library", pos: { x: 15.5, y: 0.82, z: 41.9 } },
     { item: "ammo-9mm", room: "kitchen", pos: { x: 20, y: 1.0, z: 5.1 } },
+    { item: "gasoline", room: "shed-tunnel", pos: { x: 24, y: 0.5, z: 69 } },
+    { item: "spark-plug", room: "backyard", pos: { x: 8, y: 0.5, z: 69 } },
+    { item: "car-key", room: "upper-bathroom", pos: { x: 87, y: 0.9, z: 3 } },
   ],
 ];
 

@@ -18,6 +18,9 @@ export const TOOL_NAMES: Record<string, string> = {
   "bolt-cutters": "断线钳",
   crowbar: "撬棍",
   screwdriver: "螺丝刀",
+  gasoline: "汽油桶",
+  "spark-plug": "火花塞",
+  "car-key": "车钥匙",
 };
 
 export type Interactable =
@@ -198,13 +201,13 @@ export class Items {
 
   /** Procedural glowing tool (钳子/撬棍) — no external model needed. */
   private buildToolMesh(pickup: Pickup) {
-    const color = pickup.item === "battery" ? 0xffcc33 : pickup.item === "bolt-cutters" ? 0xff5533 : 0x66ccff;
+    const color = pickup.item === "battery" ? 0xffcc33 : pickup.item === "bolt-cutters" ? 0xff5533 : pickup.item === "gasoline" ? 0xff8833 : pickup.item === "spark-plug" ? 0xffe066 : pickup.item === "car-key" ? 0xaaffaa : 0x66ccff;
     const mat = new THREE.MeshStandardMaterial({
       color: 0x888888, emissive: new THREE.Color(color), emissiveIntensity: 0.35,
       metalness: 0.7, roughness: 0.35,
     });
     pickup.mats.push(mat);
-    const bar = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.07, 0.55), mat);
+    const bar = new THREE.Mesh(pickup.item === "gasoline" ? new THREE.BoxGeometry(0.3, 0.42, 0.18) : new THREE.BoxGeometry(0.07, 0.07, 0.55), mat);
     bar.position.y = 0.12;
     bar.rotation.x = 0.5;
     pickup.group.add(bar);
