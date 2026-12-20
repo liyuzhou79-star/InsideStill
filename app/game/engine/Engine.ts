@@ -216,6 +216,13 @@ export class Engine {
   private pickups15: { kind: string; name: string; pos: THREE.Vector3; mesh: THREE.Object3D; taken: boolean }[] = [];
   private mapFrags = 0; private cans = 0; private signalBattery = false;
   private signalT = -1; private foodBoostT = 0; private steam: THREE.Mesh | null = null;
+  /** v0.16 staging crates at 3 exits + dropped-tool decoy + repeat-hide suspicion */
+  private stageCrates: { label: string; pos: THREE.Vector3; stored: string[]; marker: THREE.Mesh }[] = [];
+  private droppedTools: { tool: string; pos: THREE.Vector3; mesh: THREE.Group }[] = [];
+  private hideUseCount = new Map<number, number>();
+  private knockdownsToday = 0;
+  private dropCd = 0;
+  private searchChannel: { drawer: { pos: THREE.Vector3; loot: string; searched: boolean; mesh: THREE.Mesh }; t: number; total: number } | null = null;
   static readonly CAR_PARTS = ["gasoline", "spark-plug", "car-key"] as const;
   static readonly GRASS_PATCHES: [number, number, number][] = [[2.5, 64, 2.3], [17, 58, 2.1], [12, 69, 2.2]];
   /** v0.7 light sabotage + barricade */
@@ -405,6 +412,7 @@ export class Engine {
     this.buildItems06();
     this.buildSewer();
     this.buildMechanisms15();
+    this.buildStaging16();
 
     this.weapons = new Weapons(this.level, this.player);
     this.weapons.addTo(this.scene);
@@ -707,6 +715,7 @@ export class Engine {
       if (e.code === "KeyR") this.useSpray();
       if (e.code === "KeyT") this.placeFreeze();
       if (e.code === "KeyV") this.eatCan();
+      if (e.code === "KeyX") this.dropHeldTool();
       if (e.code === "KeyF") this.audio.click();
       if (e.code === "Digit1" || e.code === "Digit2" || e.code === "Digit3" || e.code === "Digit4" || e.code === "Digit5") {
         if (this.weapons.selectSlot(Number(e.code.slice(-1)) - 1)) this.pushHud(true);
@@ -827,6 +836,7 @@ export class Engine {
   touchSpray() { if (this.state === "playing" && !this.hiding.active) this.useSpray(); }
   touchFreeze() { if (this.state === "playing" && !this.hiding.active) this.placeFreeze(); }
   touchFood() { if (this.state === "playing" && !this.hiding.active) this.eatCan(); }
+  touchDrop() { if (this.state === "playing" && !this.hiding.active) this.dropHeldTool(); }
   private eatCan() {
     if (this.cans <= 0) { this.toast("没有罐头——厨房和储藏室找找"); return; }
     this.cans--; this.player.stamina = 1; this.foodBoostT = 20;
@@ -907,11 +917,7 @@ export class Engine {
     if (this.spawning || tier >= ENEMIES.length) return;
     const cfg = ENEMIES[tier];
     const e = new Enemy(this.level, this.seed + tier * 7919, cfg);
-    const nm = this.mode.id === "nightmare";
-    e.chaseMult = this.difficulty.chaseMult * (nm ? 1.08 : 1);
-    e.hearMult = this.difficulty.hearMult * (nm ? 1.3 : 1);
-    e.noticeMult = this.difficulty.noticeMult * (nm ? 1.15 : 1);
-    e.downedSeconds = Math.max(15, this.difficulty.downedSeconds - (nm ? 15 : 0));
+    this.applyDayEscalation(e); // v0.16: difficulty/mode base + capped per-day escalation
     e.cheatSpeedMult = this.cheatCfg.enemySpeed;
     e.deaf = this.cheatCfg.deaf;
     e.blind = this.cheatCfg.blind;
@@ -924,8 +930,13 @@ export class Engine {
     e.onDeath = () => this.onEnemyDeath(e);
     e.onDown = () => {
       this.knockdowns++;
+      // v0.16 knockdown diminishing returns within a day (weapons are temporary)
+      const kdFactor = Math.max(0.45, 1 - 0.18 * this.knockdownsToday);
+      if (this.knockdownsToday > 0) e.downedT = Math.max(12, e.downedT * kdFactor);
+      const kdNote = this.knockdownsToday > 0 ? `（今天倒过 ${this.knockdownsToday} 次，她爬起更快）` : "";
+      this.knockdownsToday++;
       this.onScreech();
-      this.toast(`她倒下了——约 ${Math.round(e.downedT)} 秒后爬起来，趁现在搜！`);
+      this.toast(`她倒下了——约 ${Math.round(e.downedT)} 秒后爬起来，趁现在搜！${kdNote}`);
       this.pushHud(true);
     };
     e.onRise = () => {
@@ -1042,8 +1053,11 @@ export class Engine {
     this.weapons.setVisible(true);
     this.killer = null;
     this.deathT = 0;
+    this.knockdownsToday = 0;
+    this.searchChannel = null;
     if (this.activeEnemy) {
       this.activeEnemy.resetForDay(this.level.entitySpawnCell);
+      this.applyDayEscalation(this.activeEnemy);
     }
     this.wakeDelayT = Engine.FIRST_SPAWN_DELAY;
     for (const t of this.traps) { t.armed = true; t.group.visible = true; }
@@ -1052,7 +1066,7 @@ export class Engine {
     this.player.trappedT = 0;
     this.player.battery = Math.max(this.player.battery, 0.5);
     this.setState("playing");
-    this.toast(`第 ${this.day} 天——你又醒来了，锁和物品都还在`);
+    this.toast(`第 ${this.day} 天——你又醒来了，锁、暂存箱和物品都还在。她比昨天更快、听得更远了`);
     this.pushHud(true);
   }
 
@@ -2378,6 +2392,180 @@ export class Engine {
       }
     }
   }
+
+  /* ---------------- v0.16 staging / decoy / escalation / quiet search ---------------- */
+  /** v0.16 day escalation: capped, announced, recomputed from base (never compounds) */
+  private applyDayEscalation(e: Enemy) {
+    const nm = this.mode.id === "nightmare";
+    const d = Math.min(4, Math.max(0, this.day - 1));
+    e.chaseMult = this.difficulty.chaseMult * (nm ? 1.08 : 1) * (1 + Math.min(0.08, 0.02 * d));
+    e.hearMult = this.difficulty.hearMult * (nm ? 1.3 : 1) * (1 + Math.min(0.2, 0.05 * d));
+    e.noticeMult = this.difficulty.noticeMult * (nm ? 1.15 : 1) * (1 + Math.min(0.12, 0.03 * d));
+    e.downedSeconds = Math.max(15, this.difficulty.downedSeconds - (nm ? 15 : 0) - 2 * d);
+  }
+  private buildStaging16() {
+    // own procedural crates hugging walls beside three exits (visual only, no blocking)
+    const spots: [string, number, number][] = [
+      ["大门", 24.5, 40.5], ["棚屋", 26.0, 55.0], ["管道", 100.0, 59.0],
+    ];
+    const wood = new THREE.MeshStandardMaterial({ color: 0x8a6f47, roughness: 0.95 });
+    const dark = new THREE.MeshStandardMaterial({ color: 0x5d4630, roughness: 0.95 });
+    for (const [label, hx, hz] of spots) {
+      const g = new THREE.Group();
+      const body = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.62, 0.9), wood);
+      body.position.y = 0.31; body.castShadow = true; g.add(body);
+      const lid = new THREE.Mesh(new THREE.BoxGeometry(0.98, 0.1, 0.98), dark);
+      lid.position.y = 0.67; lid.castShadow = true; g.add(lid);
+      for (const ry of [0.14, 0.5]) {
+        const band = new THREE.Mesh(new THREE.BoxGeometry(0.94, 0.08, 0.94), dark);
+        band.position.y = ry; g.add(band);
+      }
+      const marker = new THREE.Mesh(new THREE.OctahedronGeometry(0.11),
+        new THREE.MeshStandardMaterial({ color: 0xffd27a, emissive: 0xcc8822, emissiveIntensity: 0.9, roughness: 0.3 }));
+      marker.position.y = 1.05; marker.visible = false; g.add(marker);
+      const pos = new THREE.Vector3(hxToWorld(hx), 0, hzToWorld(hz));
+      g.position.copy(pos); this.scene.add(g);
+      this.stageCrates.push({ label, pos, stored: [], marker });
+    }
+  }
+  private nearCrate() {
+    for (const c of this.stageCrates)
+      if (Math.hypot(c.pos.x - this.player.pos.x, c.pos.z - this.player.pos.z) < 1.8) return c;
+    return null;
+  }
+  private lastHeldTool(): string | null {
+    const arr = [...this.tools];
+    return arr.length ? arr[arr.length - 1] : null;
+  }
+  private prompt16(): string | null {
+    if (this.searchChannel) {
+      const pct = Math.round((1 - this.searchChannel.t / this.searchChannel.total) * 100);
+      return `安静搜寻中 ${pct}%——保持潜行，别走远`;
+    }
+    for (const d of this.droppedTools)
+      if (Math.hypot(d.pos.x - this.player.pos.x, d.pos.z - this.player.pos.z) < 1.7)
+        return `捡回${TOOL_NAMES[d.tool]}`;
+    const c = this.nearCrate();
+    if (!c) return null;
+    const inside = c.stored.length ? c.stored.map((t) => TOOL_NAMES[t]).join("、") : "空";
+    const held = this.lastHeldTool();
+    if (held && c.stored.length < 3) return `暂存箱[${c.label}]：存入${TOOL_NAMES[held]}（箱内：${inside}）`;
+    if (c.stored.length) return `暂存箱[${c.label}]：取出${TOOL_NAMES[c.stored[c.stored.length - 1]]}（箱内：${inside}）`;
+    return `暂存箱[${c.label}]空——带工具来存，出口开锁前先分段运到`;
+  }
+  private interact16(): boolean {
+    for (let i = 0; i < this.droppedTools.length; i++) {
+      const d = this.droppedTools[i];
+      if (Math.hypot(d.pos.x - this.player.pos.x, d.pos.z - this.player.pos.z) < 1.7) {
+        this.droppedTools.splice(i, 1);
+        this.scene.remove(d.mesh);
+        this.tools.add(d.tool);
+        this.audio.pickup();
+        this.toast(`捡回${TOOL_NAMES[d.tool]}`);
+        this.pushHud(true);
+        return true;
+      }
+    }
+    const c = this.nearCrate();
+    if (!c) return false;
+    const held = this.lastHeldTool();
+    if (held && c.stored.length < 3) {
+      this.tools.delete(held);
+      c.stored.push(held);
+      c.marker.visible = true;
+      this.audio.click();
+      this.toast(`${TOOL_NAMES[held]}存进${c.label}暂存箱（${c.stored.length}/3）——空手回来按 E 取`);
+    } else if (c.stored.length) {
+      const tool = c.stored.pop()!;
+      this.tools.add(tool);
+      c.marker.visible = c.stored.length > 0;
+      this.audio.pickup();
+      this.toast(`从${c.label}暂存箱取出${TOOL_NAMES[tool]}`);
+    } else {
+      this.toast(c.stored.length >= 3 ? "暂存箱满了（3/3）" : "暂存箱空——把工具带过来存，省得来回跑");
+      this.audio.click();
+    }
+    this.pushHud(true);
+    return true;
+  }
+  /** v0.16 drop held tool as a controlled-noise decoy (sneak = gentle, quiet) */
+  private dropHeldTool() {
+    if (this.dropCd > 0 || this.hiding.active) return;
+    const tool = this.lastHeldTool();
+    if (!tool) { this.toast("手里没有工具可丢——丢工具落地声能引她来查"); return; }
+    this.dropCd = 1;
+    this.tools.delete(tool);
+    const dir = this.player.camera.getWorldDirection(this.vCamDir);
+    const pos = new THREE.Vector3(
+      this.player.pos.x + dir.x * 0.8, 0, this.player.pos.z + dir.z * 0.8);
+    const g = new THREE.Group();
+    const mat = new THREE.MeshStandardMaterial({
+      color: 0xffcc66, emissive: 0xaa7711, emissiveIntensity: 0.55, roughness: 0.4, metalness: 0.5 });
+    const bar = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.07, 0.55), mat);
+    bar.position.y = 0.06; bar.rotation.y = Math.random() * Math.PI; g.add(bar);
+    const head = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.1, 0.16), mat);
+    head.position.set(0.1, 0.07, 0.24); g.add(head);
+    g.position.copy(pos); this.scene.add(g);
+    this.droppedTools.push({ tool, pos, mesh: g });
+    const quiet = this.player.sneaking;
+    this.audio.click(); if (!quiet) this.audio.stinger(0.35);
+    this.activeEnemy?.hearNoise(pos.clone(), quiet ? 5 : 18, "decoy");
+    this.toast(quiet
+      ? `轻轻放下${TOOL_NAMES[tool]}——几乎没声，走近按 E 捡回`
+      : `${TOOL_NAMES[tool]}咣当落地——她会来查这里，快躲开，之后按 E 捡回`);
+    if (!quiet && this.settings.subtitles) this.showSubtitle("工具落地的咣当声");
+    this.pushHud(true);
+  }
+  private haveTool(t: string): boolean {
+    return this.tools.has(t) || this.stageCrates.some((c) => c.stored.includes(t));
+  }
+  /** v0.16 route checklist for HUD pack line (staged counts as ready) */
+  private routeChecklist(): string {
+    const mark = (t: string) => (this.haveTool(t) ? "✓" : "○");
+    const totalLocks = this.mode.id === "extra" || this.mode.id === "nightmare" ? 4 : 3;
+    const sig = this.signalT >= 0 ? `发送${Math.ceil(this.signalT)}秒` : this.signalBattery ? "✓电池" : "○电池";
+    return ` · 🧭大门锁${totalLocks - this.items.locksLeft.length}/${totalLocks}` +
+      ` 管道${mark("crowbar")}撬${mark("brass-key")}钥` +
+      ` 棚屋${mark("bolt-cutters")}钳 修车${this.carInstalled.size}/3 信号${sig}`;
+  }
+  private stagingLine(): string {
+    const short: Record<string, string> = {
+      "brass-key": "钥匙", "bolt-cutters": "断线钳", crowbar: "撬棍", screwdriver: "螺丝刀",
+      gasoline: "汽油", "spark-plug": "火花塞", "car-key": "车钥匙",
+    };
+    return " · 📦" + this.stageCrates.map((c) =>
+      `${c.label}:${c.stored.length ? c.stored.map((t) => short[t] ?? t).join("+") : "—"}`).join(" ");
+  }
+  private lootDrawer(drawer: { pos: THREE.Vector3; loot: string; searched: boolean; mesh: THREE.Mesh }, quiet: boolean) {
+    drawer.searched = true;
+    drawer.mesh.position.y = 0.3;
+    this.audio.creak("wardrobe");
+    if (!quiet) this.activeEnemy?.hearNoise(this.player.pos, 7);
+    const pre = quiet ? "安静搜到：" : "";
+    if (drawer.loot === "battery") { this.player.battery = 1; this.toast(`${pre}抽屉里有电池——手电回满`); }
+    else if (drawer.loot === "ammo") { const r = Math.random(); if (r < 0.55) { this.weapons.addAmmo(AMMO_PER_BOX); this.toast(`${pre}抽屉里有子弹`); } else if (r < 0.8) { this.weapons.addPool("darts", 1); this.toast(`${pre}抽屉里有麻醉镖`); } else { this.weapons.addPool("shells", 1); this.toast(`${pre}抽屉里有霰弹`); } }
+    else { this.notesFound++; this.toast(`${pre}抽屉里有纸条：「楼梯响的时候，她在换层。」`); }
+    this.pushHud(true);
+  }
+  private update16(dt: number) {
+    this.dropCd = Math.max(0, this.dropCd - dt);
+    for (const c of this.stageCrates)
+      if (c.marker.visible) c.marker.rotation.y += dt * 2.4;
+    const ch = this.searchChannel;
+    if (!ch) return;
+    const near = Math.hypot(ch.drawer.pos.x - this.player.pos.x, ch.drawer.pos.z - this.player.pos.z) < 2.3;
+    if (!this.player.sneaking || !near || this.hiding.active) {
+      this.searchChannel = null;
+      this.toast("安静搜寻中断——保持潜行、别走远才能无声搜");
+      this.pushHud(true);
+      return;
+    }
+    ch.t -= dt;
+    if (ch.t <= 0) {
+      this.searchChannel = null;
+      this.lootDrawer(ch.drawer, true);
+    }
+  }
   private portalInReach(): { label: string; to: { x: number; z: number }; lockedTool?: string } | null {
     for (const p of PORTALS) {
       const ends: [{ x: number; z: number }, { x: number; z: number }][] = [
@@ -2452,6 +2640,7 @@ export class Engine {
       return;
     }
     const camDir = this.player.camera.getWorldDirection(this.vCamDir);
+    if (this.interact16()) return;
     if (this.interact15()) return;
     if (this.interact06()) return;
     // v0.3 story note first (small target), then doors, then items/hiding.
@@ -2490,14 +2679,16 @@ export class Engine {
     }
     const drawer = this.drawerInReach();
     if (drawer) {
-      drawer.searched = true;
-      drawer.mesh.position.y = 0.3;
-      this.audio.creak("wardrobe");
-      this.activeEnemy?.hearNoise(this.player.pos, 7);
-      if (drawer.loot === "battery") { this.player.battery = 1; this.toast("抽屉里有电池——手电回满"); }
-      else if (drawer.loot === "ammo") { const r = Math.random(); if (r < 0.55) { this.weapons.addAmmo(AMMO_PER_BOX); this.toast("抽屉里有子弹"); } else if (r < 0.8) { this.weapons.addPool("darts", 1); this.toast("抽屉里有麻醉镖"); } else { this.weapons.addPool("shells", 1); this.toast("抽屉里有霰弹"); } }
-      else { this.notesFound++; this.toast("抽屉里有纸条：「楼梯响的时候，她在换层。」"); }
-      this.pushHud(true);
+      // v0.16 quiet search: sneaking = slow silent channel; standing = instant but loud
+      if (this.player.sneaking) {
+        if (!this.searchChannel) {
+          this.searchChannel = { drawer, t: 2.2, total: 2.2 };
+          this.toast("安静搜寻中——保持潜行别走远，2 秒无声搜完");
+          this.pushHud(true);
+        }
+      } else {
+        this.lootDrawer(drawer, false);
+      }
       return;
     }
     const hit = this.items.findInteractable(this.player.camera.position, camDir);
@@ -2583,6 +2774,22 @@ export class Engine {
     this.player.eyeOverride = spot.eyeY;
     this.weapons.setVisible(false);
     this.audio.creak(spot.def.kind);
+    // v0.16 repeat-hiding suspicion: reusing the same spot invites a check
+    const uses = (this.hideUseCount.get(index) ?? 0) + 1;
+    this.hideUseCount.set(index, uses);
+    if (uses >= 2) {
+      const chance = Math.min(0.75, 0.25 + 0.15 * (uses - 2));
+      const e = this.activeEnemy;
+      if (e && !e.downed && e.state !== "dormant" && e.state !== "chase" &&
+          e.seenAgo >= CAUGHT_WINDOW && e.pos.distanceTo(this.player.pos) < 26 &&
+          Math.random() < chance) {
+        e.inspectHidingSpot(spot);
+        this.toast(`这个藏身处你用过 ${uses} 次了——她想起来了，脚步朝这边来，快换地方！`);
+        if (this.settings.subtitles) this.showSubtitle("她朝这个藏身处走来");
+      } else {
+        this.toast(`这个藏身处你用过 ${uses} 次——她越来越容易想起，换着躲`);
+      }
+    }
     this.pushHud(true);
   }
 
@@ -2784,6 +2991,7 @@ export class Engine {
       this.updateTrapsCreaksStone(dt);
       this.updateSewer(dt);
       this.updateMechanisms15(dt);
+      this.update16(dt);
       // v0.4 broken attic floor: fall to foyer, loud
       this.brokenFloorCd = Math.max(0, this.brokenFloorCd - dt);
       if (this.brokenFloorCd <= 0 && !this.hiding.active) {
@@ -2884,12 +3092,13 @@ export class Engine {
       const door = this.level.doorInReach(this.player.camera.position, camDir);
       const escP = this.escapeInReach();
       const portalP = this.portalInReach();
-      if (this.prompt15()) prompt = this.prompt15();
+      if (this.prompt16()) prompt = this.prompt16();
+      else if (this.prompt15()) prompt = this.prompt15();
       else if (this.carPrompt()) prompt = this.carPrompt();
       else if (escP) prompt = escP.ok ? escP.label : escP.need;
       else if (this.prompt06()) prompt = this.prompt06();
       else if (portalP) prompt = portalP.label;
-      else if (this.drawerInReach()) prompt = "搜抽屉";
+      else if (this.drawerInReach()) prompt = this.player.sneaking ? "安静搜抽屉（慢但无声）" : "搜抽屉（有声·潜行可安静搜）";
       else if (this.noteInReach(camDir)) prompt = "看纸条";
       else if (door && (!hit || hit.type !== "door")) prompt = door.open ? "关门" : "开门";
       else prompt = hit ? hit.label : null;
@@ -3228,6 +3437,9 @@ export class Engine {
         (this.signalBattery ? " · 🔋信号电池" : "") +
         (this.signalT >= 0 ? ` · 📡信号${Math.ceil(this.signalT)}秒` : "") +
         this.compassHint() +
+        this.stagingLine() + this.routeChecklist() +
+        (this.day > 1 ? ` · 📈第${this.day}天她更快听更远` : "") +
+        (this.droppedTools.length ? ` · 🧲地上:${this.droppedTools.map((d) => TOOL_NAMES[d.tool]).join("、")}` : "") +
         (this.inGrass ? " · 🌿草丛隐蔽" : "") +
         (this.player.injured ? " · ⚠腿受伤" : "") +
         [...this.tools].filter((t) => this.durability[t] !== undefined)

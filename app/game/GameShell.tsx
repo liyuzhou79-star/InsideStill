@@ -60,7 +60,7 @@ function loadSound(): SoundSettings {
   return DEFAULT_SOUND;
 }
 
-export const APP_VERSION = "0.15-test";
+export const APP_VERSION = "0.16-test";
 const SAVE_KEYS_PREFIX = "laowu-";
 function collectSave(): string {
   const data: Record<string, string> = {};
@@ -97,6 +97,7 @@ const TUTORIAL_STEPS: [string, string][] = [
   ["开锁与工具", "一次只能拿一件工具。武器只能放倒她一阵子，她会爬起来——趁她倒地赶紧搜。"],
   ["被抓不结束", "被抓就过一天，醒来继续，已开的锁保留。第五天被抓才是真失败。戴耳机，听她的哼唱方位。"],
   ["机关与求救", "她进桑拿房时在门外加热能热晕她；门厅铃铛能引她来；花瓶别碰倒。秘密区找信号电池，带去阁楼信号灯守 20 秒也能获救。"],
+  ["暂存与诱饵", "大门、棚屋、管道出口旁有暂存箱：工具先分段运到存好，空手按互动取出。丢工具按钮（键盘 X）把工具咣当丢地上引她来查，潜行时是轻放无声。潜行搜抽屉慢但无声；同一躲藏点别反复用，她会想起；越往后几天她越快、听得越远，放倒她也越来越短。"],
 ];
 
 /** banner subtitle per objective phase (objective text before the dash) */
@@ -1257,7 +1258,13 @@ function TouchControls({
             {prompt.replace("[E] ", "")}
           </button>
         )}
-        <div className="flex gap-3">
+        <div className="flex flex-wrap justify-end gap-3">
+          <button
+            className="font-elite rounded border border-amber-100/30 bg-black/30 px-4 py-3 text-[11px] tracking-[0.2em] text-amber-100/70"
+            onPointerDown={() => engineRef.current?.touchDrop()}
+          >
+            丢工具
+          </button>
           <button
             className="font-elite rounded border border-amber-100/30 bg-black/30 px-4 py-3 text-[11px] tracking-[0.2em] text-amber-100/70"
             onPointerDown={() => engineRef.current?.touchThrow()}
