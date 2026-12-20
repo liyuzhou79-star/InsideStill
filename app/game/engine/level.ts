@@ -14,6 +14,7 @@ import {
   hzToWorld,
   ITEM_SPAWNS,
   PLAYER_SPAWN,
+  PORTALS,
   ROOMS,
 } from "./house";
 import {
@@ -30,6 +31,21 @@ import {
 export const CELL = 1; // meters per grid cell — the house is hand-planned at 1m
 export const WALL_H = 2.9; // ceiling height
 export const WALL_HALF = 0.12; // partition walls are 24cm thick
+
+/** v0.6 true verticality: foyer mezzanine heightfield (house-local coords).
+ * Platform along foyer east wall (hx 31.3..34, hz 24..34) at 2.62m,
+ * stair ramp descending south (hz 34..40.5). Everywhere else 0.
+ * Actors carry an elevated state so walking UNDER the platform stays 0. */
+export const MEZZ_H = 2.62;
+export function groundHeightHouse(hx: number, hz: number): number {
+  if (hx < 31.3 || hx >= 34) return 0;
+  if (hz >= 24 && hz < 34) return MEZZ_H;
+  if (hz >= 34 && hz < 40.5) return MEZZ_H * (40.5 - hz) / 6.5;
+  return 0;
+}
+export function groundHeightWorld(wx: number, wz: number): number {
+  return groundHeightHouse(wx - HOUSE_OX + GRID / 2, wz - HOUSE_OZ + GRID / 2);
+}
 
 export const OPEN = 0;
 export const SOLID = 1; // out-of-bounds / outside the house footprint
@@ -216,11 +232,45 @@ export class Level {
       if (dz === 1 && this.closedDoorEdges.has(`H:${x},${z + 1}`)) return false;
       if (dz === -1 && this.closedDoorEdges.has(`H:${x},${z}`)) return false;
     }
+    // v0.6: mezzanine edge is railed — height jumps >0.65m are not walkable
+    // (pathfinding must route via the stair ramp; under-platform stays free
+    // because cell height is sampled at cell centres of the platform strip)
+    const hA = groundHeightHouse(x - HOUSE_OX + 0.5, z - HOUSE_OZ + 0.5);
+    const hB = groundHeightHouse(nx - HOUSE_OX + 0.5, nz - HOUSE_OZ + 0.5);
+    if (Math.abs(hB - hA) > 0.65) return false;
     if (dx === 1) return !this.hasWallV(x + 1, z);
     if (dx === -1) return !this.hasWallV(x, z);
     if (dz === 1) return !this.hasWallH(x, z + 1);
     if (dz === -1) return !this.hasWallH(x, z);
     return true;
+  }
+
+  /** v0.4 floor zone of a grid cell ("ground" default) */
+  zoneOfCell(x: number, z: number): string {
+    if (x < 0 || z < 0 || x >= this.size || z >= this.size) return "ground";
+    const ri = this.roomOf[z * this.size + x];
+    return ri >= 0 ? (ROOMS[ri].zone ?? "ground") : "ground";
+  }
+  roomNameAtWorld(px: number, pz: number): string {
+    const c = this.cellOf(px, pz);
+    if (c.x < 0 || c.z < 0 || c.x >= this.size || c.z >= this.size) return "";
+    const ri = this.roomOf[c.z * this.size + c.x];
+    return ri >= 0 ? ROOMS[ri].name : "";
+  }
+  zoneOfWorld(px: number, pz: number): string {
+    const c = this.cellOf(px, pz);
+    return this.zoneOfCell(c.x, c.z);
+  }
+  /** portal partner cell if (x,z) is a portal cell usable by enemy */
+  portalPartner(x: number, z: number, enemy: boolean): { x: number; z: number } | null {
+    for (const p of PORTALS) {
+      if (enemy && p.enemyUsable === false) continue;
+      const ax = p.a.x + HOUSE_OX, az = p.a.z + HOUSE_OZ;
+      const bx = p.b.x + HOUSE_OX, bz = p.b.z + HOUSE_OZ;
+      if (x === ax && z === az) return { x: bx, z: bz };
+      if (!p.oneWay && x === bx && z === bz) return { x: ax, z: az };
+    }
+    return null;
   }
 
   worldX(cx: number): number {
@@ -369,6 +419,14 @@ export class Level {
           queue.push(ni);
         }
       }
+      const pp = this.portalPartner(cx, cz, false);
+      if (pp) {
+        const ni = pp.z * S + pp.x;
+        if (this.distFromSpawn[ni] === -1) {
+          this.distFromSpawn[ni] = this.distFromSpawn[cur] + 6;
+          queue.push(ni);
+        }
+      }
     }
     // Every room must be reachable — a broken doorway edit should fail loudly.
     for (let z = 0; z < S; z++) {
@@ -458,6 +516,16 @@ export class Level {
 
   /* ----------------------------- meshes ----------------------------- */
 
+  /** v0.6: foyer walls rise two stories so the mezzanine overlook is real */
+  private wallHeightAt(ax: number, az: number, bx: number, bz: number): number {
+    for (const [cx, cz] of [[ax, az], [bx, bz]] as const) {
+      if (cx < 0 || cz < 0 || cx >= this.size || cz >= this.size) continue;
+      const ri = this.roomOf[cz * this.size + cx];
+      if (ri >= 0 && ROOMS[ri].id === "foyer") return WALL_H * 2;
+    }
+    return WALL_H;
+  }
+
   build(scene: THREE.Scene) {
     const seed = this.seed;
 
@@ -533,15 +601,18 @@ export class Level {
       this.group.add(mesh);
     }
 
-    // Ceiling: one plaster slab over the whole house footprint.
+    // Ceiling: one plaster quad per room (v0.4 floors are separate zones).
     const ceils = new GeoBuilder();
-    const cx0 = hxToWorld(0), cx1 = hxToWorld(60);
-    const cz0 = hzToWorld(0), cz1 = hzToWorld(44);
-    ceils.quad(
-      [cx0, WALL_H, cz0], [cx1, WALL_H, cz0], [cx1, WALL_H, cz1], [cx0, WALL_H, cz1],
-      [0, -1, 0],
-      [[cx0 / 2.4, cz0 / 2.4], [cx1 / 2.4, cz0 / 2.4], [cx1 / 2.4, cz1 / 2.4], [cx0 / 2.4, cz1 / 2.4]],
-    );
+    for (const room of ROOMS) {
+      const cx0 = hxToWorld(room.rect.x0), cx1 = hxToWorld(room.rect.x1 + 1);
+      const cz0 = hzToWorld(room.rect.z0), cz1 = hzToWorld(room.rect.z1 + 1);
+      const ceilH = room.id === "foyer" ? WALL_H * 2 : WALL_H; // v0.6 two-story foyer
+      ceils.quad(
+        [cx0, ceilH, cz0], [cx1, ceilH, cz0], [cx1, ceilH, cz1], [cx0, ceilH, cz1],
+        [0, -1, 0],
+        [[cx0 / 2.4, cz0 / 2.4], [cx1 / 2.4, cz0 / 2.4], [cx1 / 2.4, cz1 / 2.4], [cx0 / 2.4, cz1 / 2.4]],
+      );
+    }
     const ceilMesh = new THREE.Mesh(ceils.build(), ceilMat);
     ceilMesh.receiveShadow = true;
     this.group.add(ceilMesh);
@@ -562,32 +633,33 @@ export class Level {
       for (let z = 0; z < this.size; z++) {
         if (!this.hasWallV(x, z)) continue;
         const walls = wallBuilder(this.wallOwnerV[this.vIdx(x, z)]);
+        const wh = this.wallHeightAt(x - 1, z, x, z);
         const wx = this.worldX(x) - CELL / 2; // edge plane
         const z0 = this.worldZ(z) - CELL / 2 - T;
         const z1 = this.worldZ(z) + CELL / 2 + T;
         const x0 = wx - T, x1 = wx + T;
         // west face (-X), east face (+X)
         walls.quad(
-          [x0, 0, z0], [x0, 0, z1], [x0, WALL_H, z1], [x0, WALL_H, z0],
+          [x0, 0, z0], [x0, 0, z1], [x0, wh, z1], [x0, wh, z0],
           [-1, 0, 0],
           [[z0 / 4, 0], [z1 / 4, 0], [z1 / 4, 1], [z0 / 4, 1]],
         );
         walls.quad(
-          [x1, 0, z1], [x1, 0, z0], [x1, WALL_H, z0], [x1, WALL_H, z1],
+          [x1, 0, z1], [x1, 0, z0], [x1, wh, z0], [x1, wh, z1],
           [1, 0, 0],
           [[z1 / 4, 0], [z0 / 4, 0], [z0 / 4, 1], [z1 / 4, 1]],
         );
         // end caps (only where no collinear continuation — doorway jambs)
         if (!this.hasWallV(x, z - 1)) {
           walls.quad(
-            [x1, 0, z0], [x0, 0, z0], [x0, WALL_H, z0], [x1, WALL_H, z0],
+            [x1, 0, z0], [x0, 0, z0], [x0, wh, z0], [x1, wh, z0],
             [0, 0, -1],
             [[x1 / 4, 0], [x0 / 4, 0], [x0 / 4, 1], [x1 / 4, 1]],
           );
         }
         if (!this.hasWallV(x, z + 1)) {
           walls.quad(
-            [x0, 0, z1], [x1, 0, z1], [x1, WALL_H, z1], [x0, WALL_H, z1],
+            [x0, 0, z1], [x1, 0, z1], [x1, wh, z1], [x0, wh, z1],
             [0, 0, 1],
             [[x0 / 4, 0], [x1 / 4, 0], [x1 / 4, 1], [x0 / 4, 1]],
           );
@@ -599,30 +671,31 @@ export class Level {
       for (let x = 0; x < this.size; x++) {
         if (!this.hasWallH(x, z)) continue;
         const walls = wallBuilder(this.wallOwnerH[this.hIdx(x, z)]);
+        const wh = this.wallHeightAt(x, z - 1, x, z);
         const wz = this.worldZ(z) - CELL / 2;
         const x0 = this.worldX(x) - CELL / 2 - T;
         const x1 = this.worldX(x) + CELL / 2 + T;
         const z0 = wz - T, z1 = wz + T;
         walls.quad(
-          [x1, 0, z0], [x0, 0, z0], [x0, WALL_H, z0], [x1, WALL_H, z0],
+          [x1, 0, z0], [x0, 0, z0], [x0, wh, z0], [x1, wh, z0],
           [0, 0, -1],
           [[x1 / 4, 0], [x0 / 4, 0], [x0 / 4, 1], [x1 / 4, 1]],
         );
         walls.quad(
-          [x0, 0, z1], [x1, 0, z1], [x1, WALL_H, z1], [x0, WALL_H, z1],
+          [x0, 0, z1], [x1, 0, z1], [x1, wh, z1], [x0, wh, z1],
           [0, 0, 1],
           [[x0 / 4, 0], [x1 / 4, 0], [x1 / 4, 1], [x0 / 4, 1]],
         );
         if (!this.hasWallH(x - 1, z)) {
           walls.quad(
-            [x0, 0, z0], [x0, 0, z1], [x0, WALL_H, z1], [x0, WALL_H, z0],
+            [x0, 0, z0], [x0, 0, z1], [x0, wh, z1], [x0, wh, z0],
             [-1, 0, 0],
             [[z0 / 4, 0], [z1 / 4, 0], [z1 / 4, 1], [z0 / 4, 1]],
           );
         }
         if (!this.hasWallH(x + 1, z)) {
           walls.quad(
-            [x1, 0, z1], [x1, 0, z0], [x1, WALL_H, z0], [x1, WALL_H, z1],
+            [x1, 0, z1], [x1, 0, z0], [x1, wh, z0], [x1, wh, z1],
             [1, 0, 0],
             [[z1 / 4, 0], [z0 / 4, 0], [z0 / 4, 1], [z1 / 4, 1]],
           );
@@ -983,6 +1056,11 @@ export class Level {
           dist[ni] = dist[cur] + 1;
           queue.push(ni);
         }
+      }
+      const pp = this.portalPartner(cx, cz, true);
+      if (pp) {
+        const ni = pp.z * S + pp.x;
+        if (dist[ni] === -1) { dist[ni] = dist[cur] + 6; queue.push(ni); }
       }
     }
     const far = queue.filter((i) => dist[i] >= minDist);

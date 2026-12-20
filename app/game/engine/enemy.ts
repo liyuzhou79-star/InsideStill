@@ -1,8 +1,8 @@
 import * as THREE from "three";
-import { Level } from "./level";
+import { Level, groundHeightWorld } from "./level";
 import { GltfInstance } from "./gltf";
 import { mulberry32, Rand, randRange } from "./rng";
-import { ROOMS } from "./house";
+import { HOUSE_OX, HOUSE_OZ, PORTALS, ROOMS } from "./house";
 import { CHECK_STANDOFF, HideSpotState } from "./hiding";
 
 export type EnemyState = "dormant" | "roam" | "stalk" | "chase" | "search";
@@ -155,6 +155,12 @@ export class Enemy {
   private vHead = new THREE.Vector3();
   private path: { x: number; z: number }[] = [];
   private repathTimer = 0;
+  /** v0.4 cross-floor: portal cell she is heading to + partner to emerge at */
+  private portalHop: { at: { x: number; z: number }; to: { x: number; z: number } } | null = null;
+  /** v0.6 on foyer mezzanine/stair ramp (vs walking under it) */
+  private elevated = false;
+  private prevPos = new THREE.Vector3();
+  onStairs: (() => void) | null = null;
   private waypoint: { x: number; z: number } | null = null;
   private lastKnownPlayer = new THREE.Vector3();
   /** seconds since the player was last visible — starts "never" */
@@ -305,7 +311,10 @@ export class Enemy {
   hearNoise(pos: THREE.Vector3, radius: number) {
     if (this.deaf) return;
     if (this.dying || this.dead || this.downedT > 0 || this.state === "dormant") return;
-    if (this.pos.distanceTo(pos) > radius * this.hearMult) return;
+    // v0.4: cross-floor noise is muffled — only loud sounds carry between floors
+    const sameZone = this.level.zoneOfWorld(this.pos.x, this.pos.z) === this.level.zoneOfWorld(pos.x, pos.z);
+    const effDist = sameZone ? this.pos.distanceTo(pos) : 14;
+    if (effDist > radius * this.hearMult) return;
     this.lastKnownPlayer.copy(pos);
     if (this.state === "roam" || this.state === "search") {
       this.waypoint = null; // repath straight at the noise
@@ -423,6 +432,7 @@ export class Enemy {
   private hasLOS(target: THREE.Vector3): boolean {
     const a = this.level.cellOf(this.pos.x, this.pos.z);
     const b = this.level.cellOf(target.x, target.z);
+    if (this.level.zoneOfCell(a.x, a.z) !== this.level.zoneOfCell(b.x, b.z)) return false;
     return this.level.lineOfSight(a.x, a.z, b.x, b.z);
   }
 
@@ -599,6 +609,20 @@ export class Enemy {
             ? SEARCH_SPEED * m.search
             : ROAM_SPEED * m.roam) * this.cheatSpeedMult;
 
+    // v0.4: reached the stairs — emerge on the other floor
+    if (this.portalHop) {
+      const wx = this.level.worldX(this.portalHop.at.x);
+      const wz = this.level.worldZ(this.portalHop.at.z);
+      if (Math.hypot(wx - this.pos.x, wz - this.pos.z) < 0.9) {
+        const to = this.portalHop.to;
+        this.portalHop = null;
+        this.vTeleportFrom.copy(this.pos);
+        this.teleportToCell(to.x, to.z);
+        this.onTeleport?.(this.vTeleportFrom, this.pos);
+        this.onStairs?.();
+        this.repathTimer = 0;
+      }
+    }
     this.repathTimer -= dt;
     if (this.repathTimer <= 0 && !this.frozen && this.attackT <= 0 && this.hitT <= 0) {
       this.repathTimer = this.state === "chase" ? 0.35 : 0.8;
@@ -762,8 +786,63 @@ export class Enemy {
       target = this.waypoint;
     }
 
+    // v0.4 cross-floor: head for the stair portal that leads toward target zone
+    const fromZone = this.level.zoneOfCell(from.x, from.z);
+    const toZone = this.level.zoneOfCell(target.x, target.z);
+    this.portalHop = null;
+    if (fromZone !== toZone) {
+      const hop = this.nextPortalHop(from, fromZone, toZone);
+      if (hop) {
+        this.portalHop = hop;
+        target = hop.at;
+      }
+    }
     const path = this.aStar(from, target);
     if (path) this.path = path;
+  }
+
+  /** BFS over floor zones via enemy-usable portals; return first portal to take. */
+  private nextPortalHop(from: { x: number; z: number }, fromZone: string, toZone: string) {
+    type Edge = { at: { x: number; z: number }; to: { x: number; z: number }; toZone: string };
+    const edges: Edge[] = [];
+    for (const p of PORTALS) {
+      if (p.enemyUsable === false) continue;
+      const a = { x: p.a.x + HOUSE_OX, z: p.a.z + HOUSE_OZ };
+      const b = { x: p.b.x + HOUSE_OX, z: p.b.z + HOUSE_OZ };
+      edges.push({ at: a, to: b, toZone: this.level.zoneOfCell(b.x, b.z) });
+      if (!p.oneWay) edges.push({ at: b, to: a, toZone: this.level.zoneOfCell(a.x, a.z) });
+    }
+    // BFS zone graph, remember first edge from fromZone on the route
+    const prev = new Map<string, { via: Edge; from: string }>();
+    const seen = new Set([fromZone]);
+    const queue = [fromZone];
+    while (queue.length) {
+      const z = queue.shift()!;
+      if (z === toZone) break;
+      for (const e of edges) {
+        if (this.level.zoneOfCell(e.at.x, e.at.z) !== z) continue;
+        if (seen.has(e.toZone)) continue;
+        seen.add(e.toZone);
+        prev.set(e.toZone, { via: e, from: z });
+        queue.push(e.toZone);
+      }
+    }
+    if (!prev.has(toZone)) return null;
+    let cur = toZone;
+    let first = prev.get(cur)!;
+    while (first.from !== fromZone) {
+      cur = first.from;
+      first = prev.get(cur)!;
+    }
+    // among portals from fromZone to that next zone, pick nearest to her
+    const nextZone = first.via.toZone;
+    const cands = edges.filter(
+      (e) => this.level.zoneOfCell(e.at.x, e.at.z) === fromZone && e.toZone === nextZone,
+    );
+    cands.sort((a, b) =>
+      Math.hypot(a.at.x - from.x, a.at.z - from.z) - Math.hypot(b.at.x - from.x, b.at.z - from.z));
+    const pick = cands[0] ?? first.via;
+    return { at: pick.at, to: pick.to };
   }
 
   private aStar(
@@ -899,6 +978,16 @@ export class Enemy {
   }
 
   private animate(dt: number, speed: number) {
+    // v0.6 mezzanine heightfield (same rules as player)
+    const hHere = groundHeightWorld(this.pos.x, this.pos.z);
+    const hPrev = groundHeightWorld(this.prevPos.x, this.prevPos.z);
+    if (!this.elevated && hHere > 0.12 && hHere < 1.2 && hPrev <= 0.12) this.elevated = true;
+    if (this.elevated) {
+      const target = hHere;
+      this.pos.y += (target - this.pos.y) * Math.min(1, dt * 10);
+      if (target <= 0.02 && this.pos.y < 0.05) { this.pos.y = 0; this.elevated = false; }
+    } else this.pos.y = 0;
+    this.prevPos.copy(this.pos);
     this.root.position.copy(this.pos);
     this.root.rotation.y = this.heading;
 

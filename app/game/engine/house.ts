@@ -32,16 +32,16 @@
  *   z=44 └──────────────┴──────front door┴────────────────┘
  */
 
-export const GRID = 64; // cells per side (1 m cells)
+export const GRID = 190; // v0.4: floors are zones in one big grid, linked by stair portals
 export const HOUSE_OX = 2; // footprint offset inside the grid (cells)
 export const HOUSE_OZ = 10;
 
 /** House-local continuous meters -> world meters (matches Level.worldX/Z). */
 export function hxToWorld(hx: number): number {
-  return hx - 30;
+  return hx + HOUSE_OX - GRID / 2;
 }
 export function hzToWorld(hz: number): number {
-  return hz - 22;
+  return hz + HOUSE_OZ - GRID / 2;
 }
 
 export type FloorMatId = "wood" | "tile" | "concrete";
@@ -70,6 +70,8 @@ export interface RoomDef {
   rect: { x0: number; z0: number; x1: number; z1: number };
   floor: FloorMatId;
   wall: WallMatId;
+  /** v0.4 floor zone: ground/upper/attic/basement/secret/backyard */
+  zone?: string;
   lamps: Lamp[];
 }
 
@@ -144,6 +146,38 @@ export const ROOMS: RoomDef[] = [
   { id: "bedroom3", name: "客房", rect: { x0: 40, z0: 22, x1: 49, z1: 43 }, floor: "wood", wall: "wp-sage", lamps: [{ x: 44.5, z: 27, state: "on" }, { x: 44.5, z: 38, state: "flicker" }] },
   { id: "nursery", name: "婴儿房", rect: { x0: 50, z0: 22, x1: 59, z1: 32 }, floor: "wood", wall: "wp-rose", lamps: [{ x: 54.5, z: 27, state: "off" }] },
   { id: "closet", name: "储藏阁", rect: { x0: 50, z0: 33, x1: 59, z1: 43 }, floor: "concrete", wall: "plaster", lamps: [{ x: 54.5, z: 38, state: "off" }] },
+  // ---- v0.4 upper floor (zone offset x+70) ----
+  { id: "start-bedroom", name: "起始卧室", zone: "upper", rect: { x0: 70, z0: 0, x1: 81, z1: 11 }, floor: "wood", wall: "wp-cream", lamps: [{ x: 75, z: 5, state: "on" }] },
+  { id: "upper-bathroom", name: "上层浴室", zone: "upper", rect: { x0: 82, z0: 0, x1: 89, z1: 11 }, floor: "tile", wall: "tile", lamps: [{ x: 85, z: 5, state: "flicker" }] },
+  { id: "upper-bedroom-a", name: "卧室甲", zone: "upper", rect: { x0: 90, z0: 0, x1: 99, z1: 11 }, floor: "wood", wall: "wp-blue", lamps: [{ x: 94, z: 5, state: "off" }] },
+  { id: "walkin-closet", name: "步入式衣柜", zone: "upper", rect: { x0: 100, z0: 0, x1: 109, z1: 7 }, floor: "wood", wall: "wp-rose", lamps: [{ x: 104, z: 3, state: "off" }] },
+  { id: "bookshelf-room", name: "书架间", zone: "upper", rect: { x0: 100, z0: 8, x1: 109, z1: 15 }, floor: "wood", wall: "wp-green", lamps: [{ x: 104, z: 11, state: "flicker" }] },
+  { id: "upper-landing", name: "上层走廊", zone: "upper", rect: { x0: 70, z0: 12, x1: 99, z1: 15 }, floor: "wood", wall: "wp-cream", lamps: [{ x: 80, z: 13, state: "on" }, { x: 94, z: 13, state: "off" }] },
+  { id: "upper-bedroom-b", name: "卧室乙", zone: "upper", rect: { x0: 70, z0: 16, x1: 83, z1: 27 }, floor: "wood", wall: "wp-sage", lamps: [{ x: 76, z: 21, state: "on" }] },
+  { id: "upper-study", name: "上层书房", zone: "upper", rect: { x0: 84, z0: 16, x1: 95, z1: 27 }, floor: "wood", wall: "wp-green", lamps: [{ x: 89, z: 21, state: "off" }] },
+  { id: "upper-storage", name: "上层储藏", zone: "upper", rect: { x0: 96, z0: 16, x1: 109, z1: 27 }, floor: "concrete", wall: "plaster", lamps: [{ x: 102, z: 21, state: "off" }] },
+  // ---- v0.4 attic (x+120) ----
+  { id: "attic-mannequin", name: "阁楼模特间", zone: "attic", rect: { x0: 120, z0: 0, x1: 135, z1: 11 }, floor: "wood", wall: "plaster", lamps: [{ x: 127, z: 5, state: "flicker" }] },
+  { id: "attic-nursery", name: "阁楼婴儿房", zone: "attic", rect: { x0: 136, z0: 0, x1: 151, z1: 11 }, floor: "wood", wall: "wp-rose", lamps: [{ x: 143, z: 5, state: "off" }] },
+  { id: "attic-jail", name: "阁楼牢房", zone: "attic", rect: { x0: 120, z0: 12, x1: 133, z1: 23 }, floor: "concrete", wall: "concrete", lamps: [{ x: 126, z: 17, state: "off" }] },
+  { id: "attic-special", name: "阁楼特殊间", zone: "attic", rect: { x0: 134, z0: 12, x1: 143, z1: 23 }, floor: "wood", wall: "wp-blue", lamps: [{ x: 138, z: 17, state: "on" }] },
+  { id: "attic-hall", name: "阁楼走廊", zone: "attic", rect: { x0: 144, z0: 12, x1: 151, z1: 23 }, floor: "wood", wall: "plaster", lamps: [{ x: 147, z: 17, state: "flicker" }] },
+  // ---- v0.4 basement (x+70,z+36) ----
+  { id: "basement-dirt", name: "地下土房", zone: "basement", rect: { x0: 70, z0: 36, x1: 81, z1: 47 }, floor: "concrete", wall: "concrete", lamps: [{ x: 75, z: 41, state: "flicker" }] },
+  { id: "basement-garage", name: "地下车库", zone: "basement", rect: { x0: 82, z0: 36, x1: 95, z1: 51 }, floor: "concrete", wall: "concrete", lamps: [{ x: 88, z: 43, state: "on" }] },
+  { id: "basement-sauna", name: "桑拿房", zone: "basement", rect: { x0: 96, z0: 36, x1: 109, z1: 47 }, floor: "tile", wall: "tile", lamps: [{ x: 102, z: 41, state: "off" }] },
+  { id: "basement-hall", name: "地下走廊", zone: "basement", rect: { x0: 70, z0: 48, x1: 81, z1: 63 }, floor: "concrete", wall: "plaster", lamps: [{ x: 75, z: 55, state: "on" }] },
+  { id: "basement-tunnel", name: "地下隧道", zone: "basement", rect: { x0: 82, z0: 52, x1: 95, z1: 63 }, floor: "concrete", wall: "concrete", lamps: [{ x: 88, z: 57, state: "off" }] },
+  { id: "basement-cellar", name: "地窖管道间", zone: "basement", rect: { x0: 96, z0: 48, x1: 109, z1: 63 }, floor: "concrete", wall: "concrete", lamps: [{ x: 102, z: 55, state: "flicker" }] },
+  // ---- v0.4 secret area (x+120,z+36) ----
+  { id: "secret-top", name: "秘密区上层", zone: "secret", rect: { x0: 120, z0: 36, x1: 143, z1: 45 }, floor: "wood", wall: "plaster", lamps: [{ x: 131, z: 40, state: "flicker" }] },
+  { id: "secret-mid", name: "秘密区中层", zone: "secret", rect: { x0: 120, z0: 46, x1: 131, z1: 59 }, floor: "wood", wall: "wp-green", lamps: [{ x: 125, z: 52, state: "off" }] },
+  { id: "secret-closet", name: "隐藏柜间", zone: "secret", rect: { x0: 132, z0: 46, x1: 143, z1: 52 }, floor: "wood", wall: "wp-cream", lamps: [{ x: 137, z: 49, state: "off" }] },
+  { id: "secret-meat", name: "肉房", zone: "secret", rect: { x0: 132, z0: 53, x1: 143, z1: 59 }, floor: "tile", wall: "tile", lamps: [{ x: 137, z: 56, state: "flicker" }] },
+  // ---- v0.4 backyard (z+52) ----
+  { id: "backyard", name: "后院", zone: "backyard", rect: { x0: 0, z0: 52, x1: 19, z1: 71 }, floor: "concrete", wall: "plaster", lamps: [{ x: 10, z: 61, state: "on" }] },
+  { id: "shed", name: "棚屋", zone: "backyard", rect: { x0: 20, z0: 52, x1: 29, z1: 63 }, floor: "wood", wall: "plaster", lamps: [{ x: 24, z: 57, state: "off" }] },
+  { id: "shed-tunnel", name: "棚屋隧道口", zone: "backyard", rect: { x0: 20, z0: 64, x1: 29, z1: 71 }, floor: "concrete", wall: "concrete", lamps: [{ x: 24, z: 67, state: "off" }] },
 ];
 
 /* ------------------------------ doorways ------------------------------ */
@@ -193,6 +227,43 @@ export const DOORWAYS: DoorwayDef[] = [
   { kind: "V", x: 50, z: 26, between: ["bedroom3", "nursery"] },
   { kind: "V", x: 50, z: 37, between: ["bedroom3", "closet"] },
   { kind: "H", x: 53, z: 33, between: ["nursery", "closet"] },
+  // v0.4 upper
+  { kind: "H", x: 74, z: 12, between: ["start-bedroom", "upper-landing"] },
+  { kind: "H", x: 84, z: 12, between: ["upper-bathroom", "upper-landing"] },
+  { kind: "H", x: 93, z: 12, between: ["upper-bedroom-a", "upper-landing"] },
+  { kind: "V", x: 100, z: 3, between: ["upper-bedroom-a", "walkin-closet"] },
+  { kind: "H", x: 103, z: 8, between: ["walkin-closet", "bookshelf-room"] },
+  { kind: "V", x: 100, z: 12, between: ["upper-landing", "bookshelf-room"] },
+  { kind: "H", x: 75, z: 16, between: ["upper-landing", "upper-bedroom-b"] },
+  { kind: "H", x: 88, z: 16, between: ["upper-landing", "upper-study"] },
+  { kind: "H", x: 101, z: 16, between: ["bookshelf-room", "upper-storage"] },
+  { kind: "V", x: 84, z: 20, between: ["upper-bedroom-b", "upper-study"] },
+  { kind: "V", x: 96, z: 20, between: ["upper-study", "upper-storage"] },
+  // v0.4 attic
+  { kind: "V", x: 136, z: 4, between: ["attic-mannequin", "attic-nursery"] },
+  { kind: "H", x: 124, z: 12, between: ["attic-mannequin", "attic-jail"] },
+  { kind: "H", x: 137, z: 12, between: ["attic-nursery", "attic-special"] },
+  { kind: "V", x: 134, z: 16, between: ["attic-jail", "attic-special"] },
+  { kind: "V", x: 144, z: 16, between: ["attic-special", "attic-hall"] },
+  { kind: "H", x: 146, z: 12, between: ["attic-nursery", "attic-hall"] },
+  // v0.4 basement
+  { kind: "V", x: 82, z: 40, between: ["basement-dirt", "basement-garage"] },
+  { kind: "V", x: 96, z: 40, between: ["basement-garage", "basement-sauna"] },
+  { kind: "H", x: 74, z: 48, between: ["basement-dirt", "basement-hall"] },
+  { kind: "H", x: 87, z: 52, between: ["basement-garage", "basement-tunnel"] },
+  { kind: "H", x: 101, z: 48, between: ["basement-sauna", "basement-cellar"] },
+  { kind: "V", x: 82, z: 56, between: ["basement-hall", "basement-tunnel"] },
+  { kind: "V", x: 96, z: 56, between: ["basement-tunnel", "basement-cellar"] },
+  // v0.4 secret
+  { kind: "H", x: 124, z: 46, between: ["secret-top", "secret-mid"] },
+  { kind: "H", x: 136, z: 46, between: ["secret-top", "secret-closet"] },
+  { kind: "V", x: 132, z: 48, between: ["secret-mid", "secret-closet"] },
+  { kind: "H", x: 136, z: 53, between: ["secret-closet", "secret-meat"] },
+  { kind: "V", x: 132, z: 55, between: ["secret-mid", "secret-meat"] },
+  // v0.4 backyard
+  { kind: "V", x: 20, z: 56, between: ["backyard", "shed"] },
+  { kind: "H", x: 23, z: 64, between: ["shed", "shed-tunnel"] },
+
 ];
 
 /**
@@ -207,9 +278,9 @@ export const FRONT_DOOR = {
 };
 
 /** Player spawn: mid-foyer, facing the house interior. */
-export const PLAYER_SPAWN = { x: 45, z: 31 }; // wake up in the guest room (v0.2)
+export const PLAYER_SPAWN = { x: 75, z: 5 }; // v0.4 wake up in upper starting bedroom
 /** Entity spawn: deep in the garage, diagonally opposite the foyer. */
-export const ENTITY_SPAWN = { x: 10, z: 9 };
+export const ENTITY_SPAWN = { x: 75, z: 42 }; // v0.4 she starts in the basement dirt room
 
 /* ------------------------------ furniture ------------------------------ */
 // Placeholder colliders + boxes; GLTF models replace these in a later
@@ -290,6 +361,26 @@ export const FURNITURE: FurnitureDef[] = [
   { id: "sewing-table", name: "缝纫机台", room: "sewing", x: 55, z: 6.4, w: 2.2, d: 0.9, h: 0.8, blocking: true },
   { id: "dressing-mirror", name: "穿衣镜", room: "dressing", x: 51.3, z: 3.5, w: 0.5, d: 1.6, h: 1.9, blocking: true },
   { id: "workshop-shelf", name: "零件架", room: "workshop", x: 6.9, z: 0.4, w: 0.8, d: 3, h: 1.8, blocking: true },
+  { id: "start-bed", name: "起始床", room: "start-bedroom", x: 71, z: 1, w: 2.2, d: 3.4, h: 0.6, blocking: true },
+  { id: "start-wardrobe", name: "衣柜", room: "start-bedroom", x: 79.6, z: 0.4, w: 1.4, d: 2.2, h: 2.2, blocking: true },
+  { id: "upper-bath-tub", name: "浴缸", room: "upper-bathroom", x: 82.3, z: 8, w: 1.1, d: 2.2, h: 0.6, blocking: true },
+  { id: "upper-a-bed", name: "床", room: "upper-bedroom-a", x: 96, z: 1, w: 2.2, d: 3.2, h: 0.6, blocking: true },
+  { id: "walkin-rack", name: "衣架", room: "walkin-closet", x: 107.6, z: 0.4, w: 1.4, d: 2.2, h: 2.2, blocking: true },
+  { id: "bookshelf-big", name: "大书架", room: "bookshelf-room", x: 100.3, z: 9, w: 0.6, d: 4, h: 2.2, blocking: true },
+  { id: "upper-b-bed", name: "床", room: "upper-bedroom-b", x: 71, z: 17, w: 2.2, d: 3.2, h: 0.6, blocking: true },
+  { id: "upper-b-wardrobe", name: "衣柜", room: "upper-bedroom-b", x: 81.6, z: 17, w: 1.4, d: 2.2, h: 2.2, blocking: true },
+  { id: "attic-chest", name: "阁楼箱子", room: "attic-mannequin", x: 133, z: 0.4, w: 1.6, d: 1.1, h: 0.9, blocking: true },
+  { id: "attic-crib", name: "婴儿床", room: "attic-nursery", x: 143, z: 1, w: 2.2, d: 1.4, h: 0.9, blocking: true },
+  { id: "attic-mannequin-1", name: "模特", room: "attic-mannequin", x: 124, z: 3, w: 0.6, d: 0.6, h: 1.7, blocking: true },
+  { id: "attic-mannequin-2", name: "模特", room: "attic-mannequin", x: 129, z: 7, w: 0.6, d: 0.6, h: 1.7, blocking: true },
+  { id: "basement-crates", name: "木箱", room: "basement-dirt", x: 70.4, z: 36.4, w: 1.6, d: 1.6, h: 1, blocking: true },
+  { id: "basement-wardrobe", name: "旧衣柜", room: "basement-hall", x: 70.3, z: 60, w: 1.4, d: 2.2, h: 2.2, blocking: true },
+  { id: "sauna-bench", name: "桑拿长椅", room: "basement-sauna", x: 97, z: 36.4, w: 4, d: 0.8, h: 0.6, blocking: true },
+  { id: "secret-weapon-cabinet", name: "武器柜", room: "secret-top", x: 141.6, z: 36.4, w: 1.4, d: 2.2, h: 2.2, blocking: true },
+  { id: "secret-hidden-wardrobe", name: "隐藏衣柜", room: "secret-closet", x: 141.6, z: 46.4, w: 1.4, d: 2.2, h: 2.2, blocking: true },
+  { id: "shed-shelf", name: "棚屋架子", room: "shed", x: 27.6, z: 52.4, w: 1.2, d: 3, h: 1.8, blocking: true },
+  { id: "backyard-crates", name: "院子木箱", room: "backyard", x: 2, z: 54, w: 1.6, d: 1.6, h: 1, blocking: true },
+
 ];
 
 
@@ -321,6 +412,14 @@ export const HIDING_SPOTS: HidingSpotDef[] = [
   { id: "hide-bed3-wardrobe-b", kind: "wardrobe", room: "closet", pos: { x: 58.3, y: 0, z: 41.6 }, yaw: -Math.PI / 2 },
   { id: "hide-bed3-underbed", kind: "under-bed", room: "bedroom3", pos: { x: 48.2, y: 0, z: 26.7 }, yaw: 0 },
   { id: "hide-storage-wardrobe", kind: "wardrobe", room: "storage", pos: { x: 58.9, y: 0, z: 16.6 }, yaw: -Math.PI / 2 },
+  { id: "hide-start-wardrobe", kind: "wardrobe", room: "start-bedroom", pos: { x: 80.3, y: 0, z: 1.5 }, yaw: -Math.PI / 2 },
+  { id: "hide-start-underbed", kind: "under-bed", room: "start-bedroom", pos: { x: 72.1, y: 0, z: 2.7 }, yaw: 0 },
+  { id: "hide-upper-b-wardrobe", kind: "wardrobe", room: "upper-bedroom-b", pos: { x: 82.3, y: 0, z: 18.1 }, yaw: -Math.PI / 2 },
+  { id: "hide-walkin", kind: "wardrobe", room: "walkin-closet", pos: { x: 108.3, y: 0, z: 1.5 }, yaw: -Math.PI / 2 },
+  { id: "hide-attic-chest", kind: "wardrobe", room: "attic-mannequin", pos: { x: 133.8, y: 0, z: 1 }, yaw: Math.PI },
+  { id: "hide-basement-wardrobe", kind: "wardrobe", room: "basement-hall", pos: { x: 71, y: 0, z: 61.1 }, yaw: Math.PI / 2 },
+  { id: "hide-secret-wardrobe", kind: "wardrobe", room: "secret-closet", pos: { x: 142.3, y: 0, z: 47.5 }, yaw: -Math.PI / 2 },
+
 ];
 
 /* ---------------- v0.2: five own fixed item presets ---------------- */
@@ -329,38 +428,65 @@ export const HIDING_SPOTS: HidingSpotDef[] = [
 export interface PresetItem { item: string; room: string; pos: { x: number; y: number; z: number } }
 export const ITEM_PRESETS: PresetItem[][] = [
   [ // 预设 1
-    { item: "brass-key", room: "kitchen", pos: { x: 20, y: 1.0, z: 5.1 } },
-    { item: "bolt-cutters", room: "workshop", pos: { x: 6, y: 1.0, z: 1 } },
-    { item: "crowbar", room: "storage", pos: { x: 56, y: 0.95, z: 14 } },
+    { item: "brass-key", room: "upper-bathroom", pos: { x: 85, y: 0.9, z: 2 } },
+    { item: "bolt-cutters", room: "basement-garage", pos: { x: 88, y: 0.9, z: 40 } },
+    { item: "crowbar", room: "attic-mannequin", pos: { x: 127, y: 0.6, z: 9 } },
     { item: "axe", room: "garage-south", pos: { x: 4, y: 0.6, z: 16.5 } },
     { item: "ammo-9mm", room: "study", pos: { x: 37.7, y: 1.4, z: 3.5 } },
   ],
   [ // 预设 2
-    { item: "brass-key", room: "bathroom", pos: { x: 40, y: 0.9, z: 12.6 } },
+    { item: "brass-key", room: "secret-closet", pos: { x: 137, y: 0.9, z: 49 } },
     { item: "bolt-cutters", room: "garage", pos: { x: 13, y: 1.2, z: 7 } },
-    { item: "crowbar", room: "library", pos: { x: 15.5, y: 0.82, z: 41.9 } },
+    { item: "crowbar", room: "shed", pos: { x: 24, y: 0.9, z: 55 } },
     { item: "shovel", room: "storage", pos: { x: 51, y: 0.9, z: 16.5 } },
     { item: "ammo-9mm", room: "dressing", pos: { x: 53, y: 1.0, z: 0.75 } },
   ],
   [ // 预设 3
-    { item: "brass-key", room: "nursery", pos: { x: 53, y: 1.0, z: 22.75 } },
-    { item: "bolt-cutters", room: "sewing", pos: { x: 56, y: 0.85, z: 6.8 } },
+    { item: "brass-key", room: "attic-nursery", pos: { x: 144, y: 0.95, z: 1.7 } },
+    { item: "bolt-cutters", room: "basement-dirt", pos: { x: 75, y: 0.9, z: 44 } },
     { item: "crowbar", room: "workshop", pos: { x: 1, y: 1.0, z: 6 } },
     { item: "handgun", room: "study", pos: { x: 32, y: 0.82, z: 3.1 } },
     { item: "ammo-9mm", room: "closet", pos: { x: 51.5, y: 1.25, z: 34.8 } },
   ],
   [ // 预设 4
-    { item: "brass-key", room: "sunroom", pos: { x: 15.5, y: 1.15, z: 22.75 } },
-    { item: "bolt-cutters", room: "closet", pos: { x: 51.5, y: 1.25, z: 34.8 } },
+    { item: "brass-key", room: "upper-bedroom-b", pos: { x: 76, y: 0.9, z: 20 } },
+    { item: "bolt-cutters", room: "backyard", pos: { x: 10, y: 0.6, z: 65 } },
     { item: "crowbar", room: "dining", pos: { x: 20, y: 0.82, z: 13.4 } },
     { item: "axe", room: "workshop", pos: { x: 6, y: 1.0, z: 1 } },
     { item: "ammo-9mm", room: "cloakroom", pos: { x: 35.5, y: 0.6, z: 27.8 } },
   ],
   [ // 预设 5
-    { item: "brass-key", room: "bedroom2", pos: { x: 35.5, y: 0.82, z: 17.7 } },
+    { item: "brass-key", room: "basement-sauna", pos: { x: 102, y: 0.7, z: 41 } },
     { item: "bolt-cutters", room: "nursery", pos: { x: 56, y: 0.95, z: 23.7 } },
-    { item: "crowbar", room: "garage-south", pos: { x: 1, y: 0.95, z: 15.7 } },
+    { item: "crowbar", room: "upper-storage", pos: { x: 102, y: 0.9, z: 21 } },
     { item: "handgun", room: "library", pos: { x: 15.5, y: 0.82, z: 41.9 } },
     { item: "ammo-9mm", room: "kitchen", pos: { x: 20, y: 1.0, z: 5.1 } },
   ],
 ];
+
+/* ---------------- v0.4 stair / vent / tunnel portals ---------------- */
+export interface PortalDef {
+  id: string;
+  label: string;
+  a: { x: number; z: number };
+  b: { x: number; z: number };
+  /** one-way (vent / broken floor handled separately) */
+  oneWay?: boolean;
+  /** she cannot use it (vent) */
+  enemyUsable?: boolean;
+  /** tool required for player (locked shortcut) */
+  lockedTool?: string;
+}
+export const PORTALS: PortalDef[] = [
+  { id: "stairs-ground-upper", label: "上楼", a: { x: 30, z: 20 }, b: { x: 90, z: 13 } },
+  { id: "stairs-upper-attic", label: "上阁楼", a: { x: 107, z: 13 }, b: { x: 122, z: 5 } },
+  { id: "stairs-ground-basement", label: "下地下室", a: { x: 4, z: 17 }, b: { x: 75, z: 55 } },
+  { id: "secret-entrance", label: "推开书架进秘密区", a: { x: 104, z: 11 }, b: { x: 125, z: 40 }, lockedTool: "crowbar" },
+  { id: "secret-basement", label: "秘密区下行梯", a: { x: 125, z: 55 }, b: { x: 75, z: 44 } },
+  { id: "window-backyard", label: "翻窗去后院", a: { x: 20, z: 17 }, b: { x: 10, z: 55 } },
+  { id: "shed-tunnel-portal", label: "隧道去地下", a: { x: 24, z: 67 }, b: { x: 88, z: 58 } },
+  { id: "vent-attic-bathroom", label: "钻通风管下去", a: { x: 130, z: 2 }, b: { x: 85, z: 5 }, oneWay: true, enemyUsable: false },
+];
+export const ZONE_NAMES: Record<string, string> = {
+  ground: "地面层", upper: "上层", attic: "阁楼", basement: "地下室", secret: "秘密区", backyard: "后院",
+};

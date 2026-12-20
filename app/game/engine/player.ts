@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { Level, WALL_H } from "./level";
+import { Level, WALL_H, groundHeightWorld } from "./level";
 
 export const EYE_HEIGHT = 1.62;
 const RADIUS = 0.32;
@@ -22,6 +22,10 @@ export class Player {
   battery = 1;
   /** v0.3 bear-trap immobilise seconds left */
   trappedT = 0;
+  /** v0.6 injured (bear trap): slower until bandaged */
+  injured = false;
+  /** v0.6 on the foyer mezzanine / stair ramp (vs walking under it) */
+  elevated = false;
   /** dev cheat: walk through walls, faster */
   noclip = false;
   /** v0.3 cheat menu */
@@ -379,6 +383,7 @@ export class Player {
       ? SPRINT_SPEED
       : this.exhausted ? WALK_SPEED * 0.7 : WALK_SPEED;
     if (this.sneaking) maxSpeed = WALK_SPEED * 0.48;
+    if (this.injured) maxSpeed *= 0.72; // v0.6 limp until bandaged
     if (this.noclip) maxSpeed *= 2.4;
     maxSpeed *= this.speedMult;
     if (this.fly) {
@@ -398,10 +403,34 @@ export class Player {
     this.vel.x += (wx - this.vel.x) * Math.min(1, accel * dt);
     this.vel.z += (wz - this.vel.z) * Math.min(1, accel * dt);
 
+    const prevX = this.pos.x, prevZ = this.pos.z;
     this.pos.x += this.vel.x * dt;
     this.pos.z += this.vel.z * dt;
     // hidden players stand INSIDE the furniture's collider — no resolve
     if (!this.noclip && !this.fly && !this.hidden) this.level.collide(this.pos, RADIUS);
+    // v0.6 mezzanine heightfield: climb via stair ramp, railing blocks
+    // stepping off the platform edge; walking under it stays at ground.
+    if (!this.fly && !this.hidden) {
+      const hHere = groundHeightWorld(this.pos.x, this.pos.z);
+      const hPrev = groundHeightWorld(prevX, prevZ);
+      if (!this.elevated && hHere > 0.12 && hPrev <= 0.12 &&
+          this.pos.z > prevZ - 2.2 && groundHeightWorld(prevX, prevZ + 1.2) <= hHere + 0.01 &&
+          hHere < 1.2) {
+        this.elevated = true; // entered ramp from its foot
+      }
+      if (this.elevated) {
+        if (hHere < this.pos.y - 0.65) {
+          // railing: cancel the step off the edge (slide along it)
+          this.pos.x = prevX;
+          if (groundHeightWorld(this.pos.x, this.pos.z) < this.pos.y - 0.65) this.pos.z = prevZ;
+        }
+        const target = groundHeightWorld(this.pos.x, this.pos.z);
+        this.pos.y += (target - this.pos.y) * Math.min(1, dt * 10);
+        if (target <= 0.02 && this.pos.y < 0.05) { this.pos.y = 0; this.elevated = false; }
+      } else {
+        this.pos.y = 0;
+      }
+    }
 
     // --- head bob
     const speed = this.speed;
@@ -432,7 +461,7 @@ export class Player {
 
     this.camera.position.set(
       this.pos.x + bobX * Math.cos(this.yaw) + shX,
-      (this.eyeOverride ?? EYE_HEIGHT - this.crouch) + this.flyY + bobY + breathe + shY,
+      (this.eyeOverride ?? this.pos.y + EYE_HEIGHT - this.crouch) + this.flyY + bobY + breathe + shY,
       this.pos.z + bobX * -Math.sin(this.yaw),
     );
     this.camera.rotation.set(this.pitch, this.yaw, 0);
@@ -506,7 +535,7 @@ export class Player {
     );
 
     // --- animate the 3D body (walk cycle driven by the bob phase)
-    this.body.position.set(this.pos.x, 0, this.pos.z);
+    this.body.position.set(this.pos.x, this.pos.y, this.pos.z);
     this.body.rotation.y = this.yaw;
     const swing = Math.sin(this.bobPhase) * 0.5 * this.bobAmp * (0.45 + speedFactor * 0.55);
     this.legL.rotation.x = swing;

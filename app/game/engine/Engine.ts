@@ -61,6 +61,12 @@ export interface HudState {
   breath: number;
   /** v0.5 holding breath right now */
   breathHold: boolean;
+  /** v0.6 backpack line: clocks/bandages/collections/injury/durability */
+  pack: string;
+  /** v0.6 run timer mm:ss */
+  timer: string;
+  /** v0.6 safe keypad open (entered digits) or null */
+  safePad: string | null;
 }
 
 /** v0.3 difficulty tiers — hardest keeps the user's fly-fast chase ratio. */
@@ -131,6 +137,18 @@ export class Engine {
   private notesFound = 0;
   /** v0.4 searchable drawers/cabinets */
   private drawers: { pos: THREE.Vector3; loot: string; searched: boolean; mesh: THREE.Mesh }[] = [];
+  /** v0.6 item depth */
+  private clocks = 0;
+  private bandages = 0;
+  private placedClock: { pos: THREE.Vector3; mesh: THREE.Group; armT: number; ringT: number } | null = null;
+  private pickups06: { kind: string; name: string; pos: THREE.Vector3; mesh: THREE.Object3D; taken: boolean }[] = [];
+  private collectionsFound = new Set<string>();
+  private safeCode = "000";
+  private safeOpened = false;
+  private safePadOpen = false;
+  private safeEntry = "";
+  private clueRead = false;
+  private durability: Record<string, number> = { crowbar: 3, "bolt-cutters": 3 };
   private brokenFloorCd = 0;
   /** v0.3 thrown stone */
   private throwCd = 0;
@@ -280,6 +298,7 @@ export class Engine {
     this.buildTrapsCreaksNotes();
     this.buildPortalsDrawers();
     this.buildHouseDressing();
+    this.buildItems06();
 
     this.weapons = new Weapons(this.level, this.player);
     this.weapons.addTo(this.scene);
@@ -488,8 +507,15 @@ export class Engine {
         return;
       }
       this.player.keyDown(e.code);
+      if (this.safePadOpen) {
+        if (/^Digit[0-9]$/.test(e.code)) this.safeDigit(e.code.slice(-1));
+        if (e.code === "Escape" || e.code === "KeyE") { this.safePadOpen = false; this.pushHud(true); }
+        return;
+      }
       if (e.code === "KeyE") this.tryInteract();
       if (e.code === "KeyG") this.throwStone();
+      if (e.code === "KeyQ") this.placeClock();
+      if (e.code === "KeyH") this.useBandage();
       if (e.code === "KeyF") this.audio.click();
       if (e.code === "Digit1" || e.code === "Digit2" || e.code === "Digit3") {
         if (this.weapons.selectSlot(Number(e.code.slice(-1)) - 1)) this.pushHud(true);
@@ -605,6 +631,29 @@ export class Engine {
     if (this.state === "playing" && !this.hiding.active) this.throwStone();
   }
 
+  touchClock() { if (this.state === "playing" && !this.hiding.active) this.placeClock(); }
+  touchBandage() { if (this.state === "playing") this.useBandage(); }
+  safeDigit(d: string) {
+    if (!this.safePadOpen) return;
+    this.safeEntry = (this.safeEntry + d).slice(0, 3);
+    this.audio.click();
+    if (this.safeEntry.length === 3) {
+      if (this.safeEntry === this.safeCode) {
+        this.safeOpened = true; this.safePadOpen = false;
+        this.player.battery = 1; this.weapons.addAmmo(6);
+        this.collectItem("safe-gem", "保险箱里的绿宝石");
+        this.toast("保险箱开了！绿宝石+电池+子弹");
+        this.audio.pickup();
+      } else {
+        this.safeEntry = "";
+        this.toast("密码不对——按键声引她注意了");
+        this.audio.buzz();
+        this.activeEnemy?.hearNoise(this.player.pos.clone(), 16);
+      }
+    }
+    this.pushHud(true);
+  }
+  safeClose() { this.safePadOpen = false; this.pushHud(true); }
   touchCycleWeapon() {
     if (this.state === "playing" && this.weapons.cycle()) this.pushHud(true);
   }
@@ -798,6 +847,7 @@ export class Engine {
 
   private updateTrapsCreaksStone(dt: number) {
     this.throwCd = Math.max(0, this.throwCd - dt);
+    this.update06(dt);
     // stone flight + landing noise
     if (this.stone?.active) {
       const st = this.stone;
@@ -820,11 +870,12 @@ export class Engine {
         t.armed = false;
         t.group.visible = false;
         this.player.trappedT = 3;
+        this.player.injured = true; // v0.6 limp until bandaged
         this.player.shake = 1;
         this.vibrate(140);
         this.audio.stinger(0.7);
         this.activeEnemy?.hearNoise(pp.clone(), 32);
-        this.toast("捕兽夹！挣脱要 3 秒——她听见了");
+        this.toast("捕兽夹！腿受伤了（移速降）——找绷带按 H 治疗");
         this.pushHud(true);
         continue;
       }
@@ -1143,14 +1194,32 @@ export class Engine {
     const box = (w: number, h: number, d: number, m: THREE.Material) =>
       new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m);
 
-    /* ---- foyer: mezzanine balcony along east wall + railing ---- */
-    // foyer rect x20..33, z22..43; front door south wall x29..30
-    add(box(1.6, 0.14, 16, wood), 32.2, 2.62, 32); // balcony slab
-    for (let i = 0; i < 26; i++) {
+    /* ---- foyer: WALKABLE mezzanine (v0.6 heightfield) + stair ramp ---- */
+    // platform hx31.3..34 hz24..34 @2.62, ramp hz34..40.5 descending south;
+    // geometry matches level.groundHeightHouse so feet land on the boards.
+    add(box(2.7, 0.14, 10, wood), 32.65, 2.55, 29); // platform slab
+    for (let i = 0; i < 17; i++) {
       const bal = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.85, 6), railMat);
-      add(bal, 31.5, 3.1, 24.5 + i * 0.6);
+      add(bal, 31.45, 3.05, 24.3 + i * 0.58);
     }
-    add(box(0.08, 0.07, 16, railMat), 31.5, 3.56, 32); // handrail
+    add(box(0.08, 0.07, 10, railMat), 31.45, 3.5, 29); // handrail
+    // support posts (under-platform passage stays walkable)
+    for (const pz of [25, 29, 33]) add(box(0.16, 2.5, 0.16, darkWood), 31.5, 1.25, pz);
+    // stair flight: 13 steps matching ramp height
+    for (let i = 0; i < 13; i++) {
+      const hz = 40.25 - i * 0.5;
+      const h = 2.62 * (40.5 - hz) / 6.5;
+      add(box(2.5, 0.1, 0.52, wood), 32.65, h - 0.05, hz);
+      const bal = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.85, 6), railMat);
+      add(bal, 31.5, h + 0.42, hz);
+    }
+    const stairRail = box(0.07, 0.06, 7.2, railMat);
+    stairRail.rotation.x = Math.atan2(2.62, 6.5);
+    add(stairRail, 31.5, 2.1, 37.25);
+    // newel post + lamp at stair foot
+    add(box(0.14, 1.15, 0.14, darkWood), 31.5, 0.57, 40.6);
+    const stairLamp = new THREE.Mesh(new THREE.SphereGeometry(0.07, 10, 8), glowMat);
+    add(stairLamp, 31.5, 1.28, 40.6);
     // paintings on foyer west wall (own canvas art via colored panels+frames)
     const artCols = [0x4a4238, 0x39424a, 0x54443a];
     for (let i = 0; i < 3; i++) {
@@ -1246,6 +1315,58 @@ export class Engine {
       this.scene.add(new THREE.LineSegments(geo, webMat));
     }
 
+    /* ---- v0.6 structure identity: two-story foyer chandelier + tall
+       windows, upper stairwell shaft, attic beams, basement pipes ---- */
+    // chandelier hanging in the two-story foyer void
+    const chain = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 1.6, 6), darkWood);
+    add(chain, 26.5, 5.0, 33);
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.55, 0.045, 8, 24), railMat);
+    ring.rotation.x = Math.PI / 2;
+    add(ring, 26.5, 4.2, 33);
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2;
+      const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.055, 8, 6), glowMat);
+      add(bulb, 26.5 + Math.cos(a) * 0.55, 4.32, 33 + Math.sin(a) * 0.55);
+    }
+    // tall windows on foyer south wall (moonlight panels, own geometry)
+    const winMat = new THREE.MeshStandardMaterial({
+      color: 0x2c3a48, roughness: 0.25, metalness: 0.2,
+      emissive: 0x1a2836, emissiveIntensity: 0.7 });
+    for (const wx of [23, 26.5, 32]) {
+      add(box(1.5, 3.4, 0.08, darkWood), wx, 2.6, 43.72);
+      add(box(1.3, 3.2, 0.05, winMat), wx, 2.6, 43.68);
+      add(box(0.06, 3.2, 0.06, darkWood), wx, 2.6, 43.64);
+      add(box(1.3, 0.06, 0.06, darkWood), wx, 2.6, 43.64);
+    }
+    // upper landing stairwell: dark shaft + descending flight visual at
+    // the ground<->upper portal end (90,13) so the landing reads as a
+    // real stair head overlooking a drop, not a flat corridor
+    add(box(2.6, 0.06, 3.4, new THREE.MeshStandardMaterial({ color: 0x090706, roughness: 1 })), 90.5, 0.03, 14.6);
+    for (let i = 0; i < 6; i++) {
+      add(box(2.2, 0.09, 0.42, wood), 90.5, -0.12 - i * 0.24, 13.4 + i * 0.42);
+    }
+    // attic roof beams
+    for (const bx of [124, 130, 140, 148]) {
+      const beam = box(0.18, 0.24, 11, darkWood);
+      add(beam, bx, 2.72, 5.5);
+    }
+    for (const bx of [124, 132, 140, 148]) {
+      const beam = box(0.18, 0.24, 11, darkWood);
+      add(beam, bx, 2.72, 17.5);
+    }
+    // basement ceiling pipes
+    const pipeMat = new THREE.MeshStandardMaterial({ color: 0x4d565e, roughness: 0.45, metalness: 0.7 });
+    for (const [px, pz, len, rot] of [[88, 40, 26, 0], [88, 57, 26, 0], [75, 50, 16, 1]] as const) {
+      const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, len, 10), pipeMat);
+      pipe.rotation.z = rot ? 0 : Math.PI / 2;
+      if (rot) pipe.rotation.x = Math.PI / 2;
+      add(pipe, px, 2.62, pz);
+    }
+    // secret area: low lintels make it feel squeezed (zone identity)
+    for (const [lx, lz] of [[126, 46], [132, 52], [125, 55]] as const) {
+      add(box(2.2, 0.5, 0.3, darkWood), lx, 2.45, lz);
+    }
+
     /* ---- floating dust motes (foyer/attic/upper) ---- */
     const dustCount = 700;
     const dustPos = new Float32Array(dustCount * 3);
@@ -1264,6 +1385,183 @@ export class Engine {
       color: 0xd8c9a3, size: 0.02, transparent: true, opacity: 0.55,
     }));
     this.scene.add(dust);
+  }
+
+  /* ---------------- v0.6 item depth ---------------- */
+  private toolUsable(t: string) {
+    return this.tools.has(t) && (this.durability[t] === undefined || this.durability[t] > 0);
+  }
+  private wearTool(t: string) {
+    if (this.durability[t] === undefined) return;
+    this.durability[t] = Math.max(0, this.durability[t] - 1);
+    if (this.durability[t] === 1) this.toast(`${TOOL_NAMES[t]}快坏了——工坊/车库工作台能修`);
+    if (this.durability[t] === 0) this.toast(`${TOOL_NAMES[t]}用钝了！去工作台维修（不丢）`);
+  }
+  private collectItem(id: string, name: string) {
+    if (!this.collectionsFound.has(id)) {
+      this.collectionsFound.add(id);
+      try {
+        const raw = JSON.parse(localStorage.getItem("laowu-collections") ?? "[]") as string[];
+        if (!raw.includes(id)) { raw.push(id); localStorage.setItem("laowu-collections", JSON.stringify(raw)); }
+      } catch { /* private mode */ }
+    }
+    this.toast(`收藏品：${name}（${this.collectionsFound.size}/8）`);
+  }
+  private placeClock() {
+    if (this.clocks <= 0) { this.toast("没有闹钟——屋里找找"); return; }
+    if (this.placedClock) { this.toast("已经放了一个闹钟了"); return; }
+    this.clocks--;
+    const g = new THREE.Group();
+    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.07, 18),
+      new THREE.MeshStandardMaterial({ color: 0xb8a888, roughness: 0.4, metalness: 0.5 }));
+    body.rotation.x = Math.PI / 2;
+    const face = new THREE.Mesh(new THREE.CircleGeometry(0.115, 18),
+      new THREE.MeshBasicMaterial({ color: 0xf2ead2 }));
+    face.position.z = 0.04;
+    g.add(body, face);
+    g.position.set(this.player.pos.x, this.player.pos.y + 0.16, this.player.pos.z);
+    this.scene.add(g);
+    this.placedClock = { pos: g.position.clone(), mesh: g, armT: 5, ringT: 0 };
+    this.toast("闹钟放下了——5 秒后铃响引她，快躲开");
+    this.pushHud(true);
+  }
+  private useBandage() {
+    if (!this.player.injured) { this.toast("没受伤，不用绷带"); return; }
+    if (this.bandages <= 0) { this.toast("没有绷带——各层找找"); return; }
+    this.bandages--;
+    this.player.injured = false;
+    this.toast("包扎好了，腿不瘸了");
+    this.audio.pickup();
+    this.pushHud(true);
+  }
+  private update06(dt: number) {
+    const c = this.placedClock;
+    if (!c) return;
+    if (c.armT > 0) {
+      c.armT -= dt;
+      if (c.armT <= 0) { c.ringT = 6; this.toast("闹钟响了！"); }
+    } else if (c.ringT > 0) {
+      c.ringT -= dt;
+      c.mesh.rotation.z = Math.sin(this.elapsed * 40) * 0.15;
+      if (Math.random() < dt * 6) this.audio.click();
+      this.activeEnemy?.hearNoise(c.pos.clone(), 26);
+      if (c.ringT <= 0) {
+        this.scene.remove(c.mesh);
+        this.placedClock = null;
+        this.clocks++; // recoverable after ringing
+        this.toast("闹钟响完了，已回收");
+        this.pushHud(true);
+      }
+    }
+  }
+  private buildItems06() {
+    // safe code per run; clue note in upper study
+    this.safeCode = String(100 + Math.floor(Math.random() * 900));
+    try {
+      const raw = JSON.parse(localStorage.getItem("laowu-collections") ?? "[]") as string[];
+      for (const id of raw) this.collectionsFound.add(id);
+    } catch { /* fresh */ }
+    const mk = (kind: string, name: string, hx: number, y: number, hz: number,
+      mesh: THREE.Object3D) => {
+      mesh.position.set(hxToWorld(hx), y, hzToWorld(hz));
+      mesh.traverse((o) => { if (o instanceof THREE.Mesh) { o.castShadow = true; } });
+      this.scene.add(mesh);
+      this.pickups06.push({ kind, name, pos: mesh.position.clone(), mesh, taken: false });
+    };
+    const clockMesh = () => {
+      const g = new THREE.Group();
+      const b = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.07, 18),
+        new THREE.MeshStandardMaterial({ color: 0xb8a888, roughness: 0.4, metalness: 0.5 }));
+      b.rotation.x = Math.PI / 2;
+      const f = new THREE.Mesh(new THREE.CircleGeometry(0.115, 18),
+        new THREE.MeshBasicMaterial({ color: 0xf2ead2 }));
+      f.position.z = 0.04;
+      g.add(b, f);
+      return g;
+    };
+    const bandMesh = () => new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.1, 0.18),
+      new THREE.MeshStandardMaterial({ color: 0xe8e2d4, roughness: 0.9 }));
+    const gemMesh = (color: number) => new THREE.Mesh(new THREE.OctahedronGeometry(0.13),
+      new THREE.MeshStandardMaterial({ color, roughness: 0.2, metalness: 0.3, emissive: color, emissiveIntensity: 0.25 }));
+    // decoy clocks: mezzanine end + kitchen
+    mk("clock", "闹钟", 32.6, 2.85, 24.8, clockMesh());
+    mk("clock", "闹钟", 25, 1.05, 1.2, clockMesh());
+    // bandages: bathroom / basement dirt / attic nursery
+    mk("bandage", "绷带", 47, 0.95, 13, bandMesh());
+    mk("bandage", "绷带", 71, 0.6, 37, bandMesh());
+    mk("bandage", "绷带", 150, 0.6, 1, bandMesh());
+    // collections (7 in world + 1 in safe)
+    mk("collect:porcelain-cat", "瓷猫", 32.6, 2.85, 26.2, gemMesh(0xd8cfc0));
+    mk("collect:brass-keyring", "铜钥匙扣", 104, 1.0, 3, gemMesh(0xc9a24d));
+    mk("collect:old-watch", "旧怀表", 138, 0.9, 13, gemMesh(0x9aa4ae));
+    mk("collect:wooden-horse", "木马", 55, 0.9, 23.5, gemMesh(0x8a5f3a));
+    mk("collect:glass-marble", "玻璃弹珠", 88, 1.15, 50, gemMesh(0x4d7ac9));
+    mk("collect:silver-spoon", "银勺子", 15, 1.0, 9, gemMesh(0xc0c6cc));
+    mk("collect:tin-soldier", "锡兵", 137, 0.9, 47, gemMesh(0x7a4d4d));
+    // safe in study (ground) + clue note in upper study
+    const safe = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.85, 0.7),
+      new THREE.MeshStandardMaterial({ color: 0x2e3438, roughness: 0.45, metalness: 0.7 }));
+    mk("safe", "保险箱", 37.3, 0.45, 1.2, safe);
+    const clue = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.03, 0.26),
+      new THREE.MeshStandardMaterial({ color: 0xe6dcc2, roughness: 1 }));
+    mk("clue", "线索纸条", 89, 0.85, 17.5, clue);
+    // workbenches: workshop + basement garage
+    const benchMat = new THREE.MeshStandardMaterial({ color: 0x5d4a33, roughness: 0.9 });
+    mk("bench", "工作台", 1.2, 0.5, 1.2, new THREE.Mesh(new THREE.BoxGeometry(1.8, 1.0, 0.8), benchMat));
+    mk("bench", "工作台", 94, 0.5, 37.2, new THREE.Mesh(new THREE.BoxGeometry(1.8, 1.0, 0.8), benchMat));
+  }
+  private near06(): (typeof this.pickups06)[number] | null {
+    for (const p of this.pickups06) {
+      if (p.taken) continue;
+      const d = Math.hypot(p.pos.x - this.player.pos.x, p.pos.z - this.player.pos.z);
+      const dy = Math.abs(p.pos.y - (this.player.pos.y + 0.9));
+      if (d < 1.8 && dy < 2.2) return p;
+    }
+    return null;
+  }
+  private prompt06(): string | null {
+    const p = this.near06();
+    if (!p) return null;
+    if (p.kind === "safe") return this.safeOpened ? null : "互动：输入保险箱密码";
+    if (p.kind === "clue") return "互动：看线索纸条";
+    if (p.kind === "bench") return "互动：维修工具（免费）";
+    return `互动：拿${p.name}`;
+  }
+  private interact06(): boolean {
+    const p = this.near06();
+    if (!p) return false;
+    if (p.kind === "safe") {
+      if (this.safeOpened) return false;
+      this.safeEntry = "";
+      this.safePadOpen = true;
+      this.toast(this.clueRead ? "输入三位密码" : "三位密码——线索在上层书房纸条上");
+      this.pushHud(true);
+      return true;
+    }
+    if (p.kind === "clue") {
+      this.clueRead = true;
+      this.toast(`纸条：「保险箱密码 ${this.safeCode}，别让她看见。」`);
+      this.audio.pickup();
+      return true;
+    }
+    if (p.kind === "bench") {
+      let fixed = false;
+      for (const t of Object.keys(this.durability)) {
+        if (this.durability[t] < 3) { this.durability[t] = 3; fixed = true; }
+      }
+      this.toast(fixed ? "工具修好了，耐久回满" : "工具状态良好，不用修");
+      this.audio.click();
+      this.pushHud(true);
+      return true;
+    }
+    p.taken = true;
+    this.scene.remove(p.mesh);
+    this.audio.pickup();
+    if (p.kind === "clock") { this.clocks++; this.toast("拿到闹钟——按 Q 放下当诱饵"); }
+    else if (p.kind === "bandage") { this.bandages++; this.toast("拿到绷带——受伤按 H 治疗"); }
+    else if (p.kind.startsWith("collect:")) this.collectItem(p.kind.slice(8), p.name);
+    this.pushHud(true);
+    return true;
   }
 
   private portalInReach(): { label: string; to: { x: number; z: number }; lockedTool?: string } | null {
@@ -1305,6 +1603,15 @@ export class Engine {
   }
 
   private winEscape(how: string) {
+    const secs = Math.floor(this.elapsed - this.startedAt);
+    try {
+      const key = `laowu-best-${this.items.presetIndex + 1}`;
+      const prev = Number(localStorage.getItem(key) ?? 0);
+      if (!prev || secs < prev) {
+        localStorage.setItem(key, String(secs));
+        how += `——预设${this.items.presetIndex + 1}新纪录 ${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}`;
+      }
+    } catch { /* private mode */ }
     this.setState("won");
     this.audio.win();
     this.toast(how);
@@ -1323,6 +1630,7 @@ export class Engine {
       return;
     }
     const camDir = this.player.camera.getWorldDirection(this.vCamDir);
+    if (this.interact06()) return;
     // v0.3 story note first (small target), then doors, then items/hiding.
     const note = this.noteInReach(camDir);
     if (note) {
@@ -1334,18 +1642,19 @@ export class Engine {
     }
     const esc = this.escapeInReach();
     if (esc) {
-      if (esc.ok) this.winEscape("你逃出去了——" + esc.label);
+      if (esc.ok) { for (const t of ["crowbar", "bolt-cutters"]) if (this.tools.has(t)) this.wearTool(t); this.winEscape("你逃出去了——" + esc.label); }
       else { this.toast(esc.need); this.audio.click(); }
       this.pushHud(true);
       return;
     }
     const portal = this.portalInReach();
     if (portal) {
-      if (portal.lockedTool && !this.tools.has(portal.lockedTool)) {
-        this.toast("书架推不动——需要撬棍撬开");
+      if (portal.lockedTool && !this.toolUsable(portal.lockedTool)) {
+        this.toast(this.tools.has(portal.lockedTool) ? "撬棍弯了——去工作台修" : "书架推不动——需要撬棍撬开");
         this.audio.click();
         return;
       }
+      if (portal.lockedTool) this.wearTool(portal.lockedTool);
       this.player.pos.set(hxToWorld(portal.to.x + 0.5), 0, hzToWorld(portal.to.z + 0.5));
       this.player.vel.set(0, 0, 0);
       this.audio.creak("wardrobe");
@@ -1401,7 +1710,13 @@ export class Engine {
       this.pushHud(true);
     } else if (hit.type === "door") {
       if (!this.items.exitUnlocked) {
+        const before = this.items.locksLeft.length;
         const msg = this.items.tryUnlock(this.tools);
+        if (this.items.locksLeft.length < before) {
+          // chain=bolt-cutters, bolt=crowbar wear on use
+          if (before === 2) this.wearTool("bolt-cutters");
+          if (before === 1) this.wearTool("crowbar");
+        }
         this.toast(msg);
         this.audio.click();
         if (this.items.exitUnlocked) {
@@ -1691,6 +2006,7 @@ export class Engine {
       const escP = this.escapeInReach();
       const portalP = this.portalInReach();
       if (escP) prompt = escP.ok ? escP.label : escP.need;
+      else if (this.prompt06()) prompt = this.prompt06();
       else if (portalP) prompt = portalP.label;
       else if (this.drawerInReach()) prompt = "搜抽屉";
       else if (this.noteInReach(camDir)) prompt = "看纸条";
@@ -2020,10 +2336,17 @@ export class Engine {
       notes: `${this.notesFound}/${this.notes.length}`,
       trappedLeft: Math.ceil(this.player.trappedT),
       esp: this.espScreenPos(),
-      floor: ZONE_NAMES[this.level.zoneOfWorld(this.player.pos.x, this.player.pos.z)] ?? "地面层",
+      floor: `${ZONE_NAMES[this.level.zoneOfWorld(this.player.pos.x, this.player.pos.z)] ?? "地面层"}·${this.level.roomNameAtWorld(this.player.pos.x, this.player.pos.z)}${this.player.elevated ? "·夹层" : ""}`,
       subtitle: this.settings.subtitles ? this.subtitleText : null,
       breath: this.breath,
       breathHold: !!this.hiding.active && this.player.sneaking,
+      pack: `⏰闹钟${this.clocks}[Q] · 🩹绷带${this.bandages}[H] · 收藏${this.collectionsFound.size}/8` +
+        (this.player.injured ? " · ⚠腿受伤" : "") +
+        [...this.tools].filter((t) => this.durability[t] !== undefined)
+          .map((t) => ` · ${TOOL_NAMES[t]}耐久${this.durability[t]}`).join(""),
+      timer: (() => { const t = Math.max(0, Math.floor(this.elapsed - this.startedAt));
+        return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`; })(),
+      safePad: this.safePadOpen ? this.safeEntry.padEnd(3, "·") : null,
     });
   }
 

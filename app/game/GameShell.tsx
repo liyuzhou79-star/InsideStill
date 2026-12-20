@@ -39,6 +39,9 @@ const INITIAL_HUD: HudState = {
   subtitle: null,
   breath: 1,
   breathHold: false,
+  pack: "",
+  timer: "0:00",
+  safePad: null,
 };
 
 interface SoundSettings {
@@ -282,8 +285,27 @@ export default function GameShell() {
 
           {/* objective — bright + glowing so new players actually see it */}
           <div className="font-elite absolute left-5 top-4 text-sm tracking-[0.25em] text-amber-50/95 [text-shadow:0_0_14px_rgba(255,225,150,0.5)]">
-            {hud.objective} · {hud.floor} · 第 {hud.day} 天 · 预设 {hud.preset}/5 · {hud.difficulty} · 纸条 {hud.notes} · 🔦{Math.round(hud.battery * 100)}%
+            {hud.objective} · {hud.floor} · 第 {hud.day} 天 · 预设 {hud.preset}/5 · {hud.difficulty} · 纸条 {hud.notes} · 🔦{Math.round(hud.battery * 100)}% · ⏱{hud.timer}
           </div>
+          <div className="font-elite absolute left-5 top-10 text-[12px] tracking-[0.2em] text-amber-100/70 [text-shadow:0_0_10px_rgba(0,0,0,0.8)]">
+            {hud.pack}
+          </div>
+          {hud.safePad !== null && (
+            <div className="absolute left-1/2 top-1/2 z-20 -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-amber-100/30 bg-black/85 p-5 text-center">
+              <div className="font-elite text-sm tracking-[0.4em] text-amber-100/80">保险箱密码</div>
+              <div className="font-elite my-3 text-3xl tracking-[0.6em] text-amber-50">{hud.safePad}</div>
+              <div className="grid grid-cols-3 gap-2">
+                {["1","2","3","4","5","6","7","8","9","","0","✕"].map((d, i) => (
+                  <button key={i} disabled={!d}
+                    className="font-elite rounded-lg border border-amber-100/30 bg-white/5 px-5 py-3 text-lg text-amber-100 disabled:opacity-0"
+                    onPointerDown={() => d === "✕" ? engineRef.current?.safeClose() : engineRef.current?.safeDigit(d)}>
+                    {d}
+                  </button>
+                ))}
+              </div>
+              <div className="font-elite mt-3 text-[11px] tracking-[0.25em] text-amber-100/40">线索在上层书房纸条上</div>
+            </div>
+          )}
 
           {/* objective banner — announces goal changes front and center */}
           {banner && (
@@ -302,7 +324,7 @@ export default function GameShell() {
 
           {/* active cheats — always visible while any cheat is on */}
           {hud.cheats && (
-            <div className="font-elite absolute left-5 top-10 text-[11px] tracking-[0.25em] text-emerald-300/80 [text-shadow:0_0_10px_rgba(60,255,160,0.35)]">
+            <div className="font-elite absolute left-5 top-16 text-[11px] tracking-[0.25em] text-emerald-300/80 [text-shadow:0_0_10px_rgba(60,255,160,0.35)]">
               CHEATS: {hud.cheats}
             </div>
           )}
@@ -527,6 +549,7 @@ export default function GameShell() {
                 <p className="text-amber-100/35">
                   本作改动以 AGPLv3 开源；作弊菜单与 ESP 默认关闭，在面板里手动开启。
                 </p>
+                <GalleryBlock />
               </div>
               <div className="mt-7 flex items-center gap-8">
                 <GitHubBadge />
@@ -577,6 +600,8 @@ export default function GameShell() {
                   <span>C — 潜行</span>
                   <span>F — 手电</span>
                   <span>Esc — 暂停</span>
+                  <span>Q — 放闹钟诱饵</span>
+                  <span>H — 用绷带</span>
                 </div>
               )}
 
@@ -939,6 +964,18 @@ function TouchControls({
             扔石子
           </button>
           <button
+            className="font-elite rounded border border-amber-100/30 bg-black/30 px-4 py-3 text-[11px] tracking-[0.2em] text-amber-100/70"
+            onPointerDown={() => engineRef.current?.touchClock()}
+          >
+            闹钟
+          </button>
+          <button
+            className="font-elite rounded border border-amber-100/30 bg-black/30 px-4 py-3 text-[11px] tracking-[0.2em] text-amber-100/70"
+            onPointerDown={() => engineRef.current?.touchBandage()}
+          >
+            绷带
+          </button>
+          <button
             className={`font-elite rounded border px-4 py-3 text-[11px] tracking-[0.2em] ${
               sneaking
                 ? "border-amber-100/70 bg-amber-100/25 text-amber-100"
@@ -981,6 +1018,38 @@ function useMediaQuery(query: string) {
     },
     () => window.matchMedia(query).matches,
     () => false, // SSR: assume desktop, corrected on hydration
+  );
+}
+
+const COLLECTIONS: [string, string][] = [
+  ["porcelain-cat", "瓷猫"], ["brass-keyring", "铜钥匙扣"], ["old-watch", "旧怀表"],
+  ["wooden-horse", "木马"], ["glass-marble", "玻璃弹珠"], ["silver-spoon", "银勺子"],
+  ["tin-soldier", "锡兵"], ["safe-gem", "保险箱绿宝石"],
+];
+function GalleryBlock() {
+  let found: string[] = [];
+  const best: string[] = [];
+  try {
+    found = JSON.parse(localStorage.getItem("laowu-collections") ?? "[]") as string[];
+    for (let i = 1; i <= 5; i++) {
+      const v = Number(localStorage.getItem(`laowu-best-${i}`) ?? 0);
+      best.push(v ? `${Math.floor(v / 60)}:${String(v % 60).padStart(2, "0")}` : "—");
+    }
+  } catch { /* fresh */ }
+  return (
+    <div className="w-full max-w-md text-left">
+      <p className="text-center text-amber-100/70">收藏品图鉴 {found.length}/8</p>
+      <div className="mt-2 grid grid-cols-2 gap-1.5">
+        {COLLECTIONS.map(([id, name]) => (
+          <div key={id} className={`rounded border px-3 py-1.5 text-[12px] ${found.includes(id) ? "border-amber-100/50 text-amber-50" : "border-white/10 text-amber-100/30"}`}>
+            {found.includes(id) ? "◆" : "◇"} {found.includes(id) ? name : "？？？"}
+          </div>
+        ))}
+      </div>
+      <p className="mt-3 text-center text-amber-100/50">
+        预设最佳逃脱：{best.map((b, i) => `预设${i + 1} ${b}`).join(" · ")}
+      </p>
+    </div>
   );
 }
 
