@@ -69,7 +69,29 @@ export interface HudState {
   safePad: string | null;
   /** v0.7 her mood/anger stage label */
   mood: string;
+  /** v0.9 mode label */
+  mode: string;
 }
+
+/** v0.9 modes (benchmark: practice she absent, nightmare darker, extra locks) */
+export const MODES = [
+  { id: "normal", name: "普通" },
+  { id: "practice", name: "练习" },
+  { id: "nightmare", name: "噩梦" },
+  { id: "timed", name: "计时" },
+  { id: "daily", name: "每日挑战" },
+  { id: "extra", name: "额外锁" },
+] as const;
+export const ACHIEVEMENTS = [
+  { id: "first-escape", name: "初逃", desc: "第一次逃出老屋" },
+  { id: "no-catch", name: "毫发无伤", desc: "一整局没被抓就逃出" },
+  { id: "nightmare-escape", name: "噩梦生还", desc: "噩梦模式逃出" },
+  { id: "timed-escape", name: "争分夺秒", desc: "计时模式逃出" },
+  { id: "daily-done", name: "今日功课", desc: "完成一次每日挑战" },
+  { id: "collector", name: "收藏家", desc: "集齐 8 件收藏品" },
+  { id: "notes-all", name: "读完纸条", desc: "一局读完所有故事纸条" },
+  { id: "knock3", name: "别惹我", desc: "一局放倒她 3 次" },
+] as const;
 
 /** v0.3 difficulty tiers — hardest keeps the user's fly-fast chase ratio. */
 export const DIFFICULTIES = [
@@ -129,6 +151,12 @@ export class Engine {
   private items: Items;
   /** v0.3 difficulty (menu choice in localStorage) */
   private difficulty = DIFFICULTIES[1] as (typeof DIFFICULTIES)[number];
+  /** v0.9 mode + run bookkeeping */
+  private mode: (typeof MODES)[number] = MODES[0];
+  private catches = 0;
+  private runRecorded = false;
+  private timedWarned = false;
+  private static readonly TIMED_SECONDS = 720;
   /** v0.3 bear traps */
   private traps: { pos: THREE.Vector3; armed: boolean; group: THREE.Group }[] = [];
   /** v0.3 creaky floor spots */
@@ -273,7 +301,14 @@ export class Engine {
     try {
       const d = localStorage.getItem("laowu-difficulty");
       this.difficulty = DIFFICULTIES.find((x) => x.id === d) ?? DIFFICULTIES[1];
+      const m = localStorage.getItem("laowu-mode");
+      this.mode = MODES.find((x) => x.id === m) ?? MODES[0];
     } catch { /* default normal */ }
+    if (this.mode.id === "nightmare") {
+      // darker: thicker fog, lower exposure (own values)
+      this.scene.fog = new THREE.FogExp2(0x070503, 0.052);
+      this.renderer.toneMappingExposure = 0.92;
+    }
 
     this.player = new Player(this.level, width / height);
     this.player.addTo(this.scene);
@@ -295,10 +330,19 @@ export class Engine {
     // v0.2: five own presets rotate in order across runs (local counter)
     let presetIndex = 0;
     try {
-      presetIndex = Number(localStorage.getItem("laowu-preset") ?? 0) || 0;
-      localStorage.setItem("laowu-preset", String((presetIndex + 1) % 5));
+      if (this.mode.id === "daily") {
+        const now = new Date();
+        const dayNum = Math.floor(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()) / 86400000);
+        presetIndex = ((dayNum % 5) + 5) % 5;
+      } else {
+        presetIndex = Number(localStorage.getItem("laowu-preset") ?? 0) || 0;
+        localStorage.setItem("laowu-preset", String((presetIndex + 1) % 5));
+      }
     } catch { /* private mode — preset 1 */ }
     this.items = new Items(this.level, seed, this.scene, this.hiding.spots, presetIndex);
+    if (this.mode.id === "extra" || this.mode.id === "nightmare") {
+      this.items.locksLeft = [...this.items.locksLeft, "electric"];
+    }
     loadFurnitureModels(this.level);
     this.buildTrapsCreaksNotes();
     this.buildPortalsDrawers();
@@ -383,7 +427,14 @@ export class Engine {
     void this.audio.resume();
     this.setState("playing");
     this.startedAt = this.elapsed;
-    this.toast(`第 1 天——预设 ${this.items.presetIndex + 1}/5，找工具开大门三道锁`);
+    this.recordRunStart();
+    this.toast(this.mode.id === "practice"
+      ? `练习模式——她不在家，熟悉预设 ${this.items.presetIndex + 1}/5 的路线（陷阱还在）`
+      : this.mode.id === "timed"
+        ? `计时模式——12 分钟内逃出去，预设 ${this.items.presetIndex + 1}/5`
+        : this.mode.id === "daily"
+          ? `每日挑战——今天固定预设 ${this.items.presetIndex + 1}/5`
+          : `第 1 天——${this.mode.name}模式，预设 ${this.items.presetIndex + 1}/5，找工具开大门锁`);
     if (this.touchPrimary) this.enterTouchFullscreen();
     else this.lockPointer();
     this.pushHud(true);
@@ -680,10 +731,11 @@ export class Engine {
     if (this.spawning || tier >= ENEMIES.length) return;
     const cfg = ENEMIES[tier];
     const e = new Enemy(this.level, this.seed + tier * 7919, cfg);
-    e.chaseMult = this.difficulty.chaseMult;
-    e.hearMult = this.difficulty.hearMult;
-    e.noticeMult = this.difficulty.noticeMult;
-    e.downedSeconds = this.difficulty.downedSeconds;
+    const nm = this.mode.id === "nightmare";
+    e.chaseMult = this.difficulty.chaseMult * (nm ? 1.08 : 1);
+    e.hearMult = this.difficulty.hearMult * (nm ? 1.3 : 1);
+    e.noticeMult = this.difficulty.noticeMult * (nm ? 1.15 : 1);
+    e.downedSeconds = Math.max(15, this.difficulty.downedSeconds - (nm ? 15 : 0));
     e.cheatSpeedMult = this.cheatCfg.enemySpeed;
     e.deaf = this.cheatCfg.deaf;
     e.blind = this.cheatCfg.blind;
@@ -804,6 +856,7 @@ export class Engine {
 
   /** v0.2: caught before day 5 = wake up next day, progress kept. */
   private nextDay() {
+    this.catches++;
     this.day++;
     this.clearHiding();
     this.player.pos.copy(this.level.spawn);
@@ -1659,6 +1712,17 @@ export class Engine {
     const benchMat = new THREE.MeshStandardMaterial({ color: 0x5d4a33, roughness: 0.9 });
     mk("bench", "工作台", 1.2, 0.5, 1.2, new THREE.Mesh(new THREE.BoxGeometry(1.8, 1.0, 0.8), benchMat));
     mk("bench", "工作台", 94, 0.5, 37.2, new THREE.Mesh(new THREE.BoxGeometry(1.8, 1.0, 0.8), benchMat));
+    // v0.9 extra-lock screwdriver (workshop bench) for extra/nightmare
+    if (this.mode.id === "extra" || this.mode.id === "nightmare") {
+      const sd = new THREE.Group();
+      const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.045, 0.16, 10),
+        new THREE.MeshStandardMaterial({ color: 0x9a3324, roughness: 0.6 }));
+      handle.rotation.z = Math.PI / 2; sd.add(handle);
+      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.22, 8),
+        new THREE.MeshStandardMaterial({ color: 0xb9c0c6, roughness: 0.3, metalness: 0.85 }));
+      shaft.rotation.z = Math.PI / 2; shaft.position.x = 0.19; sd.add(shaft);
+      mk("tool:screwdriver", "螺丝刀", 1.2, 1.08, 1.2, sd);
+    }
   }
   private near06(): (typeof this.pickups06)[number] | null {
     for (const p of this.pickups06) {
@@ -1710,6 +1774,7 @@ export class Engine {
     if (p.kind === "clock") { this.clocks++; this.toast("拿到闹钟——按 Q 放下当诱饵"); }
     else if (p.kind === "bandage") { this.bandages++; this.toast("拿到绷带——受伤按 H 治疗"); }
     else if (p.kind.startsWith("collect:")) this.collectItem(p.kind.slice(8), p.name);
+    else if (p.kind.startsWith("tool:")) { this.tools.add(p.kind.slice(5)); this.toast(`拿到${p.name}——去大门开电锁`); }
     this.pushHud(true);
     return true;
   }
@@ -1754,6 +1819,11 @@ export class Engine {
 
   private winEscape(how: string) {
     const secs = Math.floor(this.elapsed - this.startedAt);
+    const route = how.includes("管道") ? "pipe" : how.includes("棚屋") ? "shed" : "front";
+    how += route === "pipe" ? "。你从管道爬进夜里，身后老屋的灯一盏盏熄了。"
+      : route === "shed" ? "。棚屋侧门在身后合上，院子里的风把雨吹斜了。"
+      : "。大门在身后关上，门厅的吊灯晃了很久。";
+    this.recordRunEnd(true, route);
     try {
       const key = `laowu-best-${this.items.presetIndex + 1}`;
       const prev = Number(localStorage.getItem(key) ?? 0);
@@ -1868,7 +1938,9 @@ export class Engine {
           if (before === 2) this.wearTool("bolt-cutters");
           if (before === 1) this.wearTool("crowbar");
         }
-        this.toast(msg);
+        this.toast(this.mode.id === "timed"
+          ? `${msg}（分段 ${Math.floor((this.elapsed - this.startedAt) / 60)}:${String(Math.floor(this.elapsed - this.startedAt) % 60).padStart(2, "0")}）`
+          : msg);
         this.audio.click();
         if (this.items.exitUnlocked) {
           this.exitUnlocked = true;
@@ -2021,7 +2093,20 @@ export class Engine {
       this.updateHidingExit(dt);
 
       // v0.2: she activates after the wake-up delay (also each new day).
-      if (this.wakeDelayT > 0) {
+      if (this.mode.id === "timed" && !this.timedWarned && this.elapsed - this.startedAt > Engine.TIMED_SECONDS - 60) {
+        this.timedWarned = true;
+        this.toast("只剩 1 分钟——快跑！");
+        if (this.settings.subtitles) this.showSubtitle("计时只剩 1 分钟");
+        this.vibrate([120, 60, 120]);
+      }
+      if (this.mode.id === "timed" && this.elapsed - this.startedAt >= Engine.TIMED_SECONDS) {
+        this.recordRunEnd(false, "timeout");
+        this.setState("dead");
+        this.toast("时间到——老屋把你留下了");
+        this.callbacks.onStats({ seconds: Engine.TIMED_SECONDS, kills: this.kills, enemy: "timeout" });
+        document.exitPointerLock();
+      }
+      if (this.mode.id !== "practice" && this.wakeDelayT > 0) {
         this.wakeDelayT -= dt;
         if (this.wakeDelayT <= 0) {
           if (!this.activeEnemy && !this.spawning) this.spawnTier(0);
@@ -2078,14 +2163,7 @@ export class Engine {
       const doorDx = this.player.pos.x - this.level.exit.doorPos.x;
       const doorDz = this.player.pos.z - this.level.exit.doorPos.z;
       if (this.items.exitOpen && Math.hypot(doorDx, doorDz) < 1.05) {
-        this.setState("won");
-        this.audio.win();
-        this.callbacks.onStats({
-          seconds: Math.floor(t - this.startedAt),
-          kills: this.kills,
-          enemy: null, // escaped — nothing took you
-        });
-        document.exitPointerLock();
+        this.winEscape("你逃出去了——大门");
       }
     } else if (this.state === "dying") {
       this.updateDeath(dt);
@@ -2136,6 +2214,8 @@ export class Engine {
         this.nextDay(); // v0.2 five-day system
         return;
       }
+      this.catches++;
+      this.recordRunEnd(false, "caught");
       this.setState("dead");
       this.callbacks.onStats({
         seconds: Math.floor(this.elapsed - this.startedAt),
@@ -2462,13 +2542,13 @@ export class Engine {
         ? `还剩 ${this.items.locksLeft.length} 道锁`
         : this.tools.size > 0
           ? "去大门开锁"
-          : "找开锁工具——她在家";
+          : this.mode.id === "practice" ? "练习路线——她不在家" : "找开锁工具——她在家";
     const heldTools = [...this.tools].map((t) => TOOL_NAMES[t]).join("、");
     this.callbacks.onHud({
       kills: this.kills,
       day: this.day,
       preset: this.items.presetIndex + 1,
-      locks: `大门锁 ${3 - this.items.locksLeft.length}/3${heldTools ? ` · 持有：${heldTools}` : ""}`,
+      locks: `大门锁 ${(this.mode.id === "extra" || this.mode.id === "nightmare" ? 4 : 3) - this.items.locksLeft.length}/${this.mode.id === "extra" || this.mode.id === "nightmare" ? 4 : 3}${heldTools ? ` · 持有：${heldTools}` : ""}`,
       downedLeft: hunter ? Math.ceil(hunter.downedT) : 0,
       stamina: this.player.stamina,
       prompt: this.lastPrompt,
@@ -2498,11 +2578,70 @@ export class Engine {
         (this.player.injured ? " · ⚠腿受伤" : "") +
         [...this.tools].filter((t) => this.durability[t] !== undefined)
           .map((t) => ` · ${TOOL_NAMES[t]}耐久${this.durability[t]}`).join(""),
-      timer: (() => { const t = Math.max(0, Math.floor(this.elapsed - this.startedAt));
-        return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`; })(),
+      timer: (() => {
+        const used = Math.max(0, Math.floor(this.elapsed - this.startedAt));
+        const t = this.mode.id === "timed" ? Math.max(0, Engine.TIMED_SECONDS - used) : used;
+        return `${this.mode.id === "timed" ? "剩" : ""}${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`;
+      })(),
       safePad: this.safePadOpen ? this.safeEntry.padEnd(3, "·") : null,
-      mood: hunter ? hunter.mood : "屋里安静",
+      mood: this.mode.id === "practice" ? "练习·她不在家" : hunter ? hunter.mood : "屋里安静",
+      mode: this.mode.name,
     });
+  }
+
+  /* ---------------- v0.9 stats + achievements (local) ---------------- */
+  private loadStats(): Record<string, number> {
+    try { return JSON.parse(localStorage.getItem("laowu-stats") ?? "{}") as Record<string, number>; }
+    catch { return {}; }
+  }
+  private saveStats(st: Record<string, number>) {
+    try { localStorage.setItem("laowu-stats", JSON.stringify(st)); } catch { /* private */ }
+  }
+  private recordRunStart() {
+    if (this.runRecorded) return;
+    this.runRecorded = true;
+    const st = this.loadStats();
+    st.runs = (st.runs ?? 0) + 1;
+    this.saveStats(st);
+  }
+  private unlockAchievement(id: string) {
+    try {
+      const raw = JSON.parse(localStorage.getItem("laowu-achievements") ?? "[]") as string[];
+      if (raw.includes(id)) return;
+      raw.push(id);
+      localStorage.setItem("laowu-achievements", JSON.stringify(raw));
+      const a = ACHIEVEMENTS.find((x) => x.id === id);
+      if (a) setTimeout(() => this.toast(`🏆 成就解锁：${a.name}——${a.desc}`), 600);
+    } catch { /* private */ }
+  }
+  private recordRunEnd(escaped: boolean, route: string) {
+    const st = this.loadStats();
+    const secs = Math.floor(this.elapsed - this.startedAt);
+    if (escaped) {
+      st.escapes = (st.escapes ?? 0) + 1;
+      st[`route-${route}`] = (st[`route-${route}`] ?? 0) + 1;
+      if (!st.fastest || secs < st.fastest) st.fastest = secs;
+      this.unlockAchievement("first-escape");
+      if (this.catches === 0 && this.mode.id !== "practice") this.unlockAchievement("no-catch");
+      if (this.mode.id === "nightmare") this.unlockAchievement("nightmare-escape");
+      if (this.mode.id === "timed") this.unlockAchievement("timed-escape");
+      if (this.mode.id === "daily") {
+        this.unlockAchievement("daily-done");
+        try {
+          const now = new Date();
+          const key = `laowu-daily-${now.getFullYear()}-${now.getMonth() + 1}-${now.getDate()}`;
+          const prev = Number(localStorage.getItem(key) ?? 0);
+          if (!prev || secs < prev) localStorage.setItem(key, String(secs));
+        } catch { /* private */ }
+      }
+    } else {
+      st.failures = (st.failures ?? 0) + 1;
+    }
+    st.catches = (st.catches ?? 0) + this.catches;
+    if (this.collectionsFound.size >= 8) this.unlockAchievement("collector");
+    if (this.notesFound >= this.notes.length && this.notes.length > 0) this.unlockAchievement("notes-all");
+    if (this.knockdowns >= 3) this.unlockAchievement("knock3");
+    this.saveStats(st);
   }
 
   /* ----------------------------- teardown ----------------------------- */

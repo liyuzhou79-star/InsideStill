@@ -11,11 +11,13 @@ export const DOOR_LOCKS = [
   { id: "padlock", name: "挂锁", tool: "brass-key", toolName: "黄铜钥匙" },
   { id: "chain", name: "铁链", tool: "bolt-cutters", toolName: "断线钳" },
   { id: "bolt", name: "门闩", tool: "crowbar", toolName: "撬棍" },
+  { id: "electric", name: "电锁", tool: "screwdriver", toolName: "螺丝刀" },
 ] as const;
 export const TOOL_NAMES: Record<string, string> = {
   "brass-key": "黄铜钥匙",
   "bolt-cutters": "断线钳",
   crowbar: "撬棍",
+  screwdriver: "螺丝刀",
 };
 
 export type Interactable =
@@ -55,7 +57,7 @@ export class Items {
   /** v0.2: all three door locks removed */
   exitUnlocked = false;
   /** v0.2: lock ids still on the front door */
-  locksLeft: string[] = DOOR_LOCKS.map((l) => l.id);
+  locksLeft: string[] = DOOR_LOCKS.filter((l) => l.id !== "electric").map((l) => l.id);
   /** v0.2: which of the five own presets this run uses (0-4) */
   readonly presetIndex: number;
 

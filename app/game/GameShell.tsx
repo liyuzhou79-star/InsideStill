@@ -41,7 +41,7 @@ const INITIAL_HUD: HudState = {
   breathHold: false,
   pack: "",
   timer: "0:00",
-  safePad: null, mood: "屋里安静",
+  safePad: null, mood: "屋里安静", mode: "普通",
 };
 
 interface SoundSettings {
@@ -119,6 +119,14 @@ export default function GameShell() {
     setDifficulty(id);
     try { localStorage.setItem("laowu-difficulty", id); } catch { /* ignore */ }
     resetRun(false); // engine reads difficulty at construction
+  };
+  const [mode, setMode] = useState<string>(() => {
+    try { return localStorage.getItem("laowu-mode") ?? "normal"; } catch { return "normal"; }
+  });
+  const pickMode = (id: string) => {
+    setMode(id);
+    try { localStorage.setItem("laowu-mode", id); } catch { /* ignore */ }
+    resetRun(false);
   };
   const [enemyLook, setEnemyLook] = useState<string>(() => {
     try { return localStorage.getItem("laowu-enemy-look") ?? "witch"; } catch { return "witch"; }
@@ -294,7 +302,7 @@ export default function GameShell() {
 
           {/* objective — bright + glowing so new players actually see it */}
           <div className="font-elite absolute left-5 top-4 text-sm tracking-[0.25em] text-amber-50/95 [text-shadow:0_0_14px_rgba(255,225,150,0.5)]">
-            {hud.objective} · 她：{hud.mood} · {hud.floor} · 第 {hud.day} 天 · 预设 {hud.preset}/5 · {hud.difficulty} · 纸条 {hud.notes} · 🔦{Math.round(hud.battery * 100)}% · ⏱{hud.timer}
+            {hud.objective} · {hud.mode}模式 · 她：{hud.mood} · {hud.floor} · 第 {hud.day} 天 · 预设 {hud.preset}/5 · {hud.difficulty} · 纸条 {hud.notes} · 🔦{Math.round(hud.battery * 100)}% · ⏱{hud.timer}
           </div>
           <div className="font-elite absolute left-5 top-10 text-[12px] tracking-[0.2em] text-amber-100/70 [text-shadow:0_0_10px_rgba(0,0,0,0.8)]">
             {hud.pack}
@@ -595,6 +603,29 @@ export default function GameShell() {
                     {d.name}
                   </button>
                 ))}
+              </div>
+
+              <div className="mt-4 w-full max-w-md rounded-xl border border-amber-100/15 bg-black/40 px-5 py-4">
+                <div className="font-elite mb-3 text-center text-[12px] tracking-[0.4em] text-amber-100/60">模式</div>
+                <div className="grid grid-cols-3 gap-2">
+                  {[
+                    { id: "normal", name: "普通" },
+                    { id: "practice", name: "练习" },
+                    { id: "nightmare", name: "噩梦" },
+                    { id: "timed", name: "计时" },
+                    { id: "daily", name: "每日挑战" },
+                    { id: "extra", name: "额外锁" },
+                  ].map((m) => (
+                    <button key={m.id} onClick={() => pickMode(m.id)}
+                      className={`font-elite whitespace-normal break-keep border px-2 py-2 text-[13px] leading-5 transition-all ${
+                        mode === m.id ? "border-amber-100 bg-amber-100/90 text-black" : "border-amber-100/35 text-amber-100/60"}`}>
+                      {m.name}
+                    </button>
+                  ))}
+                </div>
+                <div className="font-elite mt-2 text-center text-[10px] leading-4 tracking-[0.12em] text-amber-100/35">
+                  练习她不在家 · 噩梦更暗更快多一道电锁 · 计时12分钟 · 每日固定预设 · 额外锁找螺丝刀开电锁
+                </div>
               </div>
 
               {/* v0.6 enemy appearance picker + real 3D drag preview */}
@@ -1192,11 +1223,21 @@ const COLLECTIONS: [string, string][] = [
   ["wooden-horse", "木马"], ["glass-marble", "玻璃弹珠"], ["silver-spoon", "银勺子"],
   ["tin-soldier", "锡兵"], ["safe-gem", "保险箱绿宝石"],
 ];
+const ACH_LIST: [string, string, string][] = [
+  ["first-escape", "初逃", "第一次逃出"], ["no-catch", "毫发无伤", "没被抓逃出"],
+  ["nightmare-escape", "噩梦生还", "噩梦逃出"], ["timed-escape", "争分夺秒", "计时逃出"],
+  ["daily-done", "今日功课", "完成每日挑战"], ["collector", "收藏家", "集齐8件收藏"],
+  ["notes-all", "读完纸条", "读完所有纸条"], ["knock3", "别惹我", "一局放倒她3次"],
+];
 function GalleryBlock() {
   let found: string[] = [];
+  let ach: string[] = [];
+  let st: Record<string, number> = {};
   const best: string[] = [];
   try {
     found = JSON.parse(localStorage.getItem("laowu-collections") ?? "[]") as string[];
+    ach = JSON.parse(localStorage.getItem("laowu-achievements") ?? "[]") as string[];
+    st = JSON.parse(localStorage.getItem("laowu-stats") ?? "{}") as Record<string, number>;
     for (let i = 1; i <= 5; i++) {
       const v = Number(localStorage.getItem(`laowu-best-${i}`) ?? 0);
       best.push(v ? `${Math.floor(v / 60)}:${String(v % 60).padStart(2, "0")}` : "—");
@@ -1214,6 +1255,19 @@ function GalleryBlock() {
       </div>
       <p className="mt-3 text-center text-amber-100/50">
         预设最佳逃脱：{best.map((b, i) => `预设${i + 1} ${b}`).join(" · ")}
+      </p>
+      <p className="mt-4 text-center text-amber-100/70">成就 {ach.length}/{ACH_LIST.length}</p>
+      <div className="mt-2 grid grid-cols-2 gap-1.5">
+        {ACH_LIST.map(([id, name, desc]) => (
+          <div key={id} className={`rounded border px-3 py-1.5 text-[12px] ${ach.includes(id) ? "border-amber-100/50 text-amber-50" : "border-white/10 text-amber-100/30"}`}>
+            {ach.includes(id) ? "🏆" : "◇"} {name} · {desc}
+          </div>
+        ))}
+      </div>
+      <p className="mt-3 text-center leading-6 text-amber-100/50">
+        统计：总局 {st.runs ?? 0} · 逃脱 {st.escapes ?? 0} · 失败 {st.failures ?? 0} · 被抓 {st.catches ?? 0} 次
+        {st.fastest ? ` · 最快 ${Math.floor(st.fastest / 60)}:${String(st.fastest % 60).padStart(2, "0")}` : ""}
+        <br />路线：大门 {st["route-front"] ?? 0} · 管道 {st["route-pipe"] ?? 0} · 棚屋 {st["route-shed"] ?? 0}
       </p>
     </div>
   );
