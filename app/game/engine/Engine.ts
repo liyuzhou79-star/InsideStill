@@ -116,6 +116,9 @@ export const ACHIEVEMENTS = [
   { id: "well-escape", name: "井底逃生", desc: "摇井口绞盘降下去逃出" },
   { id: "gas-boom", name: "燃气爆燃", desc: "用厨房燃气灶放倒她" },
   { id: "gramophone-lure", name: "留声机诱饵", desc: "留声机把她引到客厅" },
+  { id: "washer-lure", name: "洗衣机震动", desc: "洗衣机把她引到地下室" },
+  { id: "mirror-blind", name: "镜面反光", desc: "用梳妆镜反光晃住她" },
+  { id: "flour-tracks", name: "面粉脚印", desc: "撒面粉看清她的脚印" },
 ] as const;
 
 /** v0.3 difficulty tiers — hardest keeps the user's fly-fast chase ratio. */
@@ -242,6 +245,12 @@ export class Engine {
   private skeletonKeys=0; private adrenaline=0; private adrenalineT=0;
   private valveT=0; private valveLoot=false; private gasT=0; private gasUsed=false;
   private pickups18: { kind:string; name:string; pos:THREE.Vector3; mesh:THREE.Object3D; taken:boolean }[]=[];
+  /** v0.19 research round: washer/clock/mirror/flour/carpet/freezer/ladder (own) */
+  private washerT=0; private washerCd=0; private washerPulse=0; private washerBroken=false;
+  private clockT=-1; private mirrorCd=0; private flour=0; private flourT=0; private flourMarks: THREE.Mesh[]=[]; private flourMarkT=0;
+  private hasCarpet=false; private carpetPlaced:{pos:THREE.Vector3;mesh:THREE.Mesh}|null=null;
+  private freezerT=0; private hasLadder=false; private ladderUsed=false;
+  private pickups19: { kind:string; name:string; pos:THREE.Vector3; mesh:THREE.Object3D; taken:boolean }[]=[];
   private knockdownsToday = 0;
   private dropCd = 0;
   private searchChannel: { drawer: { pos: THREE.Vector3; loot: string; searched: boolean; mesh: THREE.Mesh }; t: number; total: number } | null = null;
@@ -437,6 +446,7 @@ export class Engine {
     this.buildStaging16();
     this.build17();
     this.build18();
+    this.build19();
 
     this.weapons = new Weapons(this.level, this.player);
     this.weapons.addTo(this.scene);
@@ -1094,6 +1104,7 @@ export class Engine {
     for (const v of this.vases) { v.fallen = false; v.mesh.rotation.z = 0; v.mesh.position.y = 0; }
     this.signalT = -1;
     this.gramBroken=false; this.gramT=0; this.gasUsed=false; this.gasT=0; this.wellT=-1;
+    this.washerBroken=false; this.washerT=0; this.clockT=-1; this.freezerT=0;
     this.player.trappedT = 0;
     this.player.battery = Math.max(this.player.battery, 0.5);
     this.setState("playing");
@@ -2999,6 +3010,128 @@ export class Engine {
       } else if(this.gasT<=0){this.toast("燃气散了——灶还能再布");this.pushHud(true);}
     }
   }
+
+  /* ---------------- v0.19 research round (mechanisms learned, own geometry/names) ---------------- */
+  private build19(){
+    const mk=(hx:number,y:number,hz:number,geo:THREE.BufferGeometry,color:number,em=0.16)=>{
+      const m=new THREE.Mesh(geo,new THREE.MeshStandardMaterial({color,roughness:0.6,emissive:color,emissiveIntensity:em}));
+      m.position.set(hxToWorld(hx),y,hzToWorld(hz)); m.castShadow=true; this.scene.add(m); return m; };
+    const defs:{kind:string;name:string;x:number;y:number;z:number;color:number;geo:THREE.BufferGeometry}[]=[
+      {kind:"flour",name:"面粉袋",x:12.5,y:0.8,z:8.5,color:0xf2ead8,geo:new THREE.BoxGeometry(0.42,0.55,0.3)},
+      {kind:"flour",name:"面粉袋",x:88.5,y:0.8,z:44.5,color:0xf2ead8,geo:new THREE.BoxGeometry(0.42,0.55,0.3)},
+      {kind:"carpet",name:"卷地毯",x:36.5,y:0.55,z:34.5,color:0x7a3b4a,geo:new THREE.CylinderGeometry(0.22,0.22,1.5,12)},
+      {kind:"ladder",name:"折叠梯",x:58.5,y:0.9,z:52.5,color:0xb08a4a,geo:new THREE.BoxGeometry(0.5,1.7,0.12)},
+    ];
+    for(const d of defs){ const mesh=mk(d.x,d.y,d.z,d.geo,d.color); if(d.kind==="carpet")mesh.rotation.z=Math.PI/2;
+      this.pickups19.push({kind:d.kind,name:d.name,pos:mesh.position.clone(),mesh,taken:false}); }
+    mk(66.5,0.65,55.5,new THREE.BoxGeometry(1.0,1.3,0.9),0xd8dde2,0.05); // washer basement
+    mk(66.5,0.75,55.02,new THREE.CylinderGeometry(0.34,0.34,0.06,20),0x2c3844,0.12).rotation.x=Math.PI/2;
+    mk(26.5,1.5,28.5,new THREE.BoxGeometry(0.55,1.5,0.22),0x6a4a2e,0.06); // foyer wall clock
+    mk(26.5,1.95,28.36,new THREE.CylinderGeometry(0.24,0.24,0.05,20),0xf0e6cc,0.14).rotation.x=Math.PI/2;
+    mk(52.5,1.25,6.5,new THREE.BoxGeometry(0.9,1.5,0.1),0xcfe4ea,0.28); // dressing mirror
+    mk(10.5,0.65,12.5,new THREE.BoxGeometry(1.4,1.3,0.9),0xe8eef2,0.05); // kitchen freezer
+  }
+  private line19():string{ const b:string[]=[];
+    if(this.washerT>0)b.push(`🫧洗衣机${Math.ceil(this.washerT)}秒`);
+    if(this.clockT>=0)b.push(`🕰挂钟${Math.ceil(this.clockT)}秒后报时`);
+    if(this.flour)b.push(`🌾面粉${this.flour}[互动撒]`);
+    if(this.flourT>0)b.push(`👣脚印显形${Math.ceil(this.flourT)}秒`);
+    if(this.hasCarpet)b.push("🧶卷地毯[互动铺]");
+    if(this.freezerT>0)b.push(`🧊冰柜躲藏${Math.ceil(this.freezerT)}秒`);
+    if(this.hasLadder)b.push("🪜折叠梯");
+    return b.length?" · "+b.join(" "):""; }
+  private prompt19():string|null{
+    for(const p of this.pickups19) if(!p.taken&&p.pos.distanceTo(this.player.pos)<1.8) return `捡${p.name}`;
+    if(this.near17(66.5,55.5,2.2)) return this.washerBroken?"洗衣机被她砸坏了——过天修好":this.washerT>0?"洗衣机在震——她会来地下室":this.washerCd>0?`洗衣机冷却 ${Math.ceil(this.washerCd)} 秒`:"启动洗衣机——震动声把她引到地下室";
+    if(this.near17(26.5,28.5,2.2)) return this.clockT>=0?`挂钟 ${Math.ceil(this.clockT)} 秒后报时——快离开玄关`:"给挂钟上弦——20秒后报时引她来玄关";
+    if(this.near17(52.5,6.5,2.2)) return this.mirrorCd>0?`梳妆镜反光冷却 ${Math.ceil(this.mirrorCd)} 秒`:"晃梳妆镜反光——她在附近会被晃住几秒";
+    if(this.near17(10.5,12.5,2.2)) return this.freezerT>0?"在冰柜里躲着——再按互动出来（最多20秒）":"钻进冰柜躲藏（她很难察觉，但别冻太久）";
+    if(this.hasLadder&&this.near17(26.5,32.5,2.6)) return this.ladderUsed?"折叠梯已架在门厅夹层下":"架折叠梯爬上门厅夹层（捷径，梯子留下）";
+    if(this.flour>0&&this.player.sneaking) return "撒面粉——她踩过会留下显形脚印45秒";
+    if(this.hasCarpet) return "铺卷地毯——站在上面脚步几乎无声";
+    return null;
+  }
+  private interact19():boolean{
+    for(const p of this.pickups19){ if(!p.taken&&p.pos.distanceTo(this.player.pos)<1.8){
+      p.taken=true;p.mesh.visible=false;this.audio.pickup();
+      if(p.kind==="flour"){this.flour++;this.toast(`拿到面粉袋（${this.flour}）——潜行时按互动撒下，她踩过留显形脚印`);}
+      else if(p.kind==="carpet"){this.hasCarpet=true;this.toast("拿到卷地毯——按互动铺在脚下，站上去脚步几乎无声");}
+      else {this.hasLadder=true;this.toast("拿到折叠梯——带到门厅夹层下架起来爬捷径");}
+      this.pushHud(true);return true; } }
+    if(this.near17(66.5,55.5,2.2)){
+      if(this.washerBroken){this.toast("洗衣机被砸坏了，过天修好");return true;}
+      if(this.washerT>0){this.toast("洗衣机正在震");return true;}
+      if(this.washerCd>0){this.toast(`洗衣机冷却 ${Math.ceil(this.washerCd)} 秒`);return true;}
+      this.washerT=16;this.washerPulse=0;this.audio.stinger(0.4);
+      this.toast("洗衣机轰隆震起来——她会来地下室查，快从另一边绕走");
+      if(this.settings.subtitles)this.showSubtitle("洗衣机震动声"); this.pushHud(true);return true; }
+    if(this.near17(26.5,28.5,2.2)){
+      if(this.clockT>=0){this.toast("挂钟已经上弦了");return true;}
+      this.clockT=20;this.audio.click();this.toast("挂钟上弦——20 秒后报时引她来玄关，先躲好");
+      this.pushHud(true);return true; }
+    if(this.near17(52.5,6.5,2.2)){
+      if(this.mirrorCd>0){this.toast(`梳妆镜冷却 ${Math.ceil(this.mirrorCd)} 秒`);return true;}
+      const e=this.activeEnemy; this.mirrorCd=45;
+      if(e&&!e.downed&&e.state!=="dormant"&&e.pos.distanceTo(this.player.pos)<13){
+        e.knockDown(4);e.raiseAnger(1);this.audio.stinger(0.55);this.vibrate(60);
+        this.unlockAchievement("mirror-blind");this.toast("镜面反光晃住她了——4 秒，快跑！她更生气了");
+      } else this.toast("晃了晃梳妆镜——她不在附近，反光没用上");
+      this.pushHud(true);return true; }
+    if(this.near17(10.5,12.5,2.2)){
+      if(this.freezerT>0){this.freezerT=0;this.toast("从冰柜里爬出来了");this.pushHud(true);return true;}
+      const e=this.activeEnemy;
+      if(e&&e.state==="chase"&&e.pos.distanceTo(this.player.pos)<6){this.toast("她正盯着你——钻冰柜会被她拖出来，先甩开视线");return true;}
+      this.freezerT=20;this.audio.creak("wardrobe");this.toast("钻进冰柜——她很难察觉你，最多躲 20 秒，再按互动出来");
+      this.pushHud(true);return true; }
+    if(this.hasLadder&&this.near17(26.5,32.5,2.6)){
+      this.hasLadder=false;this.ladderUsed=true;
+      this.player.pos.set(hxToWorld(26.5),2.62,hzToWorld(30.5));this.player.vel.set(0,0,0);
+      this.audio.creak("wardrobe");this.toast("架梯爬上门厅夹层——捷径！梯子留在这里");
+      this.pushHud(true);return true; }
+    if(this.flour>0&&this.player.sneaking){
+      this.flour--;this.flourT=45;this.audio.click();
+      this.toast("面粉撒下了——45 秒内她踩过的地方会留下发亮脚印，HUD 也报她方位");
+      this.pushHud(true);return true; }
+    if(this.hasCarpet){
+      this.hasCarpet=false;
+      const mesh=new THREE.Mesh(new THREE.BoxGeometry(2.6,0.05,2.6),
+        new THREE.MeshStandardMaterial({color:0x7a3b4a,roughness:1,emissive:0x7a3b4a,emissiveIntensity:0.08}));
+      mesh.position.set(this.player.pos.x,0.04,this.player.pos.z);this.scene.add(mesh);
+      this.carpetPlaced={pos:mesh.position.clone(),mesh};
+      this.toast("地毯铺好了——站在上面移动几乎无声（她听不见脚步）");
+      this.pushHud(true);return true; }
+    return false;
+  }
+  private update19(dt:number){
+    this.washerCd=Math.max(0,this.washerCd-dt); this.mirrorCd=Math.max(0,this.mirrorCd-dt);
+    if(this.washerT>0){ this.washerT-=dt; this.washerPulse-=dt;
+      const pos=new THREE.Vector3(hxToWorld(66.5),0,hzToWorld(55.5));
+      if(this.washerPulse<=0){this.washerPulse=2.5;this.activeEnemy?.hearNoise(pos,40,"decoy");}
+      const e=this.activeEnemy;
+      if(e&&!e.downed&&e.state!=="dormant"&&e.pos.distanceTo(pos)<2.8){
+        this.washerT=0;this.washerBroken=true;e.raiseAnger(1);this.audio.stinger(0.65);this.vibrate(70);
+        this.unlockAchievement("washer-lure");this.toast("她把洗衣机砸停了——更生气了，过天修好");this.pushHud(true);
+      } else if(this.washerT<=0){this.washerCd=80;this.toast("洗衣机停了——冷却 80 秒");this.pushHud(true);} }
+    if(this.clockT>=0){ this.clockT-=dt;
+      if(this.clockT<0){ const pos=new THREE.Vector3(hxToWorld(26.5),0,hzToWorld(28.5));
+        this.activeEnemy?.hearNoise(pos,42,"decoy");this.audio.stinger(0.6);
+        if(this.settings.subtitles)this.showSubtitle("挂钟报时声");
+        this.toast("挂钟报时了——她正往玄关来");this.pushHud(true);} }
+    if(this.flourT>0){ this.flourT-=dt; this.flourMarkT-=dt;
+      const e=this.activeEnemy;
+      if(e&&this.flourMarkT<=0){ this.flourMarkT=0.7;
+        const m=new THREE.Mesh(new THREE.CircleGeometry(0.22,12),
+          new THREE.MeshBasicMaterial({color:0xfff6dd,transparent:true,opacity:0.85}));
+        m.rotation.x=-Math.PI/2;m.position.set(e.pos.x,0.06,e.pos.z);this.scene.add(m);
+        this.flourMarks.push(m); if(this.flourMarks.length>40){const old=this.flourMarks.shift();if(old)this.scene.remove(old);}
+        if(this.flourMarks.length===3)this.unlockAchievement("flour-tracks"); }
+      if(this.flourT<=0){for(const m of this.flourMarks)this.scene.remove(m);this.flourMarks=[];this.pushHud(true);} }
+    if(this.freezerT>0){ this.freezerT-=dt;
+      const e=this.activeEnemy; if(e)e.noticeMult*=0.12;
+      if(this.freezerT<=0){this.player.injured=true;this.toast("冻太久了——爬出来腿都僵了，找绷带！");this.pushHud(true);} }
+    if(this.carpetPlaced&&this.player.pos.distanceTo(this.carpetPlaced.pos)<1.5){
+      const e=this.activeEnemy; if(e)e.noticeMult*=0.85; }
+  }
   private portalInReach(): { label: string; to: { x: number; z: number }; lockedTool?: string } | null {
     for (const p of PORTALS) {
       const ends: [{ x: number; z: number }, { x: number; z: number }][] = [
@@ -3073,6 +3206,7 @@ export class Engine {
       return;
     }
     const camDir = this.player.camera.getWorldDirection(this.vCamDir);
+    if (this.interact19()) return;
     if (this.interact18()) return;
     if (this.interact17()) return;
     if (this.interact16()) return;
@@ -3429,6 +3563,7 @@ export class Engine {
       this.update16(dt);
       this.update17(dt);
       this.update18(dt);
+      this.update19(dt);
       // v0.4 broken attic floor: fall to foyer, loud
       this.brokenFloorCd = Math.max(0, this.brokenFloorCd - dt);
       if (this.brokenFloorCd <= 0 && !this.hiding.active) {
@@ -3529,7 +3664,8 @@ export class Engine {
       const door = this.level.doorInReach(this.player.camera.position, camDir);
       const escP = this.escapeInReach();
       const portalP = this.portalInReach();
-      if (this.prompt18()) prompt = this.prompt18();
+      if (this.prompt19()) prompt = this.prompt19();
+      else if (this.prompt18()) prompt = this.prompt18();
       else if (this.prompt17()) prompt = this.prompt17();
       else if (this.prompt16()) prompt = this.prompt16();
       else if (this.prompt15()) prompt = this.prompt15();
@@ -3876,7 +4012,7 @@ export class Engine {
         (this.signalBattery ? " · 🔋信号电池" : "") +
         (this.signalT >= 0 ? ` · 📡信号${Math.ceil(this.signalT)}秒` : "") +
         this.compassHint() +
-        this.line17() + this.line18() +
+        this.line17() + this.line18() + this.line19() +
         this.stagingLine() + this.routeChecklist() +
         (this.day > 1 ? ` · 📈第${this.day}天她更快听更远` : "") +
         (this.droppedTools.length ? ` · 🧲地上:${this.droppedTools.map((d) => TOOL_NAMES[d.tool]).join("、")}` : "") +
