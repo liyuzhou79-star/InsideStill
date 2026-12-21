@@ -252,6 +252,9 @@ export class Engine {
   /** v0.5 atmosphere: blackout seconds left, radio event timer, lightning */
   private blackoutT = 0;
   private apparition: THREE.Group | null = null; private apparitionT = 0; private nextApparition = 28; // v0.116 corridor apparition
+  /** v0.131 phantom variants: 0 ahead / 1 side peek / 2 behind whisper, no repeat */
+  private apparitionKind = -1; private apparitionDelayT = 0; private apparitionGazeT = 0;
+  private lastAmbientKind = -1; // v0.131 event director: no same event twice
   private nextRadioEvent = 55;
   private packAlertCd = 0; private exitGuardCd = 0; // v0.118 pack coordination
   private alarmLight: THREE.PointLight | null = null; // v0.124 final alarm
@@ -281,6 +284,8 @@ export class Engine {
   private enemyAcc = new Map<object, number>();
   private trailT = 0;
   private lightCandidates: { f: Level["fixtures"][number]; d: number; mult: number }[] = [];
+  /** v0.131 FPS: pooled candidate slots, reused every frame (no GC churn) */
+  private lightCandPool: { f: Level["fixtures"][number]; d: number; mult: number }[] = [];
   private enemyCtx: import("./enemy").EnemyContext | null = null;
   private shadowCasters = new Set<THREE.Mesh>();
   private shadowScanN = 0;
@@ -2104,20 +2109,87 @@ export class Engine {
     //  - flare: a DEAD light down some corridor sputters alive, then dies
     //    again (lure — something to walk toward)
     this.nextAmbientEvent -= dt;
-    // v0.116 apparition: brief figure ahead in corridor, gone when approached
-    if (this.apparitionT > 0) { this.apparitionT -= dt; if (this.apparitionT <= 0 && this.apparition) this.apparition.visible = false; }
+    // v0.131 phantom variants (praised): ahead / side peek / behind whisper.
+    // Position is validated against walls+furniture; approaching banishes it.
+    if (this.apparitionDelayT > 0) {
+      this.apparitionDelayT -= dt;
+      if (this.apparitionDelayT <= 0 && this.apparition && this.state === "playing") {
+        this.apparition.visible = true; this.apparitionT = 1.6; this.apparitionGazeT = 0;
+      }
+    }
+    if (this.apparitionT > 0 && this.apparition) {
+      this.apparitionT -= dt;
+      const dx = this.apparition.position.x - this.player.pos.x;
+      const dz = this.apparition.position.z - this.player.pos.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist < 2.2) this.apparitionT = 0; // walked into it: gone
+      if (this.apparitionKind === 2 && dist > 0.01) {
+        // behind-whisper figure only dies once actually looked at
+        const fx = -Math.sin(this.player.yaw), fz = -Math.cos(this.player.yaw);
+        if ((dx * fx + dz * fz) / dist > 0.92) { this.apparitionGazeT += dt; if (this.apparitionGazeT > 0.35) this.apparitionT = 0; }
+        else this.apparitionGazeT = 0;
+      }
+      if (this.apparitionT <= 0) this.apparition.visible = false;
+    }
     this.nextApparition -= dt;
-    if (this.nextApparition <= 0 && this.state === "playing" && this.activeEnemy?.state !== "chase" && this.apparition) {
-      this.nextApparition = 26 + Math.random() * 22; // v0.130 slightly more often (praised)
+    if (this.nextApparition <= 0 && this.state === "playing" && this.activeEnemy?.state !== "chase" && this.apparition && this.apparitionT <= 0 && this.apparitionDelayT <= 0) {
+      this.nextApparition = 26 + Math.random() * 22;
+      let kind = Math.floor(Math.random() * 3);
+      if (kind === this.apparitionKind) kind = (kind + 1) % 3; // never same twice
       const fx = -Math.sin(this.player.yaw), fz = -Math.cos(this.player.yaw);
-      this.apparition.position.set(this.player.pos.x + fx * 6.5, 0, this.player.pos.z + fz * 6.5); // v0.130 closer
-      this.apparition.lookAt(this.player.pos.x, 0, this.player.pos.z);
-      this.apparition.visible = true; this.apparitionT = 1.25; // v0.130 lingers a touch longer
-      this.audio.stinger(0.4); this.fearSpike = Math.min(1, this.fearSpike + 0.42); this.vibrate(40); // v0.130 volume unchanged (keep low)
+      const rx = -fz, rz = fx; // right vector
+      const px = this.player.pos.x, pz = this.player.pos.z;
+      const free = (x: number, z: number) => !this.level.solidAtWorld(x, z);
+      let placed = false;
+      if (kind === 0) {
+        for (const d of [6.5, 5, 4]) if (free(px + fx * d, pz + fz * d)) {
+          this.apparition.position.set(px + fx * d, 0, pz + fz * d); placed = true; break;
+        }
+      } else if (kind === 1) {
+        const side = Math.random() < 0.5 ? -1 : 1;
+        for (const d of [3.5, 3]) {
+          const x = px + fx * d + rx * side * 1.2, z = pz + fz * d + rz * side * 1.2;
+          if (free(x, z)) { this.apparition.position.set(x, 0, z); placed = true; break; }
+        }
+      } else {
+        for (const d of [4, 3.2]) if (free(px - fx * d, pz - fz * d)) {
+          this.apparition.position.set(px - fx * d, 0, pz - fz * d); placed = true; break;
+        }
+      }
+      if (placed) {
+        this.apparitionKind = kind;
+        this.apparition.lookAt(px, 0, pz);
+        this.apparition.rotation.z = kind === 1 ? 0.28 : 0; // side peek: head/body tilt
+        if (kind === 2) {
+          this.apparition.visible = false; this.apparitionDelayT = 0.4;
+          this.audio.whisper(); this.vibrate(25);
+          this.fearSpike = Math.min(1, this.fearSpike + 0.3);
+        } else {
+          this.apparition.visible = true;
+          this.apparitionT = kind === 1 ? 0.9 : 1.25;
+          this.audio.stinger(0.4); this.vibrate(40);
+          this.fearSpike = Math.min(1, this.fearSpike + 0.42);
+        }
+      }
     }
     if (this.nextAmbientEvent <= 0 && this.state === "playing") {
       this.nextAmbientEvent = randRange(Math.random, 13, 30); // v0.130 random events a bit denser
       if (this.activeEnemy?.state !== "chase") {
+        // v0.131 sound-event pool (atmosphere only, never alerts enemies,
+        // volume stays low): distant door / pipe groan / far footsteps.
+        let evKind = Math.floor(Math.random() * 4); // 0 light, 1 door, 2 pipe, 3 steps
+        if (evKind === this.lastAmbientKind) evKind = (evKind + 1) % 4;
+        this.lastAmbientKind = evKind;
+        if (evKind === 1) {
+          this.audio.doorAt(14 + Math.random() * 10, Math.random() * 1.6 - 0.8, "close");
+          this.fearSpike = Math.min(1, this.fearSpike + 0.1);
+        } else if (evKind === 2) {
+          this.audio.pipeGroan();
+          this.fearSpike = Math.min(1, this.fearSpike + 0.08);
+        } else if (evKind === 3) {
+          this.audio.entityStep(16 + Math.random() * 8, Math.random() * 1.6 - 0.8);
+          this.fearSpike = Math.min(1, this.fearSpike + 0.12);
+        } else {
         const wantFlare = Math.random() < 0.45;
         const dead = wantFlare
           ? fixtures.filter((f) => {
@@ -2147,6 +2219,7 @@ export class Engine {
             this.fearSpike = Math.min(1, this.fearSpike + 0.12);
           }
         }
+        } // v0.131 end light-event branch
       }
     }
 
@@ -2226,7 +2299,10 @@ export class Engine {
       }
 
       if (mult > 0.04 && (f.state !== "off" || this.fixtureFlare.has(f.index)))
-        candidates.push({ f, d: dSq, mult });
+        { const i = candidates.length; // v0.131 pooled slot
+          let slot = this.lightCandPool[i];
+          if (!slot) { slot = { f, d: dSq, mult }; this.lightCandPool[i] = slot; }
+          slot.f = f; slot.d = dSq; slot.mult = mult; candidates.push(slot); }
     }
 
     // v0.72 assign point lights at ~30Hz (flicker mult still per-frame above)
