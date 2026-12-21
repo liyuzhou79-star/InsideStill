@@ -403,7 +403,7 @@ export class Player {
     if (moving) {
       // FPS basis for yaw: forward = (-sin,-cos), right = (cos,-sin)
       const len = Math.hypot(ix, iz);
-      const nx = ix / len, nz = iz / len;
+      const mag = Math.min(1, len); const nx = ix / len * mag, nz = iz / len * mag; // v0.94 analog stick: partial tilt = partial speed
       wx = (cos * nx + sin * nz) * maxSpeed;
       wz = (-sin * nx + cos * nz) * maxSpeed;
     }
