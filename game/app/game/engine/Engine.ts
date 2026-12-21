@@ -152,6 +152,7 @@ export class Engine {
   private day = 1;
   /** seconds until she (re)activates after wake-up */
   private wakeDelayT = Engine.FIRST_SPAWN_DELAY;
+  private secondSpawnT = -1; // v0.87 stagger second hunter
   /** v0.2 held door tools */
   private tools = new Set<string>();
   private items: Items;
@@ -1066,7 +1067,7 @@ export class Engine {
     });
     if (this.activeEnemy) {
     }
-    this.wakeDelayT = Engine.FIRST_SPAWN_DELAY;
+    this.wakeDelayT = this.difficulty.id === "easy" ? 12 : this.difficulty.id === "fast" ? 5 : 8; this.secondSpawnT = -1;
     for (const v of this.vases) { v.fallen = false; v.mesh.rotation.z = 0; v.mesh.position.y = 0; }
     this.signalT = -1;
     this.gramBroken=false; this.gramT=0; this.gasUsed=false; this.gasT=0; this.wellT=-1;
@@ -1900,7 +1901,7 @@ export class Engine {
       if (this.mode.id !== "practice" && this.wakeDelayT > 0) {
         this.wakeDelayT -= dt;
         if (this.wakeDelayT <= 0) {
-          if (!this.activeEnemy && !this.spawning) { this.spawnTier(0); if (this.difficulty.id !== "easy") this.spawnTier(1); }
+          if (!this.activeEnemy && !this.spawning) { this.spawnTier(0); if (this.difficulty.id !== "easy") this.secondSpawnT = 25; }
           else if (this.activeEnemy && this.activeEnemy.state === "dormant") {
             this.activeEnemy.activate(this.level.entitySpawnCell);
             this.audio.stinger(0.55);
@@ -1909,6 +1910,7 @@ export class Engine {
         }
       }
 
+      if (this.secondSpawnT > 0) { this.secondSpawnT -= dt; if (this.secondSpawnT <= 0 && this.enemies.length < 2) this.spawnTier(1); }
       const camDir = this.player.camera.getWorldDirection(this.vCamDir);
       for (const e of this.enemies) {
         if (this.cheats.freeze && !e.dying) continue;

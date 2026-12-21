@@ -860,7 +860,7 @@ export class Enemy {
     const speed = (this.frozen || this.attackT > 0 || this.hitT > 0 || this.fakeLeave?.phase === 1
       ? 0
       : this.state === "chase"
-        ? CHASE_SPEED * this.chaseMult
+        ? CHASE_SPEED * m.chase * this.chaseMult / 0.95
         : this.state === "stalk"
           ? STALK_SPEED * m.stalk
           : this.state === "search"
