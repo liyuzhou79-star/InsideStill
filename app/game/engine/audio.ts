@@ -50,7 +50,7 @@ const SAMPLE_URLS = {
   growl: "monster-growl.ogg",
   heartbeat: "heartbeat.ogg",
   stinger: "jumpscare-stinger.ogg",
-  music: "laowu-bgm-piano.mp3",
+  music: "laowu-bgm-piano-v2.mp3",
   step1: "footsteps-wood-1.ogg",
   step2: "footsteps-wood-2.ogg",
   step3: "footsteps-wood-3.ogg",
@@ -76,7 +76,7 @@ const PIANO_SAMPLES: [number, string][] = [
 ];
 
 /** music bed rest level — under the drone/room tone, ducked 50% in chase */
-const MUSIC_BASE = 0.5; // v0.7 approved piano track, mean -23dB
+const MUSIC_BASE = 0.9; // v0.125 approved piano track audible (mean -23dB), chase ducks to 45% not silence
 
 export class GameAudio {
   private ctx: AudioContext | null = null;
@@ -108,6 +108,7 @@ export class GameAudio {
   private bgmNextAt = 0;
   private nextChaseBeat = 0;
   private humNoteIdx = 0;
+  private stepAlt = false;
 
   // sample path: raw bytes fetch at construction, decode after init()
   private rawSamples = new Map<string, Promise<ArrayBuffer | null>>();
@@ -141,26 +142,30 @@ export class GameAudio {
   };
 
   constructor() {
-    // Kick off downloads immediately; decoding waits for the AudioContext.
+    // v0.125 BGM root cause: plain fetch() of ./assets/audio/* is blocked
+    // in the Android WebView (file://), so buffers stayed null and the
+    // piano never played. Bridge-first like models/textures (v0.61/v0.76),
+    // fetch fallback for browser dev.
+    const load = (path: string): Promise<ArrayBuffer | null> => {
+      try {
+        const bridge = (globalThis as { LaowuAssets?: { readBase64?: (p: string) => string } }).LaowuAssets;
+        const b64 = bridge?.readBase64?.(path);
+        if (b64) {
+          const bin = atob(b64);
+          const bytes = new Uint8Array(bin.length);
+          for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+          return Promise.resolve(bytes.buffer);
+        }
+      } catch { /* fall through to fetch */ }
+      return fetch(`./${path}`)
+        .then((r) => { if (!r.ok) throw new Error(`http ${r.status}`); return r.arrayBuffer(); })
+        .catch((err) => { this.warnSample(path, err); return null; });
+    };
     for (const [key, file] of Object.entries(SAMPLE_URLS)) {
-      this.rawSamples.set(
-        key,
-        fetch(`./assets/audio/${file}`)
-          .then((r) => {
-            if (!r.ok) throw new Error(`http ${r.status}`);
-            return r.arrayBuffer();
-          })
-          .catch((err) => {
-            this.warnSample(key, err);
-            return null;
-          }),
-      );
+      this.rawSamples.set(key, load(`assets/audio/${file}`));
     }
     for (const [midi, name] of PIANO_SAMPLES) {
-      const key = `piano-${midi}`;
-      this.rawSamples.set(key, fetch(`./assets/audio/piano/${name}.mp3`)
-        .then((r) => { if (!r.ok) throw new Error(`http ${r.status}`); return r.arrayBuffer(); })
-        .catch((err) => { this.warnSample(key, err); return null; }));
+      this.rawSamples.set(`piano-${midi}`, load(`assets/audio/piano/${name}.mp3`));
     }
   }
 
@@ -534,11 +539,11 @@ export class GameAudio {
       }
       this.nextHum = 6 + Math.random() * 7;
     }
-    // v0.5 thunder: flash first, rumble follows
+    // v0.89 cellar: no thunder underground — distant pipe groan instead
     this.nextThunder -= dt;
     if (this.nextThunder <= 0) {
-      this.thunder();
-      this.nextThunder = 26 + Math.random() * 42;
+      this.pipeGroan();
+      this.nextThunder = 22 + Math.random() * 38;
     }
 
     // Heartbeat (P7): the sample loops, rate/gain driven by the old fear
@@ -668,7 +673,7 @@ export class GameAudio {
 
     // Positional synth thump stays — it carries the weight.
     const osc = ctx.createOscillator();
-    osc.frequency.setValueAtTime(58, t);
+    this.stepAlt = !this.stepAlt; osc.frequency.setValueAtTime(this.stepAlt ? 58 : 44, t); // v0.85 dragging limp: alternate heavy/light step
     osc.frequency.exponentialRampToValueAtTime(26, t + 0.16);
     const og = ctx.createGain();
     og.gain.setValueAtTime(vol, t);
@@ -846,6 +851,60 @@ export class GameAudio {
   doorOpen() {
     if (!this.ctx) return;
     this.play("doorOpen", { vol: 0.8 });
+  }
+
+  /** v0.88 cellar drip, positional synth plink */
+  drip(pan: number, vol: number) {
+    if (!this.ctx) return;
+    const ctx = this.ctx, t = ctx.currentTime;
+    const o = ctx.createOscillator(); o.type = "sine";
+    o.frequency.setValueAtTime(1400 + Math.random() * 500, t);
+    o.frequency.exponentialRampToValueAtTime(700, t + 0.09);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(vol, t);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.16);
+    const pn = ctx.createStereoPanner(); pn.pan.value = Math.max(-1, Math.min(1, pan));
+    o.connect(g); g.connect(pn); pn.connect(this.sfx);
+    o.start(t); o.stop(t + 0.2);
+    // v0.89 echo plink off stone, quieter and opposite-ish
+    const o2 = ctx.createOscillator(); o2.type = "sine";
+    o2.frequency.setValueAtTime(950 + Math.random() * 300, t + 0.22);
+    o2.frequency.exponentialRampToValueAtTime(520, t + 0.32);
+    const g2 = ctx.createGain();
+    g2.gain.setValueAtTime(vol * 0.35, t + 0.22);
+    g2.gain.exponentialRampToValueAtTime(0.0001, t + 0.42);
+    const pn2 = ctx.createStereoPanner(); pn2.pan.value = Math.max(-1, Math.min(1, -pan * 0.6));
+    o2.connect(g2); g2.connect(pn2); pn2.connect(this.sfx);
+    o2.start(t + 0.22); o2.stop(t + 0.45);
+  }
+
+  /** v0.89 distant pipe groan: low metallic bend, random side */
+  pipeGroan() {
+    if (!this.ctx) return;
+    const ctx = this.ctx, t = ctx.currentTime;
+    const o = ctx.createOscillator(); o.type = "sawtooth";
+    const f = 68 + Math.random() * 40;
+    o.frequency.setValueAtTime(f, t);
+    o.frequency.linearRampToValueAtTime(f * 1.35, t + 0.7);
+    o.frequency.linearRampToValueAtTime(f * 0.8, t + 1.6);
+    const bp = ctx.createBiquadFilter(); bp.type = "bandpass"; bp.frequency.value = 320; bp.Q.value = 9;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(0.028, t + 0.5);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 1.8);
+    const pn = ctx.createStereoPanner(); pn.pan.value = Math.random() * 1.6 - 0.8;
+    o.connect(bp); bp.connect(g); g.connect(pn); pn.connect(this.sfx);
+    o.start(t); o.stop(t + 1.9);
+  }
+
+  /** v0.86 positional door: volume/pan by distance, locked rattle lower. */
+  doorAt(dist: number, pan: number, kind: "open" | "close" | "locked" | "forced") {
+    if (!this.ctx || dist > 34) return;
+    const vol = Math.min(0.85, 9 / (dist + 2));
+    const key = kind === "open" || kind === "forced" ? "doorOpen" : "doorCreak";
+    const rate = kind === "locked" ? 0.72 : kind === "forced" ? 0.86 : kind === "close" ? 0.92 : 1;
+    if (this.play(key, { vol: kind === "locked" ? vol * 0.7 : vol, rate, pan })) return;
+    this.creak("under-bed");
   }
 
   /** P7: item pickup — sample, with the old click as fallback. */

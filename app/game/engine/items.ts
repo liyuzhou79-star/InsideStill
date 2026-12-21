@@ -6,13 +6,6 @@ import { AMMO_PER_BOX, WEAPONS, WeaponId } from "./weapons";
 import { HideSpotState } from "./hiding";
 import { hxToWorld, hzToWorld, LOCKED_ROOMS, ROOMS } from "./house";
 
-/** v0.2 door locks: three locks, three tools (own design). */
-export const DOOR_LOCKS = [
-  { id: "padlock", name: "挂锁", tool: "brass-key", toolName: "黄铜钥匙" },
-  { id: "chain", name: "铁锁", tool: "bolt-cutters", toolName: "铁钥匙" },
-  { id: "bolt", name: "铜锁", tool: "crowbar", toolName: "铜钥匙" },
-  { id: "electric", name: "电锁", tool: "screwdriver", toolName: "螺丝刀" },
-] as const;
 export const TOOL_NAMES: Record<string, string> = {
   "brass-key": "黄铜钥匙",
   "bolt-cutters": "铁钥匙",
@@ -59,10 +52,8 @@ const PICKUP_FALLBACK_SIZE = 0.38;
 export class Items {
   pickups: Pickup[] = [];
   exitOpen = false;
-  /** v0.2: all three door locks removed */
+  /** v0.125: gate opens directly when 8 books collected */
   exitUnlocked = false;
-  /** v0.2: lock ids still on the front door */
-  locksLeft: string[] = DOOR_LOCKS.filter((l) => l.id !== "electric").map((l) => l.id);
   /** v0.2: which of the five own presets this run uses (0-4) */
   readonly presetIndex: number;
 
@@ -238,26 +229,6 @@ export class Items {
     pickup.group.add(grip);
   }
 
-  /**
-   * v0.2: try to remove one front-door lock with held tools.
-   * Returns a Chinese message; sets exitUnlocked when the last lock goes.
-   */
-  tryUnlock(tools: Set<string>): string {
-    for (const lock of DOOR_LOCKS) {
-      if (!this.locksLeft.includes(lock.id)) continue;
-      if (tools.has(lock.tool)) {
-        this.locksLeft = this.locksLeft.filter((id) => id !== lock.id);
-        if (this.locksLeft.length === 0) {
-          this.exitUnlocked = true;
-          return `${lock.name}开了——大门三道锁全开，快跑！`;
-        }
-        return `${lock.name}开了，还剩 ${this.locksLeft.length} 道锁`;
-      }
-      return `${lock.name}锁着——需要${lock.toolName}`;
-    }
-    return "大门已经开了";
-  }
-
   /** Cheap cone test — what the player could grab right now. */
   findInteractable(camPos: THREE.Vector3, camDir: THREE.Vector3): Interactable | null {
     for (let i = 0; i < this.pickups.length; i++) {
@@ -289,7 +260,7 @@ export class Items {
     if (dd < 3 && toDoor.normalize().dot(camDir) > 0.7) {
       return this.exitUnlocked
         ? { type: "door", label: this.exitOpen ? "逃出去" : "推开大门" }
-        : { type: "door", label: `大门还剩 ${this.locksLeft.length} 道锁` };
+        : { type: "door", label: "大门封着" };
     }
     return null;
   }
@@ -316,7 +287,7 @@ export class Items {
       if (p.taken) continue;
       p.group.rotation.y = time * 0.9 + p.phase;
       p.group.position.y = p.basePos.y + 0.07 + Math.sin(time * 2 + p.phase) * 0.03;
-      const glow = 0.08 + (Math.sin(time * 2.1 + p.phase) + 1) * 0.06;
+      const isKey = p.item.includes("key"); const glow = (p.item === "book" ? 0.22 : isKey ? 0.3 : 0.08) + (Math.sin(time * (isKey ? 3.4 : 2.1) + p.phase) + 1) * (p.item === "book" ? 0.12 : isKey ? 0.18 : 0.06); // v0.102 keys glint faster than books
       for (const m of p.mats) m.emissiveIntensity = glow;
     }
 
