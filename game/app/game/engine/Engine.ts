@@ -256,6 +256,7 @@ export class Engine {
   private apparition: THREE.Group | null = null; private apparitionT = 0; private nextApparition = 40; // v0.116 corridor apparition
   private nextRadioEvent = 55;
   private packAlertCd = 0; private exitGuardCd = 0; // v0.118 pack coordination
+  private bellRopeCd = [0,0,0]; private genFuelT = 0; // v0.122 bells + fuel
   private genCranks = 0; private genOn = false; private floodMesh: THREE.Mesh | null = null; private genLight: THREE.PointLight | null = null; // v0.121 generator+pump
   private lightningT = 0;
   private lightningLight: THREE.AmbientLight | null = null;
@@ -381,6 +382,12 @@ export class Engine {
       const wheel = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.06, 8, 20), new THREE.MeshStandardMaterial({ color: 0x8a2a1a, roughness: 0.5, metalness: 0.5 }));
       wheel.position.set(hxToWorld(88), 1.0, hzToWorld(87.2)); this.scene.add(wheel);
       this.genLight = new THREE.PointLight(0xffc266, 0, 14); this.genLight.position.set(hxToWorld(88), 2.2, hzToWorld(88)); this.scene.add(this.genLight);
+    }
+    for (const [bx,bz] of [[27,5],[45,41],[83,7]] as const) { // v0.122 bell ropes (own geometry)
+      const rope = new THREE.Mesh(new THREE.CylinderGeometry(0.03,0.03,2.4,6), new THREE.MeshStandardMaterial({ color: 0x9a7b4f, roughness: 0.9 }));
+      rope.position.set(hxToWorld(bx), 1.8, hzToWorld(bz)); this.scene.add(rope);
+      const bell = new THREE.Mesh(new THREE.ConeGeometry(0.34,0.5,12), new THREE.MeshStandardMaterial({ color: 0xb08a3e, roughness: 0.35, metalness: 0.85 }));
+      bell.position.set(hxToWorld(bx), 2.9, hzToWorld(bz)); this.scene.add(bell);
     }
     this.fixtureMult = new Float32Array(this.level.fixtures.length).fill(-1);
 
@@ -1614,6 +1621,7 @@ export class Engine {
     document.exitPointerLock();
   }
 
+  private bellInReach() { const pts=[[27,5],[45,41],[83,7]] as const; for(let i=0;i<3;i++) if(Math.hypot(hxToWorld(pts[i][0])-this.player.pos.x,hzToWorld(pts[i][1])-this.player.pos.z)<2.2) return i; return -1; } // v0.122
   private genInReach() { return Math.hypot(hxToWorld(88) - this.player.pos.x, hzToWorld(88) - this.player.pos.z) < 2.4; } // v0.121
   private tryInteract() {
     // Hidden: E is always "get out".
@@ -1622,9 +1630,11 @@ export class Engine {
       return;
     }
     const camDir = this.player.camera.getWorldDirection(this.vCamDir);
+    const bellI = this.bellInReach();
+    if (bellI >= 0 && this.bellRopeCd[bellI] <= 0) { this.bellRopeCd[bellI]=45; this.audio.stinger(0.8); const pts=[[27,5],[45,41],[83,7]] as const; const bp=this.player.pos.clone(); bp.x=hxToWorld(pts[bellI][0]); bp.z=hzToWorld(pts[bellI][1]); this.enemies.forEach((en)=>en.hearNoise(bp.clone(),80,"bell")); this.toast("钟声荡遍地窖——它们都朝这边来了，快走"); this.pushHud(true); return; }
     if (!this.genOn && this.genInReach()) { // v0.121 crank generator 3x, loud, drains flood + lights east wing
       this.genCranks++; this.audio.click(); this.enemies.forEach((en) => en.hearNoise(this.player.pos.clone(), 26));
-      if (this.genCranks >= 3) { this.genOn = true; if (this.genLight) this.genLight.intensity = 2.2; this.toast("发电机响了——东翼积水退了，灯亮了"); }
+      if (this.genCranks >= 3) { this.genOn = true; this.genFuelT = 180; if (this.genLight) this.genLight.intensity = 2.2; this.toast("发电机响了——东翼积水退了，灯亮了"); }
       else this.toast(`摇发电机 ${this.genCranks}/3——声音很大`);
       this.pushHud(true); return;
     }
@@ -1928,6 +1938,8 @@ export class Engine {
       { const gx0=this.player.pos.x-hxToWorld(0); this.player.speedMult = (!this.genOn && gx0 > 72) ? 0.55 : 1; } // v0.121 wading slows you
       this.player.update(dt, t);
       if (this.genOn && this.floodMesh && this.floodMesh.position.y > -0.4) this.floodMesh.position.y -= dt * 0.08; // v0.121 pump drains
+      for (let i=0;i<3;i++) this.bellRopeCd[i]=Math.max(0,this.bellRopeCd[i]-dt); // v0.122
+      if (this.genOn) { this.genFuelT-=dt; if (this.genFuelT<=0) { this.genOn=false; this.genCranks=0; if(this.genLight)this.genLight.intensity=0; if(this.floodMesh)this.floodMesh.position.y=0.16; this.toast("发电机没油熄火了——东翼又淹了"); } } // v0.122 fuel
       { const gx=this.player.pos.x-hxToWorld(0), gz=this.player.pos.z-hzToWorld(0); for(const r of ROOMS) if(gx>=r.rect.x0&&gx<=r.rect.x1+1&&gz>=r.rect.z0&&gz<=r.rect.z1+1) this.visitedRooms.add(r.id); const last=this.trail[this.trail.length-1]; if(!last||Math.hypot(gx-last.x,gz-last.z)>2){this.trail.push({x:gx,z:gz}); if(this.trail.length>400)this.trail.shift();} } // v0.99/v0.105
       this.updateHidingExit(dt);
 
@@ -2082,7 +2094,8 @@ export class Engine {
       const hit = this.items.findInteractable(this.player.camera.position, camDir);
       const door = this.level.doorInReach(this.player.camera.position, camDir);
       const escP = this.escapeInReach();
-      if (!this.genOn && this.genInReach()) prompt = `摇发电机 ${this.genCranks}/3`;
+      const bellP=this.bellInReach(); if (bellP>=0) prompt = this.bellRopeCd[bellP]>0 ? `钟绳（${Math.ceil(this.bellRopeCd[bellP])}秒）` : "拉钟绳引开它们";
+      else if (!this.genOn && this.genInReach()) prompt = `摇发电机 ${this.genCranks}/3`;
       else if (escP) prompt = escP.ok ? escP.label : escP.need;
       else if (this.drawerInReach()) prompt = this.player.sneaking ? "安静搜抽屉（慢但无声）" : "搜抽屉（有声·潜行可安静搜）";
       else if (door && (!hit || hit.type !== "door")) prompt = door.locked ? "锁着的门" : door.open ? "关门" : "开门";
