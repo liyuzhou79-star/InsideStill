@@ -30,6 +30,7 @@ export const FURNITURE_SLUGS = [
   "chair",
   "bookshelf",
   "fridge",
+  "kitchen-counter",
 ];
 
 const SPECS: Record<string, FurnSpec> = {
@@ -63,7 +64,25 @@ const SPECS: Record<string, FurnSpec> = {
  */
 export function loadFurnitureModels(level: Level) {
   for (const inst of level.furniture) {
-    const spec = SPECS[inst.def.id];
+    // v0.62: generic keyword swap so every reference furniture kind uses a
+    // clean CC-BY model (wardrobe/bed/table/chair/bookshelf/fridge/sofa),
+    // not a placeholder box. Yaw faces the room from its wall.
+    let spec = SPECS[inst.def.id];
+    if (!spec) {
+      const id = inst.def.id;
+      const slug = id.includes("wardrobe") ? "wardrobe"
+        : id.includes("bookshelf") ? "bookshelf"
+        : id.includes("chair") ? "chair"
+        : id.includes("table") ? "table"
+        : id.includes("bed") && !id.includes("bedroom") ? "bed"
+        : id === "kitchen-counter" ? "kitchen-counter"
+        : null;
+      if (slug) {
+        const def0 = inst.def;
+        const yaw = def0.w >= def0.d ? 0 : Math.PI / 2;
+        spec = { slug, yaw, fit: slug === "wardrobe" || slug === "bookshelf" ? "contain" : "footprint" };
+      }
+    }
     if (!spec) continue;
     const def = inst.def;
     void loadGLTF(`./assets/models/${spec.slug}/scene.glb`)

@@ -1518,6 +1518,15 @@ export class Engine {
     // platform hx31.3..34 hz24..34 @2.62, ramp hz34..40.5 descending south;
     // geometry matches level.groundHeightHouse so feet land on the boards.
     add(box(2.7, 0.14, 10, wood), 32.65, 2.55, 29); // platform slab
+    // v0.62 north landing segment (L shape, gap over hallway doorway)
+    add(box(2, 0.14, 2.6, wood), 21, 2.55, 23.3);
+    add(box(9, 0.14, 2.6, wood), 29.5, 2.55, 23.3);
+    for (let i = 0; i < 16; i++) {
+      const bal = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.85, 6), railMat);
+      add(bal, 25.4 + i * 0.55, 3.05, 24.45);
+    }
+    add(box(9, 0.07, 0.08, railMat), 29.5, 3.5, 24.45);
+    for (const px of [21, 26, 30, 33.5]) add(box(0.16, 2.5, 0.16, darkWood), px, 1.25, 24.3);
     for (let i = 0; i < 17; i++) {
       const bal = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.85, 6), railMat);
       add(bal, 31.45, 3.05, 24.3 + i * 0.58);

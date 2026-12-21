@@ -38,6 +38,10 @@ export const WALL_HALF = 0.12; // partition walls are 24cm thick
  * Actors carry an elevated state so walking UNDER the platform stays 0. */
 export const MEZZ_H = 2.62;
 export function groundHeightHouse(hx: number, hz: number): number {
+  // v0.62 L-shaped landing: east platform + north platform segments
+  // overlooking the foyer (gap hx22..25 over the hallway doorway so
+  // ground pathing through the door stays unblocked).
+  if (hz >= 22 && hz < 24.6 && ((hx >= 20 && hx < 22) || (hx >= 25 && hx < 34))) return MEZZ_H;
   if (hx < 31.3 || hx >= 34) return 0;
   if (hz >= 24 && hz < 34) return MEZZ_H;
   if (hz >= 34 && hz < 40.5) return MEZZ_H * (40.5 - hz) / 6.5;
