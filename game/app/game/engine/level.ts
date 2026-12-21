@@ -95,7 +95,7 @@ export interface DoorState {
   pos: THREE.Vector3;
   open: boolean;
   /** seconds she still needs to push it open (0 = not pushing) */
-  pushT: number;
+  pushT: number; jamT: number;
   pivot: THREE.Group;
   baseAngle: number;
   angle: number;
@@ -939,7 +939,7 @@ export class Level {
       this.doors.push({
         index, kind: d.kind,
         cells: [{ x: gx, z: gz }, d.kind === "V" ? { x: gx, z: gz + 1 } : { x: gx + 1, z: gz }],
-        pos, open: !locked, pushT: 0, pivot, baseAngle, angle: openAngle, swingV: 0, locked,
+        pos, open: !locked, pushT: 0, jamT: 0, pivot, baseAngle, angle: openAngle, swingV: 0, locked,
       });
       if (locked) {
         const st = this.doors[this.doors.length - 1];
@@ -968,7 +968,7 @@ export class Level {
       const stiff = 26, damp = 6.5;
       d.swingV += ((target - d.angle) * stiff - d.swingV * damp) * dt;
       d.angle += d.swingV * dt;
-      const rattle = d.pushT > 0 ? Math.sin(performance.now() * 0.045) * 0.035 : 0;
+      const rattle = d.pushT > 0 ? Math.sin(performance.now() * 0.045) * (d.jamT > 0 ? 0.07 : 0.035) : 0; // v0.90 jammed door shakes harder
       d.pivot.rotation.y = d.angle + rattle;
     }
   }

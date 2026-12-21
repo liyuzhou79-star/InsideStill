@@ -1131,6 +1131,7 @@ export class Engine {
   private updateEnemyDoors(dt: number) {
     // v0.86 both enemies push doors (was active only, second stuck), positional sound
     for (const d of this.level.doors) {
+      if (d.jamT > 0) d.jamT -= dt;
       if (d.open || d.locked) continue;
       let pushing = false;
       for (const e of this.enemies) {
@@ -1139,7 +1140,7 @@ export class Engine {
       }
       if (pushing) {
         if (d.pushT <= 0) {
-          d.pushT = 1.2;
+          d.pushT = d.jamT > 0 ? 2.6 : 1.2; // v0.90 jammed door buys time
           d.swingV += 0.9;
           const a = this.doorPan(d.pos); this.audio.doorAt(a.dist, a.pan, "locked");
         }
@@ -1627,7 +1628,9 @@ export class Engine {
       // v0.64 door noise by stance: sneak = near-silent, walk = soft creak
       // she may hear nearby, sprint-close = slam that pulls her. No narration.
       const slam = !door.open && this.player.sprinting;
+      const wasOpen = door.open;
       this.level.setDoorOpen(door, !door.open, this.player.sneaking ? 0.7 : slam ? 4.2 : 2.2);
+      if (wasOpen && this.player.sprinting) door.jamT = 6; // v0.90 sprint-slammed door jams: she needs longer to force it
       { const a = this.doorPan(door.pos); this.audio.doorAt(a.dist, a.pan, door.open ? "open" : "close"); }
       if (!this.player.sneaking) {
         this.enemies.forEach((en) => en.hearNoise(door.pos.clone(), slam ? 20 : 8));
