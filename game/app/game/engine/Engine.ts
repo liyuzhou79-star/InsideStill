@@ -376,7 +376,7 @@ export class Engine {
       this.audio.playerStep(sprinting);
       // v0.3 footstep noise: sprinting carries, walking is local, sneak silent
       if (!this.hiding.active) {
-        this.enemies.forEach((en) => en.hearNoise(this.player.pos, sprinting ? 15 : 6));
+        this.enemies.forEach((en) => en.hearNoise(this.player.pos, sprinting ? 15 : (this.player.flashlightOn ? 6 : 4))); // v0.111 dark walking quieter
       }
     };
 
