@@ -743,3 +743,9 @@ v0.4 开工前逐房研究 Granny Wiki（Granny's House 页 + Category:Rooms）�
 - Screaming Brain CC0 污渍纹理做墙面贴花（走廊/房间墙随机 24 处），锁门换 CC0 金属纹理，一眼认出锁门。
 - 删 ITEM_PRESETS 死数据、portal 残留、spider 字段。
 - 验收：tsc、构建、截图看贴花、APK。等真机验。
+
+## v0.81-test 设计卡（地图标注+手电预警）
+- 平面图：锁房红底标「锁」，出口厅标 EXIT，玩家红点带朝向箭头。
+- 敌人 8 米内手电开始闪烁（越近越抖），当预警用，不加文字旁白。
+- 删 safePad 残留字段。
+- 验收：tsc、构建、APK。等真机验。

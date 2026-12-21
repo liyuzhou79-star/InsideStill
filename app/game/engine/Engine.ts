@@ -11,7 +11,7 @@ import { Weapons, WEAPONS, WEAPON_SLOTS, AMMO_PER_BOX, WeaponId } from "./weapon
 import { Hiding, HIDE_EXIT_TIME } from "./hiding";
 import { FURNITURE_SLUGS, loadFurnitureModels } from "./furniture";
 import { randRange } from "./rng";
-import { DOORWAYS, hxToWorld, hzToWorld, PORTALS, ROOMS, ZONE_NAMES } from "./house";
+import { DOORWAYS, hxToWorld, hzToWorld, PORTALS, ROOMS, LOCKED_ROOMS, ZONE_NAMES } from "./house";
 
 export type GameState = "idle" | "playing" | "paused" | "dying" | "dead" | "won";
 
@@ -2217,8 +2217,8 @@ export class Engine {
     }
 
     // Enemy interference with the flashlight.
-    if (hunter) {
-      const d = hunter.pos.distanceTo(playerPos);
+    if (this.enemies.length) {
+      const d = Math.min(...this.enemies.map((en) => en.pos.distanceTo(playerPos)));
       this.player.flashlightInterference = d < 9 ? (1 - d / 9) * 0.85 : 0;
     } else {
       this.player.flashlightInterference = 0;
@@ -2305,13 +2305,17 @@ export class Engine {
     const cv = document.createElement("canvas"); cv.width = 720; cv.height = 500; cv.style.cssText = "width:100%;height:calc(100% - 24px)";
     const g = cv.getContext("2d")!;
     for (const r of ROOMS) {
-      g.fillStyle = r.id === "exit-hall" ? "#5a3a1a" : r.id === "entry" ? "#2a4a2a" : "#3a3428";
+      g.fillStyle = r.id === "exit-hall" ? "#5a3a1a" : r.id === "entry" ? "#2a4a2a" : LOCKED_ROOMS.includes(r.id) ? "#5a1f1f" : "#3a3428";
       g.fillRect(r.rect.x0 * 10, r.rect.z0 * 10, (r.rect.x1 - r.rect.x0 + 1) * 10, (r.rect.z1 - r.rect.z0 + 1) * 10);
       g.strokeStyle = "#c9b078"; g.strokeRect(r.rect.x0 * 10, r.rect.z0 * 10, (r.rect.x1 - r.rect.x0 + 1) * 10, (r.rect.z1 - r.rect.z0 + 1) * 10);
       g.fillStyle = "#e8d9b0"; g.font = "11px sans-serif"; g.fillText(r.name, r.rect.x0 * 10 + 3, r.rect.z0 * 10 + 14);
+      if (LOCKED_ROOMS.includes(r.id)) { g.fillStyle = "#ff8888"; g.fillText("锁", r.rect.x0 * 10 + 3, r.rect.z0 * 10 + 28); }
+      if (r.id === "exit-hall") { g.fillStyle = "#ffd977"; g.font = "bold 13px sans-serif"; g.fillText("EXIT", r.rect.x0 * 10 + 3, r.rect.z0 * 10 + 30); }
     }
     const px = (this.player.pos.x - hxToWorld(0)) * 10, pz = (this.player.pos.z - hzToWorld(0)) * 10;
     g.fillStyle = "#ff4444"; g.beginPath(); g.arc(px, pz, 6, 0, 7); g.fill();
+    const fx = Math.sin(this.player.yaw), fz = Math.cos(this.player.yaw);
+    g.strokeStyle = "#ff4444"; g.lineWidth = 3; g.beginPath(); g.moveTo(px, pz); g.lineTo(px - fx * 16, pz - fz * 16); g.stroke();
     el.appendChild(cv);
     el.onclick = () => { el.remove(); this.mapEl = null; };
     document.body.appendChild(el); this.mapEl = el;
