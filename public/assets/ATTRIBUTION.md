@@ -64,3 +64,9 @@ CC-BY assets require credit to the author (listed below). No CC-NC / CC-ND / CC-
 - BGM track (`audio/laowu-bgm-piano.mp3`, 82s loop): original sparse piano composition rendered from Salamander Grand Piano samples (Alexander Holm, CC BY 3.0, see above). User-approved 2026-12-21.
 - Bathtub / Toilet / Bathroom Sink (`models/bathtub/`, `models/toilet/`, `models/bathroom-sink/`): Kenney Furniture Kit, Kenney (kenney.nl), CC0 1.0 Universal (https://kenney.nl/assets/furniture-kit). GLB files unchanged.
 - Pediatric Hospital Crib (`models/crib/`): Mint (mint.gg), CC0 1.0 Universal, static GLB (https://mint.gg/free-3d-models/pediatric-hospital-crib). Embedded textures downscaled to 512px for package size; geometry unchanged.
+
+## Textures (`textures/`)
+
+| File | Name | Author | License | Source |
+|------|------|--------|---------|--------|
+| horror-brick.jpg, horror-wall.jpg, horror-floor.jpg, horror-stone.jpg | Horror Texture Pack (256x256) | Screaming Brain Studios | CC0 | https://screamingbrainstudios.itch.io/horror-texture-pack |

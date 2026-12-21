@@ -8,6 +8,26 @@ import { mulberry32, randRange, ValueNoise } from "./rng";
  * believable surface relief.
  */
 
+
+/** v0.76 Screaming Brain Studios Horror Texture Pack (CC0), bridge-first
+ * like models: Android WebView file:// reads are blocked on device. */
+const horrorTexCache = new Map<string, THREE.Texture>();
+export function loadHorrorTexture(name: string): THREE.Texture {
+  let t = horrorTexCache.get(name);
+  if (t) return t;
+  const bridge = (globalThis as { LaowuAssets?: { readBase64?: (p: string) => string } }).LaowuAssets;
+  let url = `./assets/textures/${name}`;
+  try {
+    const b64 = bridge?.readBase64?.(`assets/textures/${name}`);
+    if (b64) url = `data:image/jpeg;base64,${b64}`;
+  } catch { /* fall back to relative URL */ }
+  t = new THREE.TextureLoader().load(url);
+  t.wrapS = THREE.RepeatWrapping; t.wrapT = THREE.RepeatWrapping;
+  t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
+  horrorTexCache.set(name, t);
+  return t;
+}
+
 export interface PBRMaps {
   map: THREE.CanvasTexture;
   normalMap: THREE.CanvasTexture;

@@ -18,6 +18,7 @@ import {
   ROOMS,
 } from "./house";
 import {
+  loadHorrorTexture,
   makeConcreteMaps,
   makeDoorTexture,
   makeExitSignTexture,
@@ -554,10 +555,12 @@ export class Level {
         default: maps = makePlasterMaps(seed + 7, [180, 174, 160]); break; // "plaster"
       }
       m = new THREE.MeshStandardMaterial({
-        map: maps.map,
+        // v0.76 CC0 horror textures: brick corridors, grime room walls
+        map: id === "concrete" ? loadHorrorTexture("horror-brick.jpg")
+          : id === "plaster" ? loadHorrorTexture("horror-wall.jpg") : maps.map,
         normalMap: maps.normalMap,
         roughnessMap: maps.roughnessMap,
-        normalScale: new THREE.Vector2(0.8, 0.8),
+        normalScale: new THREE.Vector2(0.35, 0.35),
       });
       wallSets.set(id, m);
       return m;
@@ -578,12 +581,12 @@ export class Level {
         normalScale: new THREE.Vector2(0.7, 0.7),
       }),
       concrete: new THREE.MeshStandardMaterial({
-        map: garageConcrete.map, normalMap: garageConcrete.normalMap, roughnessMap: garageConcrete.roughnessMap,
+        map: loadHorrorTexture("horror-floor.jpg"), normalMap: garageConcrete.normalMap, roughnessMap: garageConcrete.roughnessMap,
         normalScale: new THREE.Vector2(0.7, 0.7),
       }),
     };
     const ceilMat = new THREE.MeshStandardMaterial({
-      map: plasterCeil.map,
+      map: loadHorrorTexture("horror-stone.jpg"),
       normalMap: plasterCeil.normalMap,
       roughnessMap: plasterCeil.roughnessMap,
       normalScale: new THREE.Vector2(0.5, 0.5),
