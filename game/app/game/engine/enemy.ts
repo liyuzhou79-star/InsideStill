@@ -775,7 +775,9 @@ export class Enemy {
         break;
       }
       case "chase": {
-        this.frozen = false;
+        // v0.104 cellar rule: the small one freezes in a direct torch beam
+        this.frozen = this.cfg.slug === "small-one" && observed && ctx.flashlightOn && dist > 3;
+        if (this.frozen) { this.observedTime += dt; if (this.observedTime > 2.2) { this.frozen = false; this.observedTime = 0; } } else this.observedTime = Math.max(0, this.observedTime - dt);
         // Climbing into furniture mid-chase snaps the thread instantly —
         // unless it saw you climb in (the engine fires a spot check then).
         if (ctx.playerHidden) {
