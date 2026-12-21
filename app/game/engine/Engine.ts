@@ -1131,16 +1131,21 @@ export class Engine {
     const creakSpots: [number, number][] = [
       [20, 4], [20, 13], [6, 32], [32, 9], [26, 20], [36, 37], [10, 27], [36, 25], [85.5, 5.5], [97, 13.5], [127, 5], [143, 5], [88, 43], [75, 55], [131, 40], // v0.71 attic/basement/secret creaks
       [97, 3], [103, 18], [95, 17], [137, 56], [24, 57], [136, 69], [125, 85], // v0.72 bedroom1 diagonal/meat/shed/sewer creaks
+      [14, 12], [34, 20], [20, 6], [143, 8], [138, 17], // v0.74 map clusters: dining/living seam, foyer->study band, kitchen south, nursery band, special diagonal
     ];
     const plankMat = new THREE.MeshStandardMaterial({ color: 0x4a3826, roughness: 0.95 });
-    for (const [hx, hz] of creakSpots) {
+    // v0.74 FPS: all creak patches in one instanced draw
+    const patches = new THREE.InstancedMesh(new THREE.BoxGeometry(1.1, 0.02, 1.1), plankMat, creakSpots.length);
+    const m4 = new THREE.Matrix4();
+    creakSpots.forEach(([hx, hz], i) => {
       const pos = new THREE.Vector3(hxToWorld(hx), 0, hzToWorld(hz));
-      const patch = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.02, 1.1), plankMat);
-      patch.position.set(pos.x, 0.012, pos.z);
-      patch.receiveShadow = true;
-      this.scene.add(patch);
+      m4.makeTranslation(pos.x, 0.012, pos.z);
+      patches.setMatrixAt(i, m4);
       this.creaks.push({ pos, cd: 0 });
-    }
+    });
+    patches.receiveShadow = true;
+    patches.instanceMatrix.needsUpdate = true;
+    this.scene.add(patches);
 
     // Story notes — own text fragments.
     const noteDefs: { x: number; y: number; z: number; text: string }[] = [

@@ -477,7 +477,7 @@ export const PORTALS: PortalDef[] = [
   { id: "window-backyard", label: "翻窗去后院", a: { x: 20, z: 17 }, b: { x: 10, z: 55 } },
   { id: "shed-tunnel-portal", label: "隧道去地下", a: { x: 24, z: 67 }, b: { x: 88, z: 58 } },
   { id: "trapdoor-sewer", label: "开活板门下下水道", a: { x: 6, z: 32 }, b: { x: 124, z: 68 }, lockedTool: "brass-key", enemyUsable: false },
-  { id: "vent-attic-bathroom", label: "钻通风管下去", a: { x: 130, z: 2 }, b: { x: 85, z: 5 }, oneWay: true, enemyUsable: false },
+  { id: "vent-attic-bathroom", label: "钻通风管下去", a: { x: 121, z: 5 }, b: { x: 85, z: 5 }, oneWay: true, enemyUsable: false },
 ];
 export const ZONE_NAMES: Record<string, string> = {
   ground: "地面层", upper: "上层", attic: "阁楼", basement: "地下室", secret: "秘密区", backyard: "后院", sewer: "下水道",
