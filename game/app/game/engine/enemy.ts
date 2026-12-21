@@ -87,6 +87,21 @@ export const ENEMIES: EnemyConfig[] = [
     stepLength: 0.4,
     screechInterval: 9,
   },
+  {
+    // v0.114 third hunter: tall, slow patrol, relentless chase, deep south spawn
+    slug: "tall-one",
+    displayName: "高个子",
+    height: 1.88,
+    yawOffset: 0,
+    speedMultipliers: { roam: 0.72, stalk: 0.95, chase: 0.9, search: 0.95 },
+    killRange: 1.45,
+    attackWindup: 0.55,
+    hp: 140,
+    clips: { idle: "Idle", walk: "Walk", attack: "Attack" },
+    runTimeScale: 0.9,
+    stepLength: 0.75,
+    screechInterval: 11,
+  },
 ];
 
 // Base speeds (m/s). Chase deliberately faster than player sprint 4.7:

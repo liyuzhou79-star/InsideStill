@@ -153,6 +153,7 @@ export class Engine {
   /** seconds until she (re)activates after wake-up */
   private wakeDelayT = Engine.FIRST_SPAWN_DELAY;
   private secondSpawnT = -1; // v0.87 stagger second hunter
+  private thirdSpawnT = -1; // v0.114 tall one from deep south
   private dripT = 4; private promptT = 0; // v0.92 prompt scan throttle // v0.88 ambient drips
   /** v0.2 held door tools */
   private tools = new Set<string>();
@@ -965,7 +966,7 @@ export class Engine {
     e.onStairs = () => { this.toast("楼梯有脚步声——她换层了"); if (this.settings.subtitles) this.showSubtitle("楼梯有脚步声——她换层了"); this.audio.creak("wardrobe"); };
     e.onTeleport = () => { /* v0.63 no puff: stairs are walked, not teleported */ };
     // v0.78: she starts centre-east, small one starts north-west corner
-    e.activate(tier === 0 ? this.level.entitySpawnCell : { x: 11, z: 9 });
+    e.activate(tier === 0 ? this.level.entitySpawnCell : tier === 1 ? { x: 11, z: 9 } : { x: 19, z: 75 }); if (tier === 2) { e.hearMult *= 1.35; e.noticeMult *= 0.85; }
     this.enemies.push(e);
     if (tier === 0) this.activeEnemy = e;
     this.audio.stinger(0.55);
@@ -1068,7 +1069,7 @@ export class Engine {
     });
     if (this.activeEnemy) {
     }
-    this.wakeDelayT = this.difficulty.id === "easy" ? 12 : this.difficulty.id === "fast" ? 5 : 8; this.secondSpawnT = -1;
+    this.wakeDelayT = this.difficulty.id === "easy" ? 12 : this.difficulty.id === "fast" ? 5 : 8; this.secondSpawnT = -1; this.thirdSpawnT = -1;
     for (const v of this.vases) { v.fallen = false; v.mesh.rotation.z = 0; v.mesh.position.y = 0; }
     this.signalT = -1;
     this.gramBroken=false; this.gramT=0; this.gasUsed=false; this.gasT=0; this.wellT=-1;
@@ -1911,7 +1912,7 @@ export class Engine {
       if (this.mode.id !== "practice" && this.wakeDelayT > 0) {
         this.wakeDelayT -= dt;
         if (this.wakeDelayT <= 0) {
-          if (!this.activeEnemy && !this.spawning) { this.spawnTier(0); if (this.difficulty.id !== "easy") this.secondSpawnT = 25; }
+          if (!this.activeEnemy && !this.spawning) { this.spawnTier(0); if (this.difficulty.id !== "easy") { this.secondSpawnT = 25; this.thirdSpawnT = this.difficulty.id === "fast" ? 55 : 80; } }
           else if (this.activeEnemy && this.activeEnemy.state === "dormant") {
             this.activeEnemy.activate(this.level.entitySpawnCell);
             this.audio.stinger(0.55);
@@ -1921,6 +1922,7 @@ export class Engine {
       }
 
       if (this.secondSpawnT > 0) { this.secondSpawnT -= dt; if (this.secondSpawnT <= 0 && this.enemies.length < 2) this.spawnTier(1); }
+      if (this.thirdSpawnT > 0) { this.thirdSpawnT -= dt; if (this.thirdSpawnT <= 0 && this.enemies.length < 3) this.spawnTier(2); }
       const camDir = this.player.camera.getWorldDirection(this.vCamDir);
       for (const e of this.enemies) {
         if (this.cheats.freeze && !e.dying) continue;
