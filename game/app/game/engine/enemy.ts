@@ -199,7 +199,7 @@ export class Enemy {
   /** v0.64 alert snap pulse + spot-check cooldowns (hiding fairness) */
   private alertT = 0;
   private spotCheckCd = new Map<string, number>();
-  private peripheralT = 0;
+  private peripheralT = 0; private gazeBreakT = 0; // v0.103 look-away escape
   private prevPos = new THREE.Vector3();
   onStairs: (() => void) | null = null;
   /** v0.7 AI evolution */
@@ -768,6 +768,8 @@ export class Enemy {
         } else {
           this.observedTime = Math.max(0, this.observedTime - dt * 0.5);
         }
+        // v0.103 cellar rule: turn your back and walk calmly, she loses interest
+        if (facingDot < 0.15 && dist > 7 && !ctx.playerSprinting) { this.gazeBreakT += dt; if (this.gazeBreakT > 1.4) { this.gazeBreakT = 0; this.setState("search"); break; } } else this.gazeBreakT = 0;
         if (dist < (ctx.playerSneaking ? 5.5 : 8) * this.noticeMult && los && !this.frozen) this.setState("chase");
         if (dist > 36) this.setState("roam");
         break;
