@@ -27,17 +27,38 @@ export interface GltfInstance {
 const loader = new GLTFLoader();
 const cache = new Map<string, Promise<GLTF>>();
 
+type AssetBridge = { readBase64?: (path: string) => string };
+function bridgeBytes(url: string): ArrayBuffer | null {
+  // v0.61: native bridge (Android shell) returns package asset bytes as
+  // base64 — no file:// fetch, which device testing proved blocked even
+  // with every WebSettings file-access switch on.
+  const bridge = (globalThis as { LaowuAssets?: AssetBridge }).LaowuAssets;
+  if (!bridge?.readBase64 || !url.startsWith("./assets/")) return null;
+  const b64 = bridge.readBase64(url.slice(2));
+  if (!b64) throw new Error(`原生桥读不到 ${url.slice(2)}`);
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return bytes.buffer;
+}
+
 export function loadGLTF(url: string): Promise<GLTF> {
   let p = cache.get(url);
   if (!p) {
-    // v0.8: file:// WebView fetch can fail on the relative path; retry
-    // the absolute android_asset path before giving up.
-    p = loader.loadAsync(url).catch(async (err) => {
+    p = (async (): Promise<GLTF> => {
+      const errors: string[] = [];
+      try {
+        const buf = bridgeBytes(url);
+        if (buf) return await loader.parseAsync(buf, "");
+      } catch (e) { errors.push(`桥:${e instanceof Error ? e.message : String(e)}`); }
+      try { return await loader.loadAsync(url); }
+      catch (e) { errors.push(`相对:${e instanceof Error ? e.message : String(e)}`); }
       if (url.startsWith("./assets/")) {
-        return loader.loadAsync(`file:///android_asset/${url.slice(2)}`);
+        try { return await loader.loadAsync(`file:///android_asset/${url.slice(2)}`); }
+        catch (e) { errors.push(`绝对:${e instanceof Error ? e.message : String(e)}`); }
       }
-      throw err;
-    });
+      throw new Error(errors.join(" | ").slice(0, 220));
+    })();
     cache.set(url, p);
   }
   return p;

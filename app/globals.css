@@ -151,3 +151,5 @@ body {
   55%, 85% { transform: rotate(90deg); }
   100% { transform: rotate(90deg); }
 }
+.font-horror-en { font-family: "Creepster", "Courier New", monospace; }
+.font-horror-cn { font-family: "XiangcuiHorror", serif; }

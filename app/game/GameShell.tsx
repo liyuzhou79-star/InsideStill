@@ -60,7 +60,7 @@ function loadSound(): SoundSettings {
   return DEFAULT_SOUND;
 }
 
-export const APP_VERSION = "0.60-test";
+export const APP_VERSION = "0.61-test";
 const SAVE_KEYS_PREFIX = "laowu-";
 function collectSave(): string {
   const data: Record<string, string> = {};
@@ -91,54 +91,16 @@ function saveSummary() {
 }
 const TUTORIAL_STEPS: [string, string][] = [
   ["你在老屋里醒来", "五天时间。找黄铜钥匙、断线钳、撬棍，开大门三道锁逃出去；也能走地窖管道、棚屋侧门，或找汽油/火花塞/车钥匙修地下车库的车开出去。"],
-  ["移动与看向", "左摇杆移动、右半屏拖动看向，摇杆推满是冲刺。冲刺快，但脚步声会把她引来。"],
-  ["她听得见", "走路、响地板、开抽屉、扔东西都有声。潜行（SNEAK）几乎无声，背后她看不见——绕到她身后走。"],
+  ["移动与看向", "左下任意位置按住出摇杆移动、右半屏拖动看向，两根手指可同时。摇杆推满是冲刺。冲刺快，但脚步声会把她引来。"],
+  ["她听得见", "走路、响地板、开抽屉、扔东西都有声。蹲下潜行几乎无声，背后她看不见——绕到她身后走。"],
   ["躲起来", "衣柜和床底能躲，后院高草丛潜行蹲入也能躲。被她看见躲进去会被拖出来；躲时按潜行屏息，憋不住喘气会暴露。"],
   ["开锁与工具", "一次只能拿一件工具。武器只能放倒她一阵子，她会爬起来——趁她倒地赶紧搜。"],
   ["被抓不结束", "被抓就过一天，醒来继续，已开的锁保留。第五天被抓才是真失败。戴耳机，听她的哼唱方位。"],
   ["机关与求救", "她进桑拿房时在门外加热能热晕她；门厅铃铛能引她来；花瓶别碰倒。秘密区找信号电池，带去阁楼信号灯守 20 秒也能获救。"],
-  ["机关链", "锤子+木板能钉封起始卧室/厨房/书房门拖住她（她会砸开）；剪刀剪后院铁丝网；厨房冬瓜带去工坊铡台切开得阁楼小钥匙开箱；书房座机拨通后玄关座机响引她；玄关画像后有暗格；布玩偶按 Y 放下放哨，她靠近会吱声；保险丝装进地下配电箱全屋来电。"],
-  ["井口与机关二", "车库麻绳+阁楼摇柄装后院井口绞盘，摇 8 秒降下去是第六条逃生路；客厅留声机唱起来引她来查，她到跟前会砸坏；厨房煤油灯按 U 开关不耗手电但她更容易察觉，储藏室煤油壶补充；万能钥匙一次性开任意大门锁；肾上腺素按 B 加速 12 秒；下水道水阀放水让蜘蛛减速；厨房燃气灶布气，她进灶边爆燃放倒，你别站近。"],
-  ["机关四", "煤块投地下土房锅炉升压，满压她靠近喷蒸汽放倒；浴室淋浴水声引她来查；客厅钢琴琴声引她、她在附近可能被安抚降怒；香薰蜡烛在婴儿房烛台点燃，烛边她更难察觉；阁楼放鸽子去玄关扑腾引开她；后院晾衣床单后能躲15秒；厨房奶酪放储藏室鼠洞，老鼠吱声引她。"],
-  ["机关五", "地下车库按汽车喇叭全屋引她来车库；厨房微波炉定时15秒后叮声引她来厨房；胡椒粉潜行撒脚下，她踩中打喷嚏停5秒；浴室毛巾包着工具丢下不出声；衣帽间挂衣后面能躲18秒；后院推秋千吱呀引她来后院；餐厅拉吊灯摇晃，餐厅里她更难察觉你。"],
-  ["机关六", "厨房烤面包机定时12秒后弹起声引她来厨房；冰块潜行撒脚下她踩中滑倒8秒、40秒融化，机油泼脚下滑倒12秒；客厅电视雪花噪音引她来客厅，她到跟前会砸坏；窗帘后面能躲16秒；地下水泵水声引她来地下；阁楼摇横梁落灰，阁楼里她更难察觉你。"],
-  ["机关七", "厨房电水壶定时10秒后鸣笛声引她来厨房；胶水潜行涂脚下她踩中被粘住7秒、60秒干；缝纫间开缝纫机哒哒声引她来查，她到跟前会砸坏；储藏阁纸箱堆后面能躲18秒；后院开水龙头水声引她来后院；阁楼推倒模特哐当一声引她来阁楼；地下走廊开发电机轰隆声引她来地下，运转时手电慢慢回电。"],
-  ["机关八", "书房敲打字机哒哒声引她来查，她到跟前会砸坏；弹珠潜行撒脚下她踩中滑倒6秒、45秒滚散；楼梯柜里能躲16秒；工坊开电钻滋滋声引她来工坊；阁楼八音盒上弦18秒后响声引她来阁楼；厨房高压锅12秒后喷气声引她来厨房；后院拨风车吱呀引她来后院；浴缸里能躲15秒。被盯着时别钻躲藏点，先断视线再躲。"],
-  ["机关九", "棚屋开链锯轰鸣引她来查，她到跟前会砸坏；下水道拉铁链把蜘蛛引去排水道20秒；浴室开吹风机嗡嗡引她来查；婴儿房摇摇篮，她在附近可能被安抚降怒；后院敲狗盆狗叫引她来后院；地下隧道推矿车哐当引她来地下；上层浴室冲马桶哗啦引她来上层；香水瓶潜行撒脚下，她踩中停下闻香5秒。"],
-  ["机关十", "地下开吸尘器轰鸣引她来查，她到跟前会砸停；厨房电饭煲定时14秒后跳闸声引她来厨房；阁楼望远镜能确认她大致在哪层哪间（冷却60秒）；后院开喷水器水声引她来后院；餐厅桌下能躲16秒；图钉潜行撒脚下，她踩中跳脚停7秒；工坊砂轮磨工具耐久全满，但滋滋声引她来工坊；土房拿铁锹挖补给，挖土声会引她。被盯着时别钻桌下，先断视线再躲。"],
-  ["机关十一", "厨房开抽油烟机轰鸣引她来查，她到跟前会关掉；工坊开台锯滋滋引她来工坊；地下车库摇千斤顶哐当引她来地下；阁楼摇牢房铁门哐当引她来阁楼；后院摇篱笆门吱呀引她来后院；秘密区肉房开冷柜嗡嗡引她来秘密区；主卧床幔后面能躲16秒；蜂蜜罐潜行泼脚下，她踩中被粘住停6秒。被盯着时别钻床幔，先断视线再躲。"],
-  ["机关十二", "厨房开搅拌机轰鸣引她来查，她到跟前会关掉；工坊开空压机突突引她来工坊；书房开投影仪风扇嗡嗡引她来书房；阁楼摇摇椅吱呀引她来阁楼；后院开割草机轰鸣引她来后院；秘密区上层开节拍器哒哒引她来秘密区；阳光房绿植后面能躲16秒；沥青桶潜行泼脚下，她踩中被粘住停6秒。被盯着时别钻绿植，先断视线再躲。"],
-  ["机关十三", "厨房开洗碗机轰鸣引她来查，她到跟前会关掉；工坊开电焊机滋滋引她来工坊；书房开碎纸机哒哒引她来书房；阁楼开吊扇吱呀引她来阁楼；后院点烧烤炉噼啪引她来后院；秘密区中层开电风扇嗡嗡引她来秘密区；藏书角书架后面能躲16秒；树脂桶潜行泼脚下，她踩中被粘住停6秒。被盯着时别钻书架，先断视线再躲。"],
-  ["机关十四", "厨房开榨汁机轰鸣引她来查，她到跟前会关掉；工坊开角磨机滋滋引她来工坊；书房开打印机哒哒引她来书房；阁楼开排气扇嗡嗡引她来阁楼；后院开喷泉哗哗引她来后院；秘密区开除湿机嗡嗡引她来秘密区；屏风后面能躲16秒；松香块潜行撒脚下，她踩中被粘住停6秒。被盯着时别钻屏风，先断视线再躲。"],
-  ["机关十五", "厨房开咖啡机轰鸣引她来查，她到跟前会关掉；工坊开冲击钻哒哒引她来工坊；书房开传真机滋滋引她来书房；阁楼开电暖器嗡嗡引她来阁楼；后院开高压水枪哗哗引她来后院；秘密区开空气净化器嗡嗡引她来秘密区；落地钟后面能躲16秒；麦芽糖罐潜行泼脚下，她踩中被粘住停6秒。被盯着时别钻落地钟后，先断视线再躲。"],
-  ["机关十六", "厨房开面条机轰鸣引她来查，她到跟前会关掉；工坊开电锯滋滋引她来工坊；书房开扫描仪滋滋引她来书房；阁楼开加湿器嗡嗡引她来阁楼；后院开吹叶机轰鸣引她来后院；秘密区开烘干机嗡嗡引她来秘密区；衣柜顶上能躲16秒；糖浆罐潜行泼脚下，她踩中被粘住停6秒。被盯着时别爬衣柜顶，先断视线再躲。"],
-  ["机关十七", "厨房开豆浆机轰鸣引她来查，她到跟前会关掉；工坊开气钉枪哒哒引她来工坊；书房开电报机哒哒引她来书房；阁楼开电唱机引她来阁楼；后院开修枝剪引她来后院；秘密区开恒温箱嗡嗡引她来秘密区；浴帘后面能躲16秒；果酱罐潜行泼脚下，她踩中被粘住停6秒。被盯着时别钻浴帘后，先断视线再躲。"],
-  ["机关十八", "厨房开破壁机轰鸣引她来查，她到跟前会关掉；工坊开抛光机滋滋引她来工坊；书房开电动窗帘机引她来书房；阁楼开老电视机引她来阁楼；后院开打草机引她来后院；秘密区开排风机嗡嗡引她来秘密区；淋浴间里能躲16秒；炼乳罐潜行泼脚下，她踩中被粘住停6秒。被盯着时别钻淋浴间，先断视线再躲。"],
-  ["机关十九", "厨房开电饼铛滋滋引她来查，她到跟前会关掉；工坊开气泵突突引她来工坊；书房开空调嗡嗡引她来书房；阁楼开老收音机引她来阁楼；后院开柴油机轰鸣引她来后院；秘密区开制冰机嗡嗡引她来秘密区；衣帽架后面能躲16秒；奶糖罐潜行泼脚下，她踩中被粘住停6秒。被盯着时别钻衣帽架后，先断视线再躲。"],
-  ["机关二十", "厨房开绞肉机轰鸣引她来查，她到跟前会关掉；工坊开电刨滋滋引她来工坊；书房开台扇嗡嗡引她来书房；阁楼开手摇发电机引她来阁楼；后院开水泥搅拌机轰鸣引她来后院；秘密区开真空泵嗡嗡引她来秘密区；钢琴后面能躲16秒；棉花糖罐潜行泼脚下，她踩中被粘住停6秒。被盯着时别钻钢琴后，先断视线再躲。"],
-  ["机关二十一", "厨房开电烤箱滋滋引她来查，她到跟前会关掉；工坊开切割机滋滋引她来工坊；书房开电脑主机嗡嗡引她来书房；阁楼开旧冰箱嗡嗡引她来阁楼；后院开电动喷雾器哗哗引她来后院；秘密区开增压泵嗡嗡引她来秘密区；沙发后面能躲16秒；巧克力酱罐潜行泼脚下，她踩中被粘住停6秒。被盯着时别钻沙发后，先断视线再躲。"],
-  ["机关二十二", "厨房开电蒸锅滋滋引她来查，她到跟前会关掉；工坊开台钻滋滋引她来工坊；书房开暖风机嗡嗡引她来书房；阁楼开老电扇嗡嗡引她来阁楼；后院开电动三轮车嗡嗡引她来后院；秘密区开老式鼓风机嗡嗡引她来秘密区；门后面能躲16秒；花生酱罐潜行泼脚下，她踩中被粘住停6秒。被盯着时别钻门后，先断视线再躲。"],
-  ["机关二十三", "厨房开电陶炉滋滋引她来查，她到跟前会关掉；工坊开电圆锯滋滋引她来工坊；书房开电动订书机哒哒引她来书房；阁楼摇手摇风琴引她来阁楼；后院开老式拖拉机轰鸣引她来后院；秘密区开离心机嗡嗡引她来秘密区；壁橱里面能躲16秒；芝麻酱罐潜行泼脚下，她踩中被粘住停6秒。被盯着时别钻壁橱，先断视线再躲。"],
-  ["机关二十四", "厨房开电炖锅咕嘟引她来查，她到跟前会关掉；工坊开电锤哒哒引她来工坊；书房开电动削笔机滋滋引她来书房；阁楼拨老式座钟引她来阁楼；后院开电动播种机嗡嗡引她来后院；秘密区开空调压缩机嗡嗡引她来秘密区；酒柜后面能躲16秒；豆瓣酱罐潜行泼脚下，她踩中被粘住停6秒。被盯着时别钻酒柜后，先断视线再躲。"],
-  ["机关二十五", "厨房开空气炸锅滋滋引她来查，她到跟前会关掉；工坊开砂带机滋滋引她来工坊；书房开电动打孔机哒哒引她来书房；阁楼摇手摇磨豆机引她来阁楼；后院开电动施肥机嗡嗡引她来后院；秘密区开冷冻干燥机嗡嗡引她来秘密区；茶柜后面能躲16秒；辣椒酱罐潜行泼脚下，她踩中被粘住停6秒。被盯着时别钻茶柜后，先断视线再躲。"],
-  ["机关二十六", "厨房开早餐机滋滋引她来查，她到跟前会关掉；工坊开电动扳手哒哒引她来工坊；书房开电动装订机哒哒引她来书房；阁楼摇手摇磨面机引她来阁楼；后院开电动松土机嗡嗡引她来后院；秘密区开超声波清洗机嗡嗡引她来秘密区；鞋柜后面能躲16秒；番茄酱罐潜行泼脚下，她踩中被粘住停6秒。被盯着时别钻鞋柜后，先断视线再躲。"],
-  ["机关二十七", "厨房开电火锅咕嘟引她来查，她到跟前会关掉；工坊开电动螺丝刀滋滋引她来工坊；书房开电动裁纸机哒哒引她来书房；阁楼摇手摇脱粒机引她来阁楼；后院开电动喷灌机哗哗引她来后院；秘密区开恒温水浴锅嗡嗡引她来秘密区；餐边柜后面能躲16秒；沙拉酱罐潜行泼脚下，她踩中被粘住停6秒。被盯着时别钻餐边柜后，先断视线再躲。"],
-  ["机关二十八", "厨房开电煎锅滋滋引她来查，她到跟前会关掉；工坊开电动铆钉枪哒哒引她来工坊；书房开电动折纸机哒哒引她来书房；阁楼摇手摇榨油机引她来阁楼；后院开电动割灌机嗡嗡引她来后院；秘密区开真空干燥箱嗡嗡引她来秘密区；碗柜后面能躲16秒；黄油罐潜行泼脚下，她踩中被粘住停6秒。被盯着时别钻碗柜后，先断视线再躲。"],
-  ["机关二十九", "厨房开电烤盘滋滋引她来查，她到跟前会关掉；工坊开电动攻丝机滋滋引她来工坊；书房开电动覆膜机嗡嗡引她来书房；阁楼摇手摇压面机引她来阁楼；后院开电动旋耕机轰鸣引她来后院；秘密区开恒温培养箱嗡嗡引她来秘密区；储物柜后面能躲16秒；奶油罐潜行泼脚下，她踩中被粘住停6秒。被盯着时别钻储物柜后，先断视线再躲。"],
-  ["机关三十", "厨房开电热饭盒滋滋引她来查，她到跟前会关掉；工坊开电动热风枪滋滋引她来工坊；书房开老式幻灯机嗡嗡引她来书房；阁楼摇手摇纺车引她来阁楼；后院开老式抽水机哗哗引她来后院；秘密区开恒温摇床嗡嗡引她来秘密区；斗柜后面能躲16秒；枫糖浆罐潜行泼脚下，她踩中被粘住停6秒。被盯着时别钻斗柜后，先断视线再躲。"],
-  ["机关三十一", "厨房开电煮锅咕嘟引她来查，她到跟前会关掉；工坊开电动卷扬机哒哒引她来工坊；书房开电动绘图仪嗡嗡引她来书房；阁楼摇手摇织布机引她来阁楼；后院开电动碎枝机轰鸣引她来后院；秘密区开恒温水槽嗡嗡引她来秘密区；玄关柜后面能躲16秒；红糖罐潜行泼脚下，她踩中被粘住停6秒。被盯着时别钻玄关柜后，先断视线再躲。"],
-  ["机关三十二", "厨房开电焖锅咕嘟引她来查，她到跟前会关掉；工坊开电动弯管机滋滋引她来工坊；书房开电动压痕机哒哒引她来书房；阁楼摇手摇缫丝机引她来阁楼；后院开电动开沟机轰鸣引她来后院；秘密区开恒温振荡器嗡嗡引她来秘密区；博古架后面能躲16秒；白糖罐潜行泼脚下，她踩中被粘住停6秒。被盯着时别钻博古架后，先断视线再躲。"],
-  ["机关三十三", "厨房开电砂锅咕嘟引她来查，她到跟前会关掉；工坊开电动开槽机滋滋引她来工坊；书房开电动胶装机哒哒引她来书房；阁楼摇手摇轧棉机引她来阁楼；后院开电动培土机轰鸣引她来后院；秘密区开恒温油浴锅嗡嗡引她来秘密区；花架后面能躲16秒；冰糖罐潜行泼脚下，她踩中被粘住停6秒。被盯着时别钻花架后，先断视线再躲。"],
-  ["机关三十四", "厨房开电炒锅滋滋引她来查，她到跟前会关掉；工坊开电动倒角机滋滋引她来工坊；书房开电动标签机哒哒引她来书房；阁楼摇手摇脱水机引她来阁楼；后院开电动移苗机轰鸣引她来后院；秘密区开恒温沙浴锅嗡嗡引她来秘密区；梳妆台后面能躲16秒；桂花蜜罐潜行泼脚下，她踩中被粘住停6秒。被盯着时别钻梳妆台后，先断视线再躲。"],
-  ["机关三十五", "厨房开电汤锅咕嘟引她来查，她到跟前会关掉；工坊开电动铣床滋滋引她来工坊；书房开电动点钞机哒哒引她来书房；阁楼摇手摇绞肉机引她来阁楼；后院开电动收割机轰鸣引她来后院；秘密区开恒温磁力搅拌器嗡嗡引她来秘密区；壁炉后面能躲16秒；枇杷膏罐潜行泼脚下，她踩中被粘住停6秒。被盯着时别钻壁炉后，先断视线再躲。"],
-  ["机关三十六", "厨房开电蒸箱滋滋引她来查，她到跟前会关掉；工坊开电动喷枪滋滋引她来工坊；书房开电动热熔胶枪哒哒引她来书房；阁楼摇手摇水车引她来阁楼；后院开电动锄草机轰鸣引她来后院；秘密区开恒温灭菌器嗡嗡引她来秘密区；橱柜后面能躲16秒；杏子酱罐潜行泼脚下，她踩中被粘住停6秒。被盯着时别钻橱柜后，先断视线再躲。"],
-  ["机关三十七", "厨房开电炸锅滋滋引她来查，她到跟前会关掉；工坊开电动拉铆枪哒哒引她来工坊；书房开电动速印机哒哒引她来书房；阁楼摇手摇风箱引她来阁楼；后院开电动打捆机轰鸣引她来后院；秘密区开恒温电热套嗡嗡引她来秘密区；药柜后面能躲16秒；桃子酱罐潜行泼脚下，她踩中被粘住停6秒。被盯着时别钻药柜后，先断视线再躲。"],
-  ["机关三十八", "厨房开电炖盅咕嘟引她来查，她到跟前会关掉；工坊开电动磨光机滋滋引她来工坊；书房开电动压线机哒哒引她来书房；阁楼摇手摇轧花机引她来阁楼；后院开电动耘锄机轰鸣引她来后院；秘密区开恒温超声水槽嗡嗡引她来秘密区；吊柜后面能躲16秒；蓝莓酱罐潜行泼脚下，她踩中被粘住停6秒。被盯着时别钻吊柜后，先断视线再躲。"],
-  ["机关三十九", "厨房开电慢炖锅咕嘟引她来查，她到跟前会关掉；工坊开电动砂轮机滋滋引她来工坊；书房开电动装订打孔机哒哒引她来书房；阁楼摇手摇压榨机引她来阁楼；后院开电动除草机轰鸣引她来后院；秘密区开恒温水浴振荡器嗡嗡引她来秘密区；立柜后面能躲16秒；草莓酱罐潜行泼脚下，她踩中被粘住停6秒。被盯着时别钻立柜后，先断视线再躲。"],
-  ["机关四十", "厨房开电蒸蛋器滋滋引她来查，她到跟前会关掉；工坊开电动抛丸机滋滋引她来工坊；书房开电动切纸机哒哒引她来书房；阁楼摇手摇碾米机引她来阁楼；后院开电动起垄机轰鸣引她来后院；秘密区开恒温热风循环箱嗡嗡引她来秘密区；屏柜后面能躲16秒；樱桃酱罐潜行泼脚下，她踩中被粘住停6秒。被盯着时别钻屏柜后，先断视线再躲。"],
-  ["机关四十一", "厨房开电酸奶机滋滋引她来查，她到跟前会关掉；工坊开电动喷砂机滋滋引她来工坊；书房开电动塑封机哒哒引她来书房；阁楼摇手摇榨汁机引她来阁楼；后院开电动撒肥机轰鸣引她来后院；秘密区开恒温低温箱嗡嗡引她来秘密区；储物架后面能躲16秒；葡萄酱罐潜行泼脚下，她踩中被粘住停6秒。被盯着时别钻储物架后，先断视线再躲。"],
-  ["机关四十二", "厨房开电温奶器滋滋引她来查，她到跟前会关掉；工坊开电动铆接机哒哒引她来工坊；书房开电动打码机哒哒引她来书房；阁楼摇手摇切菜机引她来阁楼；后院开电动翻土机轰鸣引她来后院；秘密区开恒温干燥塔嗡嗡引她来秘密区；挂毯后面能躲16秒；山楂酱罐潜行泼脚下，她踩中被粘住停6秒。被盯着时别钻挂毯后，先断视线再躲。"],
+  ["机关链", "锤子+木板能钉封起始卧室/厨房/书房门拖住她（她会砸开）；剪刀剪后院铁丝网；厨房冬瓜带去工坊铡台切开得阁楼小钥匙开箱；书房座机拨通后玄关座机响引她；玄关画像后有暗格；保险丝装进地下配电箱全屋来电。"],
+  ["井口与机关二", "车库麻绳+阁楼摇柄装后院井口绞盘，摇 8 秒降下去是第六条逃生路；客厅留声机唱起来引她来查，她到跟前会砸坏；万能钥匙一次性开任意大门锁；下水道水阀放水让蜘蛛减速；厨房燃气灶布气，她进灶边爆燃放倒，你别站近。"],
   ["核心手感", "设置里新增手感与画面：视野角度60到90、走路头晃强度、画面亮度、胶片噪点、字幕字号、触控按钮透明度，拖动立刻生效并保存。摇杆加了死区和细腻曲线，轻推慢走、推满快跑；转视角做了平滑，不再一格一格跳。晕3D就把头晃拉到0、视野拉大。"],
+  ["画面干净了", "游戏画面不再写满状态字：左摇杆走、右半屏滑看向、手按钮互动、蹲下潜行、丢弃放下手里的工具。一次只能拿一件。信息在暂停里看。"],
   ["暂存与诱饵", "大门、棚屋、管道出口旁有暂存箱：工具先分段运到存好，空手按互动取出。丢工具按钮（键盘 X）把工具咣当丢地上引她来查，潜行时是轻放无声。潜行搜抽屉慢但无声；同一躲藏点别反复用，她会想起；越往后几天她越快、听得越远，放倒她也越来越短。"],
 ];
 
@@ -337,6 +299,7 @@ export default function GameShell() {
 
   return (
     <div className="fixed inset-0 select-none overflow-hidden bg-black">
+      <style>{`@font-face{font-family:"Creepster";src:url("./assets/fonts/Creepster-Regular.ttf") format("truetype");font-display:swap}@font-face{font-family:"XiangcuiHorror";src:url("./assets/fonts/xiangcui-subset.woff2") format("woff2");font-display:swap}`}</style>
       <GameCanvas key={runId} callbacksRef={callbacksRef} onReady={handleReady} />
 
       {/* dev/cheat toast — sits above everything */}
@@ -368,6 +331,7 @@ export default function GameShell() {
           flashlight={hud.flashlight}
           sneaking={hud.sneaking}
           weapon={hud.weapon}
+            held={hud.locks}
           opacity={display.touchOpacity}
         />
       )}
@@ -425,13 +389,6 @@ export default function GameShell() {
               <circle cx={hud.esp2.x} cy={hud.esp2.y} r={1.1} fill="none" stroke="#2a7fff" strokeWidth={0.35} />
             </svg>
           )}
-          {/* objective — bright + glowing so new players actually see it */}
-          <div className="font-elite absolute left-5 top-4 text-sm tracking-[0.25em] text-amber-50/95 [text-shadow:0_0_14px_rgba(255,225,150,0.5)]">
-            {hud.objective} · {hud.mode}模式 · 她：{hud.mood} · {hud.floor} · 第 {hud.day} 天 · 预设 {hud.preset}/5 · {hud.difficulty} · 纸条 {hud.notes} · 🔦{Math.round(hud.battery * 100)}% · ⏱{hud.timer} · {hud.fps}帧 · 画质{hud.quality}
-          </div>
-          <div className="font-elite absolute left-5 top-10 text-[12px] tracking-[0.2em] text-amber-100/70 [text-shadow:0_0_10px_rgba(0,0,0,0.8)]">
-            {hud.pack}
-          </div>
           {hud.safePad !== null && (
             <div className="absolute left-1/2 top-1/2 z-20 -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-amber-100/30 bg-black/85 p-5 text-center">
               <div className="font-elite text-sm tracking-[0.4em] text-amber-100/80">保险箱密码</div>
@@ -449,61 +406,9 @@ export default function GameShell() {
             </div>
           )}
 
-          {/* objective banner — announces goal changes front and center */}
-          {banner && (
-            <div className="objective-pop absolute left-1/2 top-[28%] border-y border-amber-100/15 bg-black/45 px-10 py-4 text-center shadow-[0_0_50px_rgba(0,0,0,0.55)] backdrop-blur-[2px]">
-              <div className="font-elite text-[11px] tracking-[0.55em] text-amber-100/55">
-                OBJECTIVE
-              </div>
-              <div className="font-elite mt-2 whitespace-nowrap text-2xl tracking-[0.3em] text-amber-50 [text-shadow:0_0_26px_rgba(255,230,160,0.7)]">
-                {banner.title}
-              </div>
-              <div className="font-elite mt-3 text-[12px] tracking-[0.28em] text-amber-100/80">
-                {banner.hint}
-              </div>
-            </div>
-          )}
-
-          {/* active cheats — always visible while any cheat is on */}
-          {hud.cheats && (
-            <div className="font-elite absolute left-5 top-16 text-[11px] tracking-[0.25em] text-emerald-300/80 [text-shadow:0_0_10px_rgba(60,255,160,0.35)]">
-              CHEATS: {hud.cheats}
-            </div>
-          )}
-
           {hud.trappedLeft > 0 && (
             <div className="font-elite absolute bottom-[24%] left-1/2 -translate-x-1/2 animate-pulse text-lg tracking-[0.3em] text-red-300 [text-shadow:0_0_16px_rgba(255,40,40,0.7)]">
               被夹住了！挣脱中… {hud.trappedLeft}
-            </div>
-          )}
-
-          {/* sneaking / hidden indicator */}
-          {hud.hidden ? (
-            <div className="font-elite absolute bottom-14 left-1/2 -translate-x-1/2 text-[11px] tracking-[0.4em] text-amber-100/55 [text-shadow:0_0_10px_rgba(255,220,150,0.25)]">
-              — 躲好了 · 别出声 —
-            </div>
-          ) : (
-            hud.sneaking && (
-              <div className="font-elite absolute bottom-14 left-1/2 -translate-x-1/2 text-[11px] tracking-[0.4em] text-amber-100/45">
-                — 潜行中 —
-              </div>
-            )
-          )}
-
-          {/* the thing hunting you, or the kill-chain score in the gaps */}
-          <div className="font-elite absolute bottom-4 left-5 text-sm tracking-[0.3em] text-amber-100/60">
-            {hud.downedLeft > 0
-              ? `她倒地中 · ${hud.downedLeft} 秒后爬起来`
-              : hud.enemy
-                ? `⚠ ${hud.enemy}在屋里`
-                : hud.locks}
-          </div>
-
-          {/* key hints (desktop only) */}
-          {!isTouch && (
-            <div className="font-elite absolute bottom-4 right-5 text-[11px] tracking-[0.25em] text-amber-100/35">
-              [F] TORCH {hud.flashlight ? "ON" : "OFF"} · [SHIFT] RUN · [C] SNEAK{" "}
-              {hud.sneaking ? "ON" : "OFF"}
             </div>
           )}
 
@@ -518,11 +423,6 @@ export default function GameShell() {
                   </span>
                 )}
               </div>
-              {hud.slots && (
-                <div className="mt-1 text-[10px] tracking-[0.2em] text-amber-100/35">
-                  {hud.slots}
-                </div>
-              )}
             </div>
           )}
 
@@ -561,7 +461,7 @@ export default function GameShell() {
           )}
 
           {/* interaction prompt */}
-          {hud.prompt && (
+          {hud.prompt && !isTouch && (
             <div className="font-elite absolute bottom-[18%] left-1/2 -translate-x-1/2 animate-pulse text-base tracking-[0.3em] text-amber-100/90 [text-shadow:0_0_12px_rgba(255,220,150,0.5)]">
               {hud.prompt}
             </div>
@@ -676,7 +576,7 @@ export default function GameShell() {
               ))}
               <div className="grid grid-cols-2 gap-2">
                 <button className="rounded-lg bg-white/8 px-2 py-2.5" onClick={() => engineRef.current?.cheatUnlockAll()}>解锁全部锁</button>
-                <button className="rounded-lg bg-white/8 px-2 py-2.5" onClick={() => engineRef.current?.cheatGiveAll()}>给全部物品</button>
+                <button className="rounded-lg bg-white/8 px-2 py-2.5" onClick={() => engineRef.current?.cheatGiveAll()}>给工具武器</button>
                 <button className="rounded-lg bg-white/8 px-2 py-2.5" onClick={() => engineRef.current?.cheatSkipDay()}>跳到下一天</button>
                 <button className="rounded-lg bg-white/8 px-2 py-2.5" onClick={() => engineRef.current?.cheatKnockDown()}>立刻放倒她</button>
                 <button className="rounded-lg bg-white/8 px-2 py-2.5" onClick={() => engineRef.current?.cheatFullBattery()}>手电回满</button>
@@ -976,89 +876,41 @@ export default function GameShell() {
               </ArmedButton>
             </>
           ) : (
-            <>
-              <div className="flicker-slow font-elite text-[11px] tracking-[0.6em] text-amber-200/40">
-                测试版 · v{APP_VERSION}
+            <div className="relative h-[86vh] w-[94vw] max-w-6xl overflow-hidden rounded-sm bg-[#0a0906]">
+              {/* dim hallway: doorway center, stairs right (own CSS scene, clean model center) */}
+              <div className="absolute inset-0" style={{ background: "radial-gradient(ellipse at 50% 42%, #3a3226 0%, #1c1811 46%, #070605 100%)" }} />
+              <div className="absolute bottom-0 left-0 right-0 h-[26%]" style={{ background: "linear-gradient(to top,#241a10,#171208)", transform: "perspective(300px) rotateX(38deg)", transformOrigin: "bottom" }} />
+              <div className="absolute left-1/2 top-[7%] h-[76%] w-[30%] -translate-x-1/2 border-[10px] border-[#2e2417] bg-[#050403] shadow-[0_0_90px_rgba(0,0,0,0.95)_inset]" />
+              <div className="absolute right-[4%] top-[34%] hidden w-[24%] sm:block">
+                {[0,1,2,3,4].map((n) => (
+                  <div key={n} className="border-t-4 border-[#332818] bg-[#1a140d]" style={{ height: 26, marginLeft: n * 26 }} />
+                ))}
               </div>
-              <h1
-                className="vhs-title font-elite mt-3 select-none text-5xl tracking-[0.14em] text-amber-50/95 sm:text-6xl"
-                onPointerDown={() => {
-                  titlePressRef.current = setTimeout(() => setShowCheats(true), 900);
-                }}
+              <div className="absolute left-1/2 top-[9%] h-[72%] w-[34%] -translate-x-1/2">
+                <LookPreview look={enemyLook} />
+              </div>
+              <h1 className="font-horror-cn absolute right-5 top-4 select-none text-6xl tracking-[0.08em] text-amber-50/95 drop-shadow-[0_4px_14px_rgba(0,0,0,0.9)] sm:text-7xl"
+                onPointerDown={() => { titlePressRef.current = setTimeout(() => setShowCheats(true), 900); }}
                 onPointerUp={() => { if (titlePressRef.current) clearTimeout(titlePressRef.current); }}
-                onPointerLeave={() => { if (titlePressRef.current) clearTimeout(titlePressRef.current); }}
-              >
+                onPointerLeave={() => { if (titlePressRef.current) clearTimeout(titlePressRef.current); }}>
                 老屋惊魂
               </h1>
-              <p className="font-elite mt-6 max-w-md text-center text-sm leading-6 text-amber-100/45">
-                五天时间。找黄铜钥匙、断线钳、撬棍，开大门三道锁逃出去。
-                她听得见脚步和响地板，躲衣柜床底，关门能拖她，石子能引开她。
-              </p>
-
-              {isTouch ? (
-                <div className="font-elite mt-7 grid grid-cols-2 gap-x-10 gap-y-1.5 text-[12px] tracking-[0.2em] text-amber-100/35">
-                  <span>左摇杆 — 移动</span>
-                  <span>右半屏 — 看向</span>
-                  <span>摇杆推满 — 冲刺</span>
-                  <span>按钮 — 手电/潜行/攻击</span>
-                </div>
-              ) : (
-                <div className="font-elite mt-7 grid grid-cols-2 gap-x-10 gap-y-1.5 text-[12px] tracking-[0.2em] text-amber-100/35">
-                  <span>WASD — 移动</span>
-                  <span>鼠标 — 看向</span>
-                  <span>左键 — 攻击</span>
-                  <span>E — 互动</span>
-                  <span>1-5 — 武器</span>
-                  <span>Shift — 冲刺</span>
-                  <span>C — 潜行</span>
-                  <span>F — 手电</span>
-                  <span>Esc — 暂停</span>
-                  <span>Q — 放闹钟诱饵</span>
-                  <span>H — 用绷带</span>
-                  <span>R — 防狼喷雾</span>
-                  <span>T — 冰冻陷阱</span>
-                </div>
-              )}
-
-              <div className="mt-7 flex flex-wrap items-center justify-center gap-4">
-                <button
-                  onClick={begin}
-                  disabled={!booted}
-                  className="font-elite group flex items-center gap-3 bg-amber-100/90 px-10 py-3 text-base tracking-[0.4em] text-black transition-all hover:bg-amber-50 hover:shadow-[0_0_30px_rgba(255,230,170,0.25)] disabled:opacity-40"
-                >
-                  <svg viewBox="0 0 10 12" className="h-3 w-3 fill-current" aria-hidden="true">
-                    <path d="M0 0 L10 6 L0 12 Z" />
-                  </svg>
-                  {booted ? "进入老屋" : "加载中…"}
+              <div className="absolute left-6 top-[30%] flex flex-col items-start gap-2">
+                <button onClick={begin} disabled={!booted}
+                  className="font-horror-en text-6xl tracking-[0.06em] text-amber-50/95 drop-shadow-[0_4px_12px_rgba(0,0,0,0.9)] transition-transform hover:scale-105 disabled:opacity-40 sm:text-7xl">
+                  {booted ? "PLAY" : "..."}
                 </button>
-                <button
-                  onClick={() => setShowCredits(true)}
-                  className="font-elite border border-amber-100/40 px-8 py-3 text-base tracking-[0.3em] text-amber-100/75 transition-all hover:border-amber-100/80 hover:bg-amber-100/5 hover:text-amber-100"
-                >
-                  关于
-                </button>
-                <button
-                  onClick={() => { setTutorialStep(0); setShowTutorial(true); }}
-                  className="font-elite border border-amber-100/40 px-8 py-3 text-base tracking-[0.3em] text-amber-100/75 transition-all hover:border-amber-100/80 hover:bg-amber-100/5 hover:text-amber-100"
-                >
-                  新手引导
-                </button>
-                <button
-                  onClick={() => setShowSettings(true)}
-                  className="font-elite border border-amber-100/40 px-8 py-3 text-base tracking-[0.3em] text-amber-100/75 transition-all hover:border-amber-100/80 hover:bg-amber-100/5 hover:text-amber-100"
-                >
-                  设置
+                <button onClick={() => { try { window.close(); } catch { /* stay */ } }}
+                  className="font-horror-en text-5xl tracking-[0.06em] text-amber-100/70 drop-shadow-[0_4px_12px_rgba(0,0,0,0.9)] transition-transform hover:scale-105 sm:text-6xl">
+                  QUIT
                 </button>
               </div>
-
-              {(() => { const sm = saveSummary(); return (
-                <div className="font-elite mt-6 w-full max-w-md rounded-2xl border border-amber-100/15 bg-black/40 px-5 py-3 text-center text-[12px] leading-6 tracking-[0.15em] text-amber-100/60">
-                  存档：总局 {sm.runs} · 逃脱 {sm.escapes} · 成就 {sm.ach}/8 · 收藏 {sm.col}/8{sm.fastest ? ` · 最快 ${Math.floor(sm.fastest / 60)}:${String(sm.fastest % 60).padStart(2, "0")}` : ""}
-                </div> ); })()}
-              <p className="font-elite mt-4 text-[11px] tracking-[0.3em] text-amber-100/25">
-                强烈建议戴耳机
-              </p>
-            </>
+              <div className="absolute bottom-4 left-6 flex gap-5">
+                <button onClick={() => setShowSettings(true)} className="font-horror-cn text-xl tracking-[0.2em] text-amber-100/65 hover:text-amber-50">设置</button>
+                <button onClick={() => setShowCredits(true)} className="font-horror-cn text-xl tracking-[0.2em] text-amber-100/65 hover:text-amber-50">关于</button>
+              </div>
+              <div className="font-elite absolute bottom-4 right-5 text-[11px] tracking-[0.3em] text-amber-100/30">v{APP_VERSION}</div>
+            </div>
           )}
         </Overlay>
       </div>
@@ -1072,6 +924,9 @@ export default function GameShell() {
           </h2>
           <p className="font-elite mt-4 text-sm tracking-[0.2em] text-amber-100/40">
             她还在里面。她不会暂停。
+          </p>
+          <p className="font-elite mt-3 max-w-md text-center text-[12px] leading-6 tracking-[0.15em] text-amber-100/45">
+            第{hud.day}天 · {hud.floor} · {hud.objective} · {hud.locks || "空手"} · 手电{Math.round(hud.battery * 100)}% · {hud.fps}帧
           </p>
           <ArmedButton
             onClick={resume}
@@ -1230,6 +1085,7 @@ function TouchControls({
   flashlight,
   sneaking,
   weapon,
+  held,
   opacity,
 }: {
   engineRef: React.RefObject<Engine | null>;
@@ -1237,204 +1093,121 @@ function TouchControls({
   flashlight: boolean;
   sneaking: boolean;
   weapon: HudState["weapon"];
+  held: string;
   opacity: number;
 }) {
-  const baseRef = useRef<HTMLDivElement>(null);
-  const knobRef = useRef<HTMLDivElement>(null);
-  const stickActive = useRef(false);
-  const lookLast = useRef<{ id: number; x: number; y: number } | null>(null);
-  const lookPending = useRef({ x: 0, y: 0 });
-  const lookRaf = useRef(0);
-  const pumpLook = () => {
-    const p = lookPending.current;
-    if (Math.abs(p.x) < 0.05 && Math.abs(p.y) < 0.05) { lookRaf.current = 0; return; }
-    engineRef.current?.touchLook(p.x * 0.6, p.y * 0.6);
-    p.x *= 0.4; p.y *= 0.4;
-    lookRaf.current = requestAnimationFrame(pumpLook);
-  };
+  // v0.61 touch redo (original-like): floating joystick where thumb lands
+  // in left zone, look-drag anywhere else, per-pointerId tracking so
+  // move+look work with two fingers at once. Buttons are the only other
+  // touch targets; everything else is pointer-events-none.
+  const [stick, setStick] = useState<{ x: number; y: number; dx: number; dy: number } | null>(null);
+  const stickId = useRef<number | null>(null);
+  const stickBase = useRef({ x: 0, y: 0 });
+  const lookId = useRef<number | null>(null);
+  const lookLast = useRef({ x: 0, y: 0 });
+  const R = 52;
 
-  const moveKnob = (e: React.PointerEvent) => {
-    const base = baseRef.current, knob = knobRef.current;
-    if (!base || !knob) return;
-    const r = base.getBoundingClientRect();
-    let dx = e.clientX - (r.left + r.width / 2);
-    let dy = e.clientY - (r.top + r.height / 2);
-    const R = r.width / 2 - 18;
+  const stickMove = (cx: number, cy: number) => {
+    let dx = cx - stickBase.current.x, dy = cy - stickBase.current.y;
     const m = Math.hypot(dx, dy);
-    if (m > R) {
-      dx = (dx / m) * R;
-      dy = (dy / m) * R;
-    }
-    knob.style.transform = `translate(${dx}px, ${dy}px)`;
-    // v0.60 stick feel: 12% deadzone + expo curve — light push creeps, full push sprints
+    if (m > R) { dx = (dx / m) * R; dy = (dy / m) * R; }
+    setStick({ x: stickBase.current.x, y: stickBase.current.y, dx, dy });
     const nx = dx / R, ny = dy / R, mag = Math.hypot(nx, ny);
-    if (mag < 0.12) engineRef.current?.setTouchMove(0, 0);
-    else { const scaled = Math.pow((mag - 0.12) / 0.88, 1.35) / mag;
-      engineRef.current?.setTouchMove(nx * scaled, ny * scaled); }
+    if (mag < 0.1) engineRef.current?.setTouchMove(0, 0);
+    else {
+      const scaled = Math.pow((mag - 0.1) / 0.9, 1.25) / mag;
+      engineRef.current?.setTouchMove(nx * scaled, ny * scaled);
+    }
   };
-  const releaseKnob = () => {
-    stickActive.current = false;
-    if (knobRef.current) knobRef.current.style.transform = "translate(0px, 0px)";
+  const stickEnd = () => {
+    stickId.current = null; setStick(null);
     engineRef.current?.setTouchMove(0, 0);
   };
-
+  const btn = "font-elite pointer-events-auto flex h-14 w-14 items-center justify-center rounded-full border text-[12px] tracking-[0.1em] backdrop-blur-[2px]";
   return (
-    <div className="absolute inset-0 z-10 select-none" style={{ touchAction: "none", opacity }}>
-      {/* look pad — right two thirds of the screen */}
+    <div className="pointer-events-none absolute inset-0 z-10 select-none" style={{ touchAction: "none", opacity }}>
+      {/* look layer: whole screen under buttons/joystick zone */}
       <div
-        className="absolute bottom-0 right-0 top-0 w-[62%]"
+        className="pointer-events-auto absolute inset-0"
+        style={{ touchAction: "none" }}
         onPointerDown={(e) => {
-          lookLast.current = { id: e.pointerId, x: e.clientX, y: e.clientY };
+          if (lookId.current !== null) return;
+          lookId.current = e.pointerId;
+          lookLast.current = { x: e.clientX, y: e.clientY };
           e.currentTarget.setPointerCapture(e.pointerId);
         }}
         onPointerMove={(e) => {
-          const last = lookLast.current;
-          if (!last || last.id !== e.pointerId) return;
-          { let sens = 1; try { sens = Number(localStorage.getItem("laowu-sensitivity") ?? 1) || 1; } catch { /* default */ }
-            // v0.60 smoothed look: deltas queue and drain over frames, no stepping
-            lookPending.current.x += (e.clientX - last.x) * 2.4 * sens;
-            lookPending.current.y += (e.clientY - last.y) * 2.4 * sens;
-            if (!lookRaf.current) lookRaf.current = requestAnimationFrame(pumpLook); }
-          lookLast.current = { id: e.pointerId, x: e.clientX, y: e.clientY };
+          if (lookId.current !== e.pointerId) return;
+          let sens = 1;
+          try { sens = Number(localStorage.getItem("laowu-sensitivity") ?? 1) || 1; } catch { /* default */ }
+          engineRef.current?.touchLook((e.clientX - lookLast.current.x) * 2.6 * sens, (e.clientY - lookLast.current.y) * 2.6 * sens);
+          lookLast.current = { x: e.clientX, y: e.clientY };
         }}
-        onPointerUp={() => (lookLast.current = null)}
-        onPointerCancel={() => (lookLast.current = null)}
+        onPointerUp={(e) => { if (lookId.current === e.pointerId) lookId.current = null; }}
+        onPointerCancel={(e) => { if (lookId.current === e.pointerId) lookId.current = null; }}
       />
-
-      {/* movement stick */}
+      {/* joystick zone: left-bottom 45% x 65%, floating base */}
       <div
-        ref={baseRef}
-        className="absolute bottom-8 left-8 h-36 w-36 rounded-full border border-amber-100/25 bg-black/25"
+        className="pointer-events-auto absolute bottom-0 left-0 h-[68%] w-[45%]"
+        style={{ touchAction: "none" }}
         onPointerDown={(e) => {
-          stickActive.current = true;
+          if (stickId.current !== null) return;
+          stickId.current = e.pointerId;
+          stickBase.current = { x: e.clientX, y: e.clientY };
           e.currentTarget.setPointerCapture(e.pointerId);
-          moveKnob(e);
+          stickMove(e.clientX, e.clientY);
         }}
-        onPointerMove={(e) => stickActive.current && moveKnob(e)}
-        onPointerUp={releaseKnob}
-        onPointerCancel={releaseKnob}
-      >
-        <div
-          ref={knobRef}
-          className="pointer-events-none absolute left-1/2 top-1/2 -ml-7 -mt-7 h-14 w-14 rounded-full border border-amber-100/40 bg-amber-100/20"
-        />
-      </div>
-
-      {/* action buttons */}
-      <div className="absolute bottom-10 right-5 flex flex-col items-end gap-3">
+        onPointerMove={(e) => { if (stickId.current === e.pointerId) stickMove(e.clientX, e.clientY); }}
+        onPointerUp={(e) => { if (stickId.current === e.pointerId) stickEnd(); }}
+        onPointerCancel={(e) => { if (stickId.current === e.pointerId) stickEnd(); }}
+      />
+      {stick ? (
+        <div className="pointer-events-none absolute h-28 w-28 -translate-x-1/2 -translate-y-1/2 rounded-full border border-amber-100/30 bg-black/25"
+          style={{ left: stick.x, top: stick.y }}>
+          <div className="absolute left-1/2 top-1/2 h-12 w-12 rounded-full border border-amber-100/50 bg-amber-100/25"
+            style={{ transform: `translate(calc(-50% + ${stick.dx}px), calc(-50% + ${stick.dy}px))` }} />
+        </div>
+      ) : (
+        <div className="pointer-events-none absolute bottom-8 left-8 h-28 w-28 rounded-full border border-amber-100/20 bg-black/20">
+          <div className="absolute left-1/2 top-1/2 h-12 w-12 -translate-x-1/2 -translate-y-1/2 rounded-full border border-amber-100/30 bg-amber-100/15" />
+        </div>
+      )}
+      {/* crouch above joystick (original layout) */}
+      <button aria-label="蹲下潜行"
+        className={`${btn} absolute bottom-40 left-8 ${sneaking ? "border-amber-100/80 bg-amber-100/30 text-amber-50" : "border-amber-100/35 bg-black/35 text-amber-100/80"}`}
+        onPointerDown={(e) => { e.stopPropagation(); engineRef.current?.setSneak(!sneaking); }}>
+        蹲
+      </button>
+      {/* right thumb cluster: hand interact / drop / torch / shoot */}
+      <div className="absolute bottom-8 right-6 flex flex-col items-end gap-3">
+        {held && !weapon && (
+          <div className="font-elite pointer-events-none rounded-full border border-amber-100/30 bg-black/35 px-3 py-1 text-[12px] tracking-[0.15em] text-amber-100/85">{held}</div>
+        )}
         {weapon && (
           <div className="flex gap-3">
-            <button
-              className="font-elite rounded border border-amber-100/30 bg-black/30 px-4 py-3 text-[11px] tracking-[0.2em] text-amber-100/70"
-              onPointerDown={() => engineRef.current?.touchCycleWeapon()}
-            >
-              WEAPON
-            </button>
-            <button
-              className="font-elite rounded border border-red-300/50 bg-red-400/15 px-7 py-3.5 text-sm tracking-[0.25em] text-red-100"
-              onPointerDown={() => engineRef.current?.touchAttack()}
-            >
-              FIRE
-            </button>
+            <button aria-label="换武器" className={`${btn} border-amber-100/35 bg-black/35 text-amber-100/80`}
+              onPointerDown={(e) => { e.stopPropagation(); engineRef.current?.touchCycleWeapon(); }}>换</button>
+            <button aria-label="射击" className={`${btn} h-16 w-16 border-red-300/60 bg-red-400/20 text-red-100`}
+              onPointerDown={(e) => { e.stopPropagation(); engineRef.current?.touchAttack(); }}>射</button>
           </div>
         )}
         {prompt && (
-          <button
-            className="font-elite animate-pulse rounded border border-amber-100/60 bg-amber-100/15 px-6 py-3.5 text-sm tracking-[0.25em] text-amber-100"
-            onPointerDown={() => engineRef.current?.touchInteract()}
-          >
-            {prompt.replace("[E] ", "")}
+          <button aria-label={prompt}
+            className="font-elite pointer-events-auto max-w-[46vw] animate-pulse rounded-full border border-amber-100/70 bg-amber-100/20 px-5 py-3.5 text-sm tracking-[0.15em] text-amber-50 backdrop-blur-[2px]"
+            onPointerDown={(e) => { e.stopPropagation(); engineRef.current?.touchInteract(); }}>
+            ✋ {prompt.replace("[E] ", "").replace("互动：", "")}
           </button>
         )}
-        <div className="flex flex-wrap justify-end gap-3">
-          <button
-            className="font-elite rounded border border-amber-100/30 bg-black/30 px-4 py-3 text-[11px] tracking-[0.2em] text-amber-100/70"
-            onPointerDown={() => engineRef.current?.touchDrop()}
-          >
-            丢工具
-          </button>
-          <button
-            className="font-elite rounded border border-amber-100/30 bg-black/30 px-4 py-3 text-[11px] tracking-[0.2em] text-amber-100/70"
-            onPointerDown={() => engineRef.current?.touchDoll()}
-          >
-            玩偶
-          </button>
-          <button
-            className="font-elite rounded border border-amber-100/30 bg-black/30 px-4 py-3 text-[11px] tracking-[0.2em] text-amber-100/70"
-            onPointerDown={() => engineRef.current?.touchLamp()}
-          >
-            煤油灯
-          </button>
-          <button
-            className="font-elite rounded border border-amber-100/30 bg-black/30 px-4 py-3 text-[11px] tracking-[0.2em] text-amber-100/70"
-            onPointerDown={() => engineRef.current?.touchAdrenaline()}
-          >
-            肾上腺
-          </button>
-          <button
-            className="font-elite rounded border border-amber-100/30 bg-black/30 px-4 py-3 text-[11px] tracking-[0.2em] text-amber-100/70"
-            onPointerDown={() => engineRef.current?.touchThrow()}
-          >
-            扔石子
-          </button>
-          <button
-            className="font-elite rounded border border-amber-100/30 bg-black/30 px-4 py-3 text-[11px] tracking-[0.2em] text-amber-100/70"
-            onPointerDown={() => engineRef.current?.touchClock()}
-          >
-            闹钟
-          </button>
-          <button
-            className="font-elite rounded border border-amber-100/30 bg-black/30 px-4 py-3 text-[11px] tracking-[0.2em] text-amber-100/70"
-            onPointerDown={() => engineRef.current?.touchBandage()}
-          >
-            绷带
-          </button>
-          <button
-            className="font-elite rounded border border-amber-100/30 bg-black/30 px-4 py-3 text-[11px] tracking-[0.2em] text-amber-100/70"
-            onPointerDown={() => engineRef.current?.touchSpray()}
-          >
-            喷雾
-          </button>
-          <button
-            className="font-elite rounded border border-amber-100/30 bg-black/30 px-4 py-3 text-[11px] tracking-[0.2em] text-amber-100/70"
-            onPointerDown={() => engineRef.current?.touchFreeze()}
-          >
-            冰冻
-          </button>
-          <button
-            className="font-elite rounded border border-amber-100/30 bg-black/30 px-4 py-3 text-[11px] tracking-[0.2em] text-amber-100/70"
-            onPointerDown={() => engineRef.current?.touchFood()}
-          >
-            罐头
-          </button>
-          <button
-            className={`font-elite rounded border px-4 py-3 text-[11px] tracking-[0.2em] ${
-              sneaking
-                ? "border-amber-100/70 bg-amber-100/25 text-amber-100"
-                : "border-amber-100/30 bg-black/30 text-amber-100/70"
-            }`}
-            onPointerDown={() => engineRef.current?.setSneak(!sneaking)}
-          >
-            SNEAK
-          </button>
-          <button
-            className={`font-elite rounded border px-4 py-3 text-[11px] tracking-[0.2em] ${
-              flashlight
-                ? "border-amber-100/50 bg-amber-100/15 text-amber-100/90"
-                : "border-amber-100/30 bg-black/30 text-amber-100/60"
-            }`}
-            onPointerDown={() => engineRef.current?.touchTorch()}
-          >
-            TORCH
-          </button>
+        <div className="flex gap-3">
+          <button aria-label="丢弃" className={`${btn} border-amber-100/35 bg-black/35 text-amber-100/80`}
+            onPointerDown={(e) => { e.stopPropagation(); engineRef.current?.touchDrop(); }}>丢</button>
+          <button aria-label="手电" className={`${btn} ${flashlight ? "border-amber-100/70 bg-amber-100/25 text-amber-50" : "border-amber-100/35 bg-black/35 text-amber-100/80"}`}
+            onPointerDown={(e) => { e.stopPropagation(); engineRef.current?.touchTorch(); }}>灯</button>
         </div>
       </div>
-
-      {/* pause */}
-      <button
-        className="font-elite absolute right-4 top-4 rounded border border-amber-100/30 bg-black/30 px-3.5 py-2 text-[11px] tracking-[0.2em] text-amber-100/70"
-        onPointerDown={() => engineRef.current?.pause()}
-      >
+      <button aria-label="暂停"
+        className="font-elite pointer-events-auto absolute right-4 top-4 flex h-11 w-11 items-center justify-center rounded-full border border-amber-100/35 bg-black/35 text-[12px] text-amber-100/80"
+        onPointerDown={(e) => { e.stopPropagation(); engineRef.current?.pause(); }}>
         ❚❚
       </button>
     </div>
@@ -1454,8 +1227,8 @@ function useMediaQuery(query: string) {
 }
 
 function LookPreview({ look }: { look: string }) {
-  const [loadError, setLoadError] = useState(false);
-  useEffect(() => { setLoadError(false); }, [look]);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  useEffect(() => { setLoadError(null); }, [look]);
   const ref = useRef<HTMLCanvasElement | null>(null);
   useEffect(() => {
     let dead = false;
@@ -1463,7 +1236,6 @@ function LookPreview({ look }: { look: string }) {
     let cleanup = () => {};
     void (async () => {
       const THREE = await import("three");
-      const { GLTFLoader } = await import("three/addons/loaders/GLTFLoader.js");
       const canvas = ref.current;
       if (!canvas || dead) return;
       const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
@@ -1499,8 +1271,9 @@ function LookPreview({ look }: { look: string }) {
       } else {
         const slug = look.startsWith("witch") ? "witch" : look.startsWith("ghost") ? "ghost-woman" : "cane-lady";
         try {
-          const gltf = await new GLTFLoader().loadAsync(`./assets/models/${slug}/scene.glb`)
-            .catch(() => new GLTFLoader().loadAsync(`file:///android_asset/assets/models/${slug}/scene.glb`));
+          // v0.61 same bridge-first loader as in-game (file:// fetch blocked on device)
+          const { loadGLTF } = await import("./engine/gltf");
+          const gltf = await loadGLTF(`./assets/models/${slug}/scene.glb`);
           if (dead) return;
           const bbox = new THREE.Box3().setFromObject(gltf.scene);
           const h = Math.max(0.01, bbox.max.y - bbox.min.y);
@@ -1516,7 +1289,7 @@ function LookPreview({ look }: { look: string }) {
             }
           });
           holder.add(gltf.scene);
-        } catch { if (!dead) setLoadError(true); }
+        } catch (e) { if (!dead) setLoadError(e instanceof Error ? e.message : String(e)); }
       }
       let yaw = 0.4, pitch = 0, dragging = false, lx = 0, ly = 0;
       const down = (e: PointerEvent) => { dragging = true; lx = e.clientX; ly = e.clientY; };
@@ -1556,7 +1329,7 @@ function LookPreview({ look }: { look: string }) {
         className="mx-auto block touch-pan-y rounded-lg bg-[#2a2620]" style={{ height: "min(36vh, 230px)", width: "auto", maxWidth: "100%" }} />
       {loadError && look !== "procedural" && (
         <p className="absolute inset-x-2 bottom-2 rounded bg-black/70 px-2 py-1 text-center text-xs text-amber-200">
-          模型加载失败，游戏内将使用程序化老太太
+          模型加载失败，游戏内将使用程序化老太太{loadError ? `（${loadError}）` : ""}
         </p>
       )}
     </div>
@@ -1653,7 +1426,7 @@ function Overlay({
           (Flex centering directly on the overflow container would clip the
           top of the content with no way to reach it.) */}
       <div className="absolute inset-0 overflow-y-auto overscroll-contain">
-        <div className="flex min-h-full flex-col items-center justify-center px-6 py-10">
+        <div className="flex min-h-full flex-col items-center justify-center px-6 pb-10 pt-20" /* v0.61 clear top-center cheat button */>
           {children}
         </div>
       </div>

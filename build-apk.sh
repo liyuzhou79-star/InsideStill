@@ -12,7 +12,7 @@ rm -rf /tmp/laowu-build && mkdir -p /tmp/laowu-build/classes /tmp/laowu-build/de
 "$BT/aapt2" compile --dir android/res -o /tmp/laowu-build/res.zip
 "$BT/aapt2" link -o /tmp/laowu-build/unsigned.apk -I "$AJAR" --manifest android/AndroidManifest.xml -A game/out /tmp/laowu-build/res.zip
 javac -cp "$AJAR" -d /tmp/laowu-build/classes android/src/com/tuxun/laowu/MainActivity.java
-"$BT/d8" --lib "$AJAR" --output /tmp/laowu-build/dex /tmp/laowu-build/classes/com/tuxun/laowu/MainActivity.class
+"$BT/d8" --lib "$AJAR" --output /tmp/laowu-build/dex /tmp/laowu-build/classes/com/tuxun/laowu/*.class
 cd /tmp/laowu-build && zip -q unsigned.apk -j dex/classes.dex && cd - >/dev/null
 "$BT/zipalign" -f 4 /tmp/laowu-build/unsigned.apk /tmp/laowu-build/aligned.apk
 "$BT/apksigner" sign --ks "$HOME/.android/debug.keystore" --ks-pass pass:android --key-pass pass:android \

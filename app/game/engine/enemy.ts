@@ -162,6 +162,11 @@ export class Enemy {
   private vToPlayer = new THREE.Vector3();
   private vHead = new THREE.Vector3();
   private path: { x: number; z: number }[] = [];
+  /** v0.61 path cursor (no shift() churn) + repath cache */
+  private pathIdx = 0;
+  private lastPathTarget: { x: number; z: number } | null = null;
+  private visitedRooms = new Map<string, number>();
+  private visitClock = 0;
   private repathTimer = 0;
   /** v0.4 cross-floor: portal cell she is heading to + partner to emerge at */
   private portalHop: { at: { x: number; z: number }; to: { x: number; z: number } } | null = null;
@@ -463,7 +468,7 @@ export class Enemy {
     this.checkSpot = { spot, stand };
     this.checkT = 0;
     this.attackT = 0;
-    this.path = [];
+    this.path = []; this.pathIdx = 0; this.lastPathTarget = null;
     this.repathTimer = 0;
     this.waypoint = null;
     this.setState("search"); // the hunt narrows to this one piece of furniture
@@ -532,7 +537,7 @@ export class Enemy {
 
   private teleportToCell(cx: number, cz: number) {
     this.pos.set(this.level.worldX(cx), 0, this.level.worldZ(cz));
-    this.path = [];
+    this.path = []; this.pathIdx = 0; this.lastPathTarget = null;
     this.waypoint = null;
     this.root.visible = true;
   }
@@ -541,7 +546,7 @@ export class Enemy {
     if (s === this.state) return;
     const prev = this.state;
     this.state = s;
-    this.path = [];
+    this.path = []; this.pathIdx = 0; this.lastPathTarget = null;
     this.repathTimer = 0;
     if (s === "chase" && prev !== "chase") {
       this.onScreech?.();
@@ -758,12 +763,12 @@ export class Enemy {
           if (fl.phase === 0 && fl.t <= 0) { // walked away, now listen outside
             fl.phase = 1; fl.t = 3.5;
             this.waypoint = this.level.cellOf(this.pos.x, this.pos.z);
-            this.path = [];
+            this.path = []; this.pathIdx = 0; this.lastPathTarget = null;
             this.onFakeLeave?.("listen");
           } else if (fl.phase === 1 && fl.t <= 0) { // come back and check again
             fl.phase = 2;
             this.lastKnownPlayer.copy(fl.back);
-            this.waypoint = null; this.path = []; this.repathTimer = 0;
+            this.waypoint = null; this.path = []; this.pathIdx = 0; this.lastPathTarget = null; this.repathTimer = 0;
             this.searchTimer = 6 + this.anger * 2;
             this.onFakeLeave?.("return");
           } else if (fl.phase === 2 && this.searchTimer <= 0) {
@@ -776,7 +781,7 @@ export class Enemy {
             this.fakeLeaveCd = 45;
             const away = this.level.randomOpenCell(this.rng, 10);
             this.fakeLeave = { phase: 0, t: 6, back: this.lastKnownPlayer.clone() };
-            this.waypoint = away; this.path = []; this.repathTimer = 0;
+            this.waypoint = away; this.path = []; this.pathIdx = 0; this.lastPathTarget = null; this.repathTimer = 0;
             this.searchTimer = 999;
             this.onFakeLeave?.("leave");
           } else this.setState("roam");
@@ -855,14 +860,20 @@ export class Enemy {
     const directSteer = !this.frozen && this.attackT <= 0 && this.hitT <= 0 &&
       this.state === "chase" && los && dist < 7;
 
-    if (directSteer) {
-      const dir = toPlayer.normalize();
-      this.heading = Math.atan2(dir.x, dir.z);
-      this.pos.x += dir.x * speed * dt;
-      this.pos.z += dir.z * speed * dt;
-      this.level.collide(this.pos, 0.38);
-    } else if (!this.frozen && this.attackT <= 0 && this.hitT <= 0 && this.path.length > 0) {
-      this.stepAlongPath(dt, speed, this.state === "chase" ? 9 : 5);
+    // v0.61 substep movement: at low fps / fast chase one step could tunnel
+    // through a wall corner; split so each step <=0.22m and collide each time
+    const steps = Math.max(1, Math.min(4, Math.ceil((speed * dt) / 0.22)));
+    const sdt = dt / steps;
+    for (let i = 0; i < steps; i++) {
+      if (directSteer) {
+        const dir = toPlayer.normalize();
+        this.heading = Math.atan2(dir.x, dir.z);
+        this.pos.x += dir.x * speed * sdt;
+        this.pos.z += dir.z * speed * sdt;
+        this.level.collide(this.pos, 0.38);
+      } else if (!this.frozen && this.attackT <= 0 && this.hitT <= 0 && this.pathIdx < this.path.length) {
+        this.stepAlongPath(sdt, speed, this.state === "chase" ? 9 : 5);
+      } else break;
     }
 
     // v0.6 anti-stuck: intended to move but barely moved -> sidestep+repath
@@ -875,7 +886,7 @@ export class Enemy {
         this.pos.z -= Math.sin(this.heading) * 0.5 * side;
         this.level.collide(this.pos, 0.38);
         this.waypoint = null;
-        this.path = [];
+        this.path = []; this.pathIdx = 0; this.lastPathTarget = null;
         this.repathTimer = 0;
       }
       this.stuckPos.copy(this.pos);
@@ -886,15 +897,15 @@ export class Enemy {
 
   /** Walk the A* path, turning smoothly toward each waypoint. */
   private stepAlongPath(dt: number, speed: number, turnRate: number) {
-    const wp = this.path[0];
+    const wp = this.path[this.pathIdx];
     if (!wp) return;
     const wx = this.level.worldX(wp.x);
     const wz = this.level.worldZ(wp.z);
     const dx = wx - this.pos.x;
     const dz = wz - this.pos.z;
     const d = Math.hypot(dx, dz);
-    if (d < 0.6) {
-      this.path.shift();
+    if (d < (this.state === "chase" ? 0.35 : 0.5)) { // v0.61 tighter cornering, less wall scrape
+      this.pathIdx++;
     } else {
       const targetHeading = Math.atan2(dx, dz);
       let diff = targetHeading - this.heading;
@@ -969,7 +980,7 @@ export class Enemy {
         this.animate(dt, 0);
         return;
       }
-      this.path = path;
+      this.path = path; this.pathIdx = 0;
     }
     this.stepAlongPath(dt, speed, 5);
     this.animate(dt, speed);
@@ -1027,7 +1038,7 @@ export class Enemy {
         }
         if (!this.waypoint || this.level.isBlocked(this.waypoint.x, this.waypoint.z)) this.waypoint = lk;
         this.searchMemory.push({ x: this.waypoint.x, z: this.waypoint.z });
-        if (this.searchMemory.length > 5) this.searchMemory.shift();
+        if (this.searchMemory.length > 12) this.searchMemory.shift(); // v0.61 longer search memory
       }
       target = this.waypoint;
     } else {
@@ -1046,6 +1057,8 @@ export class Enemy {
           const fav = rooms.filter((r) => learnedRooms.has(r.id));
           if (fav.length > 0) rooms = fav;
         }
+        // v0.61 patrol coverage: least-recently-visited rooms first
+        rooms = [...rooms].sort((a, b) => (this.visitedRooms.get(a.id) ?? 0) - (this.visitedRooms.get(b.id) ?? 0));
         let picked: { x: number; z: number } | null = null;
         for (let i = 0; i < rooms.length; i++) {
           const r = rooms[(this.patrolIdx + i) % rooms.length];
@@ -1055,7 +1068,7 @@ export class Enemy {
           };
           if (c.x === from.x && c.z === from.z) continue;
           if (this.level.isBlocked(c.x, c.z)) continue;
-          if (this.aStar(from, c)) { picked = c; this.patrolIdx += i + 1; break; }
+          if (this.aStar(from, c)) { picked = c; this.patrolIdx += i + 1; this.visitedRooms.set(r.id, ++this.visitClock); break; }
         }
         this.waypoint = picked ?? this.level.randomOpenCell(this.rng, 8);
       }
@@ -1073,12 +1086,16 @@ export class Enemy {
         target = hop.at;
       }
     }
+    // v0.61 repath cache: same target cell + path remains -> keep walking it,
+    // skip a redundant A* (chase still repaths when player cell changes)
+    if (this.lastPathTarget && this.lastPathTarget.x === target.x && this.lastPathTarget.z === target.z
+      && this.pathIdx < this.path.length) return;
     const path = this.aStar(from, target);
-    if (path) this.path = path;
+    if (path) { this.path = path; this.pathIdx = 0; this.lastPathTarget = { x: target.x, z: target.z }; }
     else {
       // unreachable target: drop it and repath next tick (never freeze)
       this.waypoint = null;
-      this.path = [];
+      this.path = []; this.pathIdx = 0; this.lastPathTarget = null;
       this.repathTimer = Math.min(this.repathTimer, 0.15);
     }
   }
