@@ -1125,7 +1125,7 @@ export class Engine {
 
     // Creaky floorboards (visual: darker plank patch).
     const creakSpots: [number, number][] = [
-      [26, 20], [20, 33], [36, 37], [32, 15], [6, 33], [10, 27], [20, 12], [36, 25],
+      [26, 20], [20, 33], [36, 37], [32, 15], [6, 33], [10, 27], [20, 12], [36, 25], [85.5, 5.5], [97, 13.5], // v0.67 bathroom-centre + landing creaks
     ];
     const plankMat = new THREE.MeshStandardMaterial({ color: 0x4a3826, roughness: 0.95 });
     for (const [hx, hz] of creakSpots) {
@@ -1616,18 +1616,23 @@ export class Engine {
       emissive: 0x16222e, emissiveIntensity: 0.65 });
     // [hx, hz, rotY] pane centre on wall face; rotY 0 = north/south wall
     const windows: [number, number, number][] = [
-      [75.5, 0.18, 0], [94.5, 0.18, 0], [76.5, 27.82, 0], [89.5, 27.82, 0],
+      [70.18, 5.5, Math.PI/2], [89.82, 5.5, Math.PI/2], [94.5, 0.18, 0], [76.5, 27.82, 0], [89.5, 27.82, 0], // v0.67 fig1/fig3 windows
       [20, 0.18, 0], [32.5, 0.18, 0], [6.5, 43.82, 0],
       [26.5, 43.82, 0], [127.5, 0.18, 0], [143.5, 0.18, 0],
       [88.5, 36.18, 0], [131.5, 36.18, 0], [24.5, 52.18, 0],
     ];
     for (const [hx, hz, ry] of windows) {
       add(box(1.3, 1.7, 0.09, darkWood), hx, 1.75, hz, ry);
-      add(box(1.12, 1.52, 0.06, paneMat), hx, 1.75, hz + (hz % 1 < 0.5 ? 0.03 : -0.03), ry);
+      add(box(1.12, 1.52, 0.06, paneMat), hx + (ry ? (hx % 1 < 0.5 ? 0.03 : -0.03) : 0), 1.75, hz + (ry ? 0 : (hz % 1 < 0.5 ? 0.03 : -0.03)), ry);
       add(box(0.05, 1.52, 0.07, darkWood), hx, 1.75, hz + (hz % 1 < 0.5 ? 0.04 : -0.04), ry);
       add(box(1.12, 0.05, 0.07, darkWood), hx, 1.75, hz + (hz % 1 < 0.5 ? 0.04 : -0.04), ry);
     }
 
+    /* v0.67 fig1 painting far wall + fig3 bathroom ceiling vent (own panels) */
+    add(box(1.25, 0.95, 0.08, darkWood), 75.5, 1.8, 0.16);
+    add(box(1.08, 0.8, 0.05, new THREE.MeshStandardMaterial({ color: 0x4c3a30, roughness: 0.95 })), 75.5, 1.8, 0.2);
+    add(box(0.8, 0.06, 0.8, darkWood), 85.5, 2.96, 5.5);
+    for (let i = 0; i < 4; i++) add(box(0.7, 0.03, 0.07, railMat), 85.5, 2.92, 5.28 + i * 0.15);
     /* ---- v0.8 door thresholds: a worn strip across every doorway so
        openings read at a glance and sightlines run along walls. ---- */
     const threshMat = new THREE.MeshStandardMaterial({ color: 0x54432c, roughness: 0.95 });
@@ -2513,7 +2518,7 @@ export class Engine {
     mk(18.5, 0.8, 57.5, new THREE.BoxGeometry(0.1, 1.6, 2.2), 0x9aa2aa, 0.05);
     mk(71.0, 1.3, 55.5, new THREE.BoxGeometry(0.25, 0.9, 0.7), 0x3a4a52, 0.12);
     // sealable doorways (boards visual, hidden until sealed)
-    const sealDefs: [string, number, number][] = [["起始卧室门", 75.5, 12.5], ["厨房门", 20.5, 8.0], ["书房门", 32.5, 11.5]];
+    const sealDefs: [string, number, number][] = [["起始卧室门", 80, 12.5], ["厨房门", 20.5, 8.0], ["书房门", 32.5, 11.5]];
     for (const [label, hx, hz] of sealDefs) {
       const g = new THREE.Group();
       const wood = new THREE.MeshStandardMaterial({ color: 0xa87c4f, roughness: 0.9 });

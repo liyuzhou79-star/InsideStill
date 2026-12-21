@@ -133,7 +133,7 @@ export const ROOMS: RoomDef[] = [
   { id: "cloakroom", name: "楼梯下储物间", rect: { x0: 34, z0: 22, x1: 39, z1: 29 }, floor: "wood", wall: "wp-cream", lamps: [{ x: 36.5, z: 25, state: "off" }] },
   { id: "foyer-south", name: "门厅", rect: { x0: 34, z0: 30, x1: 39, z1: 43 }, floor: "wood", wall: "wp-cream", lamps: [{ x: 36.5, z: 37, state: "on" }] },
   // ---- v0.4 upper floor (zone offset x+70) ----
-  { id: "start-bedroom", name: "起始卧室", zone: "upper", rect: { x0: 70, z0: 0, x1: 81, z1: 11 }, floor: "wood", wall: "wp-cream", lamps: [{ x: 75, z: 5, state: "on" }] },
+  { id: "start-bedroom", name: "起始卧室", zone: "upper", rect: { x0: 70, z0: 0, x1: 81, z1: 11 }, floor: "wood", wall: "wp-rose", lamps: [{ x: 75, z: 5, state: "on" }] },
   { id: "upper-bathroom", name: "浴室", zone: "upper", rect: { x0: 82, z0: 0, x1: 89, z1: 11 }, floor: "tile", wall: "tile", lamps: [{ x: 85, z: 5, state: "flicker" }] },
   { id: "upper-bedroom-a", name: "卧室1", zone: "upper", rect: { x0: 90, z0: 0, x1: 99, z1: 11 }, floor: "wood", wall: "wp-cream", lamps: [{ x: 94, z: 5, state: "off" }] },
   { id: "walkin-closet", name: "步入式衣柜", zone: "upper", rect: { x0: 100, z0: 0, x1: 109, z1: 7 }, floor: "wood", wall: "wp-cream", lamps: [{ x: 104, z: 3, state: "off" }] },
@@ -192,8 +192,8 @@ export const DOORWAYS: DoorwayDef[] = [
   { kind: "H", x: 35, z: 30, between: ["cloakroom", "foyer-south"] },
   { kind: "V", x: 34, z: 37, between: ["foyer", "foyer-south"] },
   // v0.4 upper
-  { kind: "H", x: 74, z: 12, between: ["start-bedroom", "upper-landing"] },
-  { kind: "H", x: 84, z: 12, between: ["upper-bathroom", "upper-landing"] },
+  { kind: "H", x: 79, z: 12, between: ["start-bedroom", "upper-landing"] }, // v0.67 fig1 door far-right end
+  { kind: "H", x: 82, z: 12, between: ["upper-bathroom", "upper-landing"] }, // v0.67 fig3 bathroom immediately right
   { kind: "H", x: 93, z: 12, between: ["upper-bedroom-a", "upper-landing"] },
   { kind: "V", x: 100, z: 3, between: ["upper-bedroom-a", "walkin-closet"] },
   { kind: "H", x: 103, z: 8, between: ["walkin-closet", "bookshelf-room"] },
