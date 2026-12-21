@@ -364,6 +364,14 @@ export class Engine {
 
     this.level = new Level(seed);
     this.level.build(this.scene);
+    { // v0.119 vault hatch: iron ring hatch in locked vault east hall, second escape
+      const iron = new THREE.MeshStandardMaterial({ color: 0x2b2b30, roughness: 0.55, metalness: 0.8 });
+      const hatch = new THREE.Mesh(new THREE.CylinderGeometry(0.85, 0.85, 0.09, 24), iron);
+      hatch.position.set(hxToWorld(68), 0.05, hzToWorld(88)); this.scene.add(hatch);
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.32, 0.045, 8, 20), iron);
+      ring.rotation.x = Math.PI / 2; ring.position.set(hxToWorld(68), 0.14, hzToWorld(88)); this.scene.add(ring);
+      const glow = new THREE.PointLight(0xffd977, 0.7, 6); glow.position.set(hxToWorld(68), 0.8, hzToWorld(88)); this.scene.add(glow);
+    }
     this.fixtureMult = new Float32Array(this.level.fixtures.length).fill(-1);
 
     try {
@@ -1556,11 +1564,13 @@ export class Engine {
 
   /** v0.4 second escapes: cellar pipe (crowbar+brass key), shed side door (cutters) */
   private escapeInReach(): { label: string; ok: boolean; need: string } | null {
-    const spots: { x: number; z: number; label: string; tools: string[]; need: string }[] = [];
+    const spots: { x: number; z: number; label: string; tools: string[]; need: string }[] = [
+      { x: 67, z: 87, label: "金库暗道", tools: [], need: `金库暗道封着——旧书 ${this.books}/8，集齐才能撬开` }, // v0.119
+    ];
     for (const sp of spots) {
       const wx = hxToWorld(sp.x + 0.5), wz = hzToWorld(sp.z + 0.5);
       if (Math.hypot(wx - this.player.pos.x, wz - this.player.pos.z) < 1.9) {
-        return { label: sp.label, ok: sp.tools.every((t) => this.haveTool(t)), need: sp.need + "（可暂存箱分段运）" };
+        return { label: sp.label, ok: this.books >= 8 && sp.tools.every((t) => this.haveTool(t)), need: sp.need };
       }
     }
     return null;
@@ -1568,8 +1578,8 @@ export class Engine {
 
   private winEscape(how: string) {
     const secs = Math.floor(this.elapsed - this.startedAt);
-    const route = how.includes("井口") ? "well" : how.includes("信号") ? "signal" : how.includes("下水道") ? "sewer" : how.includes("修车") ? "car" : how.includes("管道") ? "pipe" : how.includes("棚屋") ? "shed" : "front";
-    how += route === "well" ? "。绞盘吱呀着把你降进井底暗道，头顶的月光缩成一个小圆。" : route === "car" ? "。车灯撕开雨幕，老屋在后视镜里越来越小。"
+    const route = how.includes("金库") ? "vault" : how.includes("井口") ? "well" : how.includes("信号") ? "signal" : how.includes("下水道") ? "sewer" : how.includes("修车") ? "car" : how.includes("管道") ? "pipe" : how.includes("棚屋") ? "shed" : "front";
+    how += route === "vault" ? "。你掀开金库暗道盖钻下去，身后铁盖重重合上，地窖的尖叫被隔在上面。" : route === "well" ? "。绞盘吱呀着把你降进井底暗道，头顶的月光缩成一个小圆。" : route === "car" ? "。车灯撕开雨幕，老屋在后视镜里越来越小。"
       : route === "sewer" ? "。你钻进管道，污水声在身后远去，蜘蛛的腿敲在石壁上。" : route === "pipe" ? "。你从管道爬进夜里，身后老屋的灯一盏盏熄了。"
       : route === "signal" ? "。信号灯在阁楼窗外一闪一闪，远处传来车声——有人看见了。"
       : route === "shed" ? "。棚屋侧门在身后合上，院子里的风把雨吹斜了。"
@@ -2372,6 +2382,7 @@ export class Engine {
       if (LOCKED_ROOMS.includes(r.id)) { g.fillStyle = "#ff8888"; g.fillText("锁", r.rect.x0 * MS + 3, r.rect.z0 * MS + 28); }
       if (r.id === "exit-hall") { g.fillStyle = "#ffd977"; g.font = "bold 13px sans-serif"; g.fillText("EXIT", r.rect.x0 * MS + 3, r.rect.z0 * MS + 30); }
     }
+    g.fillStyle="#ffd977"; g.font="bold 11px sans-serif"; g.fillText("暗道", 66*MS, 89*MS); // v0.119
     g.strokeStyle="rgba(255,217,119,.75)"; g.lineWidth=2; g.beginPath(); this.trail.forEach((t,i)=>{const x=t.x*MS,z=t.z*MS; if(i===0)g.moveTo(x,z); else g.lineTo(x,z);}); g.stroke(); // v0.105 trail
     const px = (this.player.pos.x - hxToWorld(0)) * MS, pz = (this.player.pos.z - hzToWorld(0)) * MS;
     g.fillStyle = "#ff4444"; g.beginPath(); g.arc(px, pz, 6, 0, 7); g.fill();
