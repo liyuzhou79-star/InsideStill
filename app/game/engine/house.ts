@@ -349,6 +349,12 @@ export const FURNITURE: FurnitureDef[] = [
   { id: "sewer-wardrobe-a", name: "脏白柜", room: "sewer-cupboard-a", x: 149.6, z: 64.4, w: 1.3, d: 2.2, h: 2.2, blocking: true },
   { id: "sewer-wardrobe-b", name: "脏白柜", room: "sewer-cupboard-b", x: 149.6, z: 84.4, w: 1.3, d: 2.2, h: 2.2, blocking: true },
   { id: "sewer-bookshelf", name: "宝箱架", room: "sewer-chest", x: 120.3, z: 83, w: 0.6, d: 4, h: 2, blocking: true },
+  // v0.69 wall furniture for sparse reference rooms (clean model swap by keyword)
+  { id: "attic-jail-bench", name: "长椅", room: "attic-jail", x: 128, z: 22.4, w: 3, d: 0.7, h: 0.55, blocking: true },
+  { id: "attic-nursery-wardrobe", name: "衣柜", room: "attic-nursery", x: 149.6, z: 0.4, w: 1.3, d: 2.2, h: 2.2, blocking: true },
+  { id: "basement-dirt-table", name: "桌子", room: "basement-dirt", x: 78, z: 36.4, w: 2, d: 0.8, h: 0.78, blocking: true },
+  { id: "sauna-wardrobe", name: "柜子", room: "basement-sauna", x: 107.6, z: 36.4, w: 1.3, d: 2.2, h: 2.2, blocking: true },
+  { id: "secret-meat-bookshelf", name: "架子", room: "secret-meat", x: 132.3, z: 55, w: 0.6, d: 3, h: 2, blocking: true },
 
 ];
 

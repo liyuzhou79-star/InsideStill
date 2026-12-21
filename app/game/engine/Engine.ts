@@ -589,8 +589,8 @@ export class Engine {
     for (const m of this.shadowCasters) {
       m.getWorldPosition(this.vA);
       const d = Math.hypot(this.vA.x - this.player.pos.x, this.vA.z - this.player.pos.z);
-      if (d > 16 && m.castShadow) { m.castShadow = false; m.userData.laowuShadowCulled = true; } // v0.68 tighter shadow cull
-      else if (d < 13 && m.userData.laowuShadowCulled) { m.castShadow = true; m.userData.laowuShadowCulled = false; }
+      if (d > 14 && m.castShadow) { m.castShadow = false; m.userData.laowuShadowCulled = true; } // v0.69 tighter shadow cull
+      else if (d < 11 && m.userData.laowuShadowCulled) { m.castShadow = true; m.userData.laowuShadowCulled = false; }
     }
   }
   /** v0.61 facing compass for HUD (north=-z, east=+x) */

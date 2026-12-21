@@ -1085,8 +1085,18 @@ export class Enemy {
         // v0.68 ground loop patrol: foyer->kitchen->dining->living->study in
         // sequence (reference ground ring), so she walks the loop instead of
         // ping-ponging; LRU order kept for other zones / cross-zone.
-        if (zone === "ground" && !crossZone) {
-          const loop = ["foyer", "kitchen", "dining", "living", "study", "hallway"];
+        if (!crossZone) {
+          // v0.69 loop patrol for every zone in reference ring order
+          const loops: Record<string, string[]> = {
+            ground: ["foyer", "kitchen", "dining", "living", "study", "hallway"],
+            upper: ["upper-landing", "start-bedroom", "upper-bathroom", "upper-bedroom-a", "walkin-closet", "bookshelf-room", "upper-bedroom-b"],
+            attic: ["attic-hall", "attic-mannequin", "attic-nursery", "attic-special", "attic-jail"],
+            basement: ["basement-hall", "basement-dirt", "basement-garage", "basement-tunnel", "basement-cellar", "basement-sauna"],
+            secret: ["secret-top", "secret-mid", "secret-closet", "secret-meat"],
+            sewer: ["sewer-entry", "sewer-pipe", "sewer-cupboard-a", "sewer-crank", "sewer-cupboard-b", "sewer-drain", "sewer-chest", "sewer-hall"],
+            backyard: ["backyard", "shed", "shed-tunnel"],
+          };
+          const loop = loops[zone] ?? [];
           const inLoop = rooms.filter((r) => loop.includes(r.id))
             .sort((a, b) => loop.indexOf(a.id) - loop.indexOf(b.id));
           if (inLoop.length > 0) rooms = inLoop;
