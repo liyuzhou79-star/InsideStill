@@ -355,6 +355,10 @@ export const FURNITURE: FurnitureDef[] = [
   { id: "basement-dirt-table", name: "桌子", room: "basement-dirt", x: 78, z: 36.4, w: 2, d: 0.8, h: 0.78, blocking: true },
   { id: "sauna-wardrobe", name: "柜子", room: "basement-sauna", x: 107.6, z: 36.4, w: 1.3, d: 2.2, h: 2.2, blocking: true },
   { id: "secret-meat-bookshelf", name: "架子", room: "secret-meat", x: 132.3, z: 55, w: 0.6, d: 3, h: 2, blocking: true },
+  // v0.72 wall furniture for remaining sparse rooms
+  { id: "sewer-pipe-bookshelf", name: "架子", room: "sewer-pipe", x: 130.3, z: 66, w: 0.6, d: 3.6, h: 2, blocking: true },
+  { id: "attic-hall-bench", name: "长椅", room: "attic-hall", x: 145, z: 22.2, w: 3, d: 0.7, h: 0.55, blocking: true },
+  { id: "secret-closet-bookshelf", name: "架子", room: "secret-closet", x: 132.3, z: 47, w: 0.6, d: 3, h: 2, blocking: true },
 
 ];
 

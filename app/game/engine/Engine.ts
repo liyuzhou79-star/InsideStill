@@ -290,6 +290,7 @@ export class Engine {
   /** v0.61 auto deep-degrade level 0/1/2 (shadow+lights+fx), HUD-labelled */
   private autoLevel = 0;
   private shadowCullT = 0;
+  private lightAssignT = 0; // v0.72
   private shadowCasters = new Set<THREE.Mesh>();
   private shadowScanN = 0;
   private dust: THREE.Points | null = null;
@@ -1129,6 +1130,7 @@ export class Engine {
     // Creaky floorboards (visual: darker plank patch).
     const creakSpots: [number, number][] = [
       [20, 4], [20, 13], [6, 32], [32, 9], [26, 20], [36, 37], [10, 27], [36, 25], [85.5, 5.5], [97, 13.5], [127, 5], [143, 5], [88, 43], [75, 55], [131, 40], // v0.71 attic/basement/secret creaks
+      [97, 3], [137, 56], [24, 57], [136, 69], [125, 85], // v0.72 bedroom1 diagonal/meat/shed/sewer creaks
     ];
     const plankMat = new THREE.MeshStandardMaterial({ color: 0x4a3826, roughness: 0.95 });
     for (const [hx, hz] of creakSpots) {
@@ -1294,13 +1296,13 @@ export class Engine {
     const cam = this.player.camera;
     const v = this.vA.copy(world).project(cam);
     const to = this.vB.copy(world).sub(cam.position);
-    const fwd = cam.getWorldDirection(new THREE.Vector3());
+    const fwd = cam.getWorldDirection(this.vCamDir);
     const behind = to.dot(fwd) <= 0;
     if (!behind && Math.abs(v.x) <= 1 && Math.abs(v.y) <= 1) {
       return { x: (v.x * 0.5 + 0.5) * 100, y: (-v.y * 0.5 + 0.5) * 100 };
     }
     // direction in camera space -> edge point
-    const local = cam.worldToLocal(world.clone());
+    const local = cam.worldToLocal(this.vB.copy(world));
     let dx = local.x, dy = -local.y;
     if (local.z > 0) { dx = dx === 0 ? (local.x >= 0 ? 1 : -1) : dx * 4; dy = Math.abs(dy) * 0.3 - 0.2; }
     const m = Math.max(Math.abs(dx), Math.abs(dy), 0.001);
@@ -3552,7 +3554,10 @@ export class Engine {
         candidates.push({ f, d: dSq, mult });
     }
 
-    // Assign the real point lights to the nearest glowing fixtures.
+    // v0.72 assign point lights at ~30Hz (flicker mult still per-frame above)
+    this.lightAssignT -= dt;
+    if (this.lightAssignT > 0) return;
+    this.lightAssignT = 1 / 30;
     candidates.sort((a, b) => a.d - b.d);
     for (let i = 0; i < POOL_SIZE; i++) {
       const light = this.lightPool[i];

@@ -430,11 +430,21 @@ export class Enemy {
     if (this.dying || this.dead || this.downedT > 0 || this.state === "dormant") return;
     // v0.4: cross-floor noise is muffled — only loud sounds carry between floors
     const sameZone = this.level.zoneOfWorld(this.pos.x, this.pos.z) === this.level.zoneOfWorld(pos.x, pos.z);
+    // v0.72 cross-zone: only loud sounds carry between floors
+    if (!sameZone && radius < 18) return;
     let effDist = sameZone ? this.pos.distanceTo(pos) : 14;
+    const noLos = sameZone && kind !== "decoy" && !this.hasLOS(pos);
     // v0.71 walls muffle: same-zone noise without line of sight carries less
-    if (sameZone && kind !== "decoy" && !this.hasLOS(pos)) effDist *= 1.35;
+    if (noLos) effDist *= 1.35;
     if (effDist > radius * this.hearMult) return;
     this.lastKnownPlayer.copy(pos);
+    // v0.72 no precise guidance without sight: she heads to the rough
+    // direction, offset grows with distance (decoys stay exact lures)
+    if (noLos) {
+      const off = Math.min(3, effDist * 0.18);
+      this.lastKnownPlayer.x += (Math.random() * 2 - 1) * off;
+      this.lastKnownPlayer.z += (Math.random() * 2 - 1) * off;
+    }
     // v0.7: repeated decoy (alarm/radio) at same spot -> she learns, searches shorter
     let decoyFactor = 1;
     if (kind === "decoy") {
@@ -446,7 +456,7 @@ export class Enemy {
     if (this.state === "roam" || this.state === "search") {
       this.waypoint = null; // repath straight at the noise
       this.setState("search");
-      this.searchTimer *= decoyFactor * (1 + this.anger * 0.25);
+      this.searchTimer *= decoyFactor * (1 + this.anger * 0.25) * (sameZone ? 1 : 0.55); // v0.72 cross-floor: vaguer, shorter search
     }
   }
 
