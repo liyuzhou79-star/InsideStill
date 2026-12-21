@@ -153,7 +153,7 @@ export class Engine {
   /** seconds until she (re)activates after wake-up */
   private wakeDelayT = Engine.FIRST_SPAWN_DELAY;
   private secondSpawnT = -1; // v0.87 stagger second hunter
-  private dripT = 4; private promptT = 0; // v0.92 prompt scan throttle // v0.88 ambient drips
+  private dripT = 4; private promptT = 0; private hudT = 0; // v0.92 prompt scan throttle // v0.88 ambient drips
   /** v0.2 held door tools */
   private tools = new Set<string>();
   private items: Items;
@@ -1980,7 +1980,7 @@ export class Engine {
     this.hudTimer -= dt;
     if (this.hudTimer <= 0 && (this.state === "playing" || this.state === "dying")) {
       this.hudTimer = this.cheatCfg.espLine ? 0.03 : 0.12;
-      this.pushHud();
+      this.hudT -= dt; if (this.hudT <= 0) { this.hudT = 0.1; this.pushHud(); } // v0.96 HUD 10Hz, less React churn
     }
   };
 
