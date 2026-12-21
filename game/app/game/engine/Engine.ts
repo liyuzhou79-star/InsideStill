@@ -257,7 +257,7 @@ export class Engine {
   private nextRadioEvent = 55;
   private packAlertCd = 0; private exitGuardCd = 0; // v0.118 pack coordination
   private bellRopeCd = [0,0,0]; private genFuelT = 0; private fuelCans = 0; private fuelCanMeshes: THREE.Mesh[] = []; // v0.122/123
-  private genCranks = 0; private genOn = false; private floodMesh: THREE.Mesh | null = null; private genLight: THREE.PointLight | null = null; // v0.121 generator+pump
+  private alarmLight: THREE.PointLight | null = null; private genCranks = 0; private genOn = false; private floodMesh: THREE.Mesh | null = null; private genLight: THREE.PointLight | null = null; // v0.121 generator+pump
   private lightningT = 0;
   private lightningLight: THREE.AmbientLight | null = null;
   /** v0.5 subtitles + breath-hold */
@@ -393,6 +393,7 @@ export class Engine {
       const can = new THREE.Mesh(new THREE.BoxGeometry(0.42,0.55,0.28), new THREE.MeshStandardMaterial({ color: 0x8a2a1a, roughness: 0.45, metalness: 0.55 }));
       can.position.set(hxToWorld(fx), 0.3, hzToWorld(fz)); can.castShadow = true; this.scene.add(can); this.fuelCanMeshes.push(can);
     }
+    this.alarmLight = new THREE.PointLight(0xff2222, 0, 30); this.alarmLight.position.set(hxToWorld(45), 3, hzToWorld(45)); this.scene.add(this.alarmLight); // v0.124 final alarm
     this.fixtureMult = new Float32Array(this.level.fixtures.length).fill(-1);
 
     try {
@@ -1947,6 +1948,7 @@ export class Engine {
       this.player.update(dt, t);
       if (this.genOn && this.floodMesh && this.floodMesh.position.y > -0.4) this.floodMesh.position.y -= dt * 0.08; // v0.121 pump drains
       for (let i=0;i<3;i++) this.bellRopeCd[i]=Math.max(0,this.bellRopeCd[i]-dt); // v0.122
+      if (this.alarmLight) { this.alarmLight.position.set(this.player.pos.x, 3, this.player.pos.z); this.alarmLight.intensity = this.books >= 8 ? 1.6 + Math.sin(this.elapsed * 6) * 1.2 : this.books >= 6 ? 0.5 + Math.sin(this.elapsed * 3) * 0.4 : 0; } // v0.124 red alarm pulse final phase
       if (this.genOn) { this.genFuelT-=dt; if (this.genFuelT<=0) { this.genOn=false; this.genCranks=0; if(this.genLight)this.genLight.intensity=0; if(this.floodMesh)this.floodMesh.position.y=0.16; this.toast("发电机没油熄火了——东翼又淹了"); } } // v0.122 fuel
       { const gx=this.player.pos.x-hxToWorld(0), gz=this.player.pos.z-hzToWorld(0); for(const r of ROOMS) if(gx>=r.rect.x0&&gx<=r.rect.x1+1&&gz>=r.rect.z0&&gz<=r.rect.z1+1) this.visitedRooms.add(r.id); const last=this.trail[this.trail.length-1]; if(!last||Math.hypot(gx-last.x,gz-last.z)>2){this.trail.push({x:gx,z:gz}); if(this.trail.length>400)this.trail.shift();} } // v0.99/v0.105
       this.updateHidingExit(dt);
@@ -2426,6 +2428,9 @@ export class Engine {
       if (r.id === "exit-hall") { g.fillStyle = "#ffd977"; g.font = "bold 13px sans-serif"; g.fillText("EXIT", r.rect.x0 * MS + 3, r.rect.z0 * MS + 30); }
     }
     g.fillStyle="#ffd977"; g.font="bold 11px sans-serif"; g.fillText("暗道", 66*MS, 89*MS); // v0.119
+    g.fillStyle="#ffcc66"; for (const [bx,bz] of [[27,5],[45,41],[83,7]] as const) g.fillText("钟", bx*MS, bz*MS); // v0.124 bell markers
+    g.fillStyle="#88ff88"; g.fillText("发电机", 84*MS, 89*MS);
+    g.fillStyle="#ff9966"; [[82,20],[45,70],[20,88]].forEach(([fx,fz],i)=>{ if(this.fuelCanMeshes[i]?.visible) g.fillText("油", fx*MS, fz*MS); }); // v0.124 fuel markers
     g.strokeStyle="rgba(255,217,119,.75)"; g.lineWidth=2; g.beginPath(); this.trail.forEach((t,i)=>{const x=t.x*MS,z=t.z*MS; if(i===0)g.moveTo(x,z); else g.lineTo(x,z);}); g.stroke(); // v0.105 trail
     const px = (this.player.pos.x - hxToWorld(0)) * MS, pz = (this.player.pos.z - hzToWorld(0)) * MS;
     g.fillStyle = "#ff4444"; g.beginPath(); g.arc(px, pz, 6, 0, 7); g.fill();
