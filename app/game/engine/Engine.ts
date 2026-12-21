@@ -1125,7 +1125,7 @@ export class Engine {
     const e = this.activeEnemy;
     if (!e || e.downed || e.state === "dormant" || e.state === "roam") return;
     for (const d of this.level.doors) {
-      if (d.open) continue;
+      if (d.open || d.locked) continue; // locked doors stop her too
       const dist = Math.hypot(e.pos.x - d.pos.x, e.pos.z - d.pos.z);
       if (dist < 1.35) {
         if (d.pushT <= 0) {
@@ -1646,6 +1646,13 @@ export class Engine {
     const hit = this.items.findInteractable(this.player.camera.position, camDir);
     const door = this.level.doorInReach(this.player.camera.position, camDir);
     if (door && (!hit || hit.type !== "door")) {
+      if (door.locked) {
+        const hasKey = ["brass-key", "bolt-cutters", "crowbar"].some((k) => this.tools.has(k));
+        if (!hasKey) { this.toast("锁着——需要钥匙"); this.audio.creak("wardrobe"); return; }
+        door.locked = false;
+        this.audio.pickup();
+        this.toast("钥匙开锁了");
+      }
       // v0.64 door noise by stance: sneak = near-silent, walk = soft creak
       // she may hear nearby, sprint-close = slam that pulls her. No narration.
       const slam = !door.open && this.player.sprinting;
@@ -2042,7 +2049,7 @@ export class Engine {
       if (escP) prompt = escP.ok ? escP.label : escP.need;
       else if (portalP) prompt = portalP.label;
       else if (this.drawerInReach()) prompt = this.player.sneaking ? "安静搜抽屉（慢但无声）" : "搜抽屉（有声·潜行可安静搜）";
-      else if (door && (!hit || hit.type !== "door")) prompt = door.open ? "关门" : "开门";
+      else if (door && (!hit || hit.type !== "door")) prompt = door.locked ? "锁着的门" : door.open ? "关门" : "开门";
       else prompt = hit ? hit.label : null;
     }
     if (prompt !== this.lastPrompt) {

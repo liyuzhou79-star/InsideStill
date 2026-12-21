@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { mulberry32, Rand } from "./rng";
 import {
-  DOORWAYS,
+  DOORWAYS, LOCKED_ROOMS,
   ENTITY_SPAWN,
   FRONT_DOOR,
   FURNITURE,
@@ -101,6 +101,7 @@ export interface DoorState {
   angle: number;
   /** v0.64 spring swing velocity (overshoot/settle, push rattle) */
   swingV: number;
+  locked: boolean;
 }
 
 export interface FurnitureInstance {
@@ -904,15 +905,20 @@ export class Level {
       const knob = new THREE.Mesh(new THREE.SphereGeometry(0.045, 10, 8), knobMat);
       knob.position.set(1.78, 1.02, 0.08);
       pivot.add(panel, knob);
-      const openAngle = baseAngle + 1.85;
-      pivot.rotation.y = openAngle; // start open
+      const locked = d.between.some((r) => LOCKED_ROOMS.includes(r));
+      const openAngle = locked ? baseAngle : baseAngle + 1.85;
+      pivot.rotation.y = openAngle; // locked rooms start shut
       pivot.userData.zone = ROOMS.find((r) => r.id === d.between[0])?.zone ?? "ground";
       this.group.add(pivot);
       this.doors.push({
         index, kind: d.kind,
         cells: [{ x: gx, z: gz }, d.kind === "V" ? { x: gx, z: gz + 1 } : { x: gx + 1, z: gz }],
-        pos, open: true, pushT: 0, pivot, baseAngle, angle: openAngle, swingV: 0,
+        pos, open: !locked, pushT: 0, pivot, baseAngle, angle: openAngle, swingV: 0, locked,
       });
+      if (locked) {
+        const st = this.doors[this.doors.length - 1];
+        for (const c of st.cells) this.closedDoorEdges.add(`${st.kind}:${c.x},${c.z}`);
+      }
     });
   }
 

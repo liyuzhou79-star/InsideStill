@@ -4,7 +4,7 @@ import { loadGLTF } from "./gltf";
 import { mulberry32, shuffle } from "./rng";
 import { AMMO_PER_BOX, WEAPONS, WeaponId } from "./weapons";
 import { HideSpotState } from "./hiding";
-import { hxToWorld, hzToWorld, ROOMS } from "./house";
+import { hxToWorld, hzToWorld, LOCKED_ROOMS, ROOMS } from "./house";
 
 /** v0.2 door locks: three locks, three tools (own design). */
 export const DOOR_LOCKS = [
@@ -90,7 +90,7 @@ export class Items {
     });
     const preset = [
       ...shuffled.slice(0, 8).map((r) => ({ item: "book", room: r.id, pos: spot(r) })),
-      ...shuffle(rng, [...cellarRooms]).slice(0, 3).map((r, i) => ({
+      ...shuffle(rng, cellarRooms.filter((r) => !LOCKED_ROOMS.includes(r.id))).slice(0, 3).map((r, i) => ({
         item: ["brass-key", "bolt-cutters", "crowbar"][i], room: r.id, pos: spot(r),
       })),
       { item: "map", room: "entry", pos: { x: 5, y: 0.9, z: 40 } },

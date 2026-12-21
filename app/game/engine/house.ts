@@ -117,6 +117,7 @@ export const ROOMS: RoomDef[] = [
   { id: "hs2", name: "南横廊东", rect: { x0: 40, z0: 32, x1: 55, z1: 35 }, floor: "concrete", wall: "concrete", lamps: [{ x: 47, z: 33, state: "flicker" }] },
   { id: "entry-link", name: "入口短廊", rect: { x0: 12, z0: 36, x1: 15, z1: 47 }, floor: "concrete", wall: "concrete", lamps: [{ x: 13, z: 41, state: "flicker" }] },
 ];
+export const LOCKED_ROOMS = ["c3", "c7", "c10"];
 export const DOORWAYS: DoorwayDef[] = [
   { kind: "H", x: 6, z: 12, between: ["c1", "hn1"] },
   { kind: "V", x: 16, z: 5, between: ["c1", "v-west"] },
