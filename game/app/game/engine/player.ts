@@ -381,7 +381,7 @@ export class Player {
     } else {
       this.staminaRegenDelay -= dt;
       if (this.staminaRegenDelay <= 0) {
-        this.stamina = Math.min(1, this.stamina + dt * 0.16);
+        this.stamina = Math.min(1, this.stamina + dt * (this.sneaking ? 0.32 : 0.16)); // v0.107 crouching recovers stamina twice as fast
       }
       if (this.exhausted && this.stamina > 0.3) this.exhausted = false;
     }
