@@ -375,7 +375,7 @@ export class Engine {
       this.audio.playerStep(sprinting);
       // v0.3 footstep noise: sprinting carries, walking is local, sneak silent
       if (!this.hiding.active) {
-        this.activeEnemy?.hearNoise(this.player.pos, sprinting ? 15 : 6);
+        this.enemies.forEach((en) => en.hearNoise(this.player.pos, sprinting ? 15 : 6));
       }
     };
 
@@ -410,7 +410,7 @@ export class Engine {
     this.weapons.addTo(this.scene);
     // Loud actions wake the hunter; hits flash the crosshair; dry fire clicks.
     this.weapons.onNoise = (radius) =>
-      this.activeEnemy?.hearNoise(this.player.pos, radius);
+      this.enemies.forEach((en) => en.hearNoise(this.player.pos, radius));
     this.weapons.onHitEnemy = () => {
       this.hitFlashT = 0.18;
       this.audio.meleeImpact();
@@ -904,7 +904,7 @@ export class Engine {
         this.safeEntry = "";
         this.toast("密码不对——按键声引她注意了");
         this.audio.buzz();
-        this.activeEnemy?.hearNoise(this.player.pos.clone(), 16);
+        this.enemies.forEach((en) => en.hearNoise(this.player.pos.clone(), 16));
       }
     }
     this.pushHud(true);
@@ -964,9 +964,10 @@ export class Engine {
     e.onBarricade = (pos) => this.placeBarricade(pos);
     e.onStairs = () => { this.toast("楼梯有脚步声——她换层了"); if (this.settings.subtitles) this.showSubtitle("楼梯有脚步声——她换层了"); this.audio.creak("wardrobe"); };
     e.onTeleport = () => { /* v0.63 no puff: stairs are walked, not teleported */ };
-    e.activate(this.level.entitySpawnCell); // far basement spawn, unseen
+    // v0.78: she starts centre-east, small one starts north-west corner
+    e.activate(tier === 0 ? this.level.entitySpawnCell : { x: 11, z: 9 });
     this.enemies.push(e);
-    this.activeEnemy = e;
+    if (tier === 0) this.activeEnemy = e;
     this.audio.stinger(0.55);
     this.toast("屋里有动静了——她醒了");
     this.pushHud(true);
@@ -1060,9 +1061,11 @@ export class Engine {
     this.deathT = 0;
     this.knockdownsToday = 0;
     this.searchChannel = null;
+    this.enemies.forEach((en, i) => {
+      en.resetForDay(i === 0 ? this.level.entitySpawnCell : { x: 11, z: 9 });
+      this.applyDayEscalation(en);
+    });
     if (this.activeEnemy) {
-      this.activeEnemy.resetForDay(this.level.entitySpawnCell);
-      this.applyDayEscalation(this.activeEnemy);
     }
     this.wakeDelayT = Engine.FIRST_SPAWN_DELAY;
     for (const v of this.vases) { v.fallen = false; v.mesh.rotation.z = 0; v.mesh.position.y = 0; }
@@ -1108,7 +1111,7 @@ export class Engine {
           Math.hypot(pp.x - c.pos.x, pp.z - c.pos.z) < 0.6) {
         c.cd = 4;
         this.audio.creak("wardrobe");
-        this.activeEnemy?.hearNoise(pp.clone(), 17);
+        this.enemies.forEach((en) => en.hearNoise(pp.clone(), 17));
         if (!this.creakHintShown) {
           this.creakHintShown = true;
           this.toast("地板吱呀响——她听见了，潜行能避开");
@@ -1155,11 +1158,11 @@ export class Engine {
     this.player.fly = c.fly;
     this.cheats.god = c.invincible;
     this.cheats.freeze = c.frozen;
-    if (this.activeEnemy) {
-      this.activeEnemy.cheatSpeedMult = c.enemySpeed;
-      this.activeEnemy.deaf = c.deaf;
-      this.activeEnemy.blind = c.blind;
-      this.activeEnemy.setEsp(c.espOutline, c.espFill);
+    for (const en of this.enemies) {
+      en.cheatSpeedMult = c.enemySpeed;
+      en.deaf = c.deaf;
+      en.blind = c.blind;
+      en.setEsp(c.espOutline, c.espFill);
     }
     this.pushHud(true);
   }
@@ -1209,8 +1212,9 @@ export class Engine {
     };
   }
   private esp2ScreenPos(): { x: number; y: number } | null {
-    if (!this.cheatCfg.espLine || !this.spider || this.mode.id === "practice") return null;
-    return this.antennaPos(this.vA.copy(this.spider.pos).setY(0.8).clone());
+    const second = this.enemies[1];
+    if (!this.cheatCfg.espLine || !second) return null;
+    return this.antennaPos(second.headWorldPos.clone());
   }
   private espScreenPos(): { x: number; y: number } | null {
     if (!this.cheatCfg.espLine || this.mode.id === "practice") return null;
@@ -1497,7 +1501,7 @@ export class Engine {
     this.droppedTools.push({ tool, pos, mesh: g });
     const quiet = this.player.sneaking;
     this.audio.click(); if (!quiet) this.audio.stinger(0.35);
-    this.activeEnemy?.hearNoise(pos.clone(), quiet ? 5 : 18, "decoy");
+    this.enemies.forEach((en) => en.hearNoise(pos.clone(), quiet ? 5 : 18, "decoy"));
     this.toast(quiet ? `轻轻放下${TOOL_NAMES[tool]}——几乎没声，走近按 E 捡回`
       : `${TOOL_NAMES[tool]}咣当落地——她会来查这里，快躲开，之后按 E 捡回`);
     if (!quiet && this.settings.subtitles) this.showSubtitle("工具落地的咣当声");
@@ -1514,7 +1518,7 @@ export class Engine {
       im.instanceMatrix.needsUpdate = true;
     } else drawer.mesh.position.y = 0.3;
     this.audio.creak("wardrobe");
-    if (!quiet) this.activeEnemy?.hearNoise(this.player.pos, 7);
+    if (!quiet) this.enemies.forEach((en) => en.hearNoise(this.player.pos, 7));
     const pre = quiet ? "安静搜到：" : "";
     if (drawer.loot === "battery") { this.player.battery = 1; this.toast(`${pre}抽屉里有电池——手电回满`); }
     else if (drawer.loot === "ammo") { const r = Math.random(); if (r < 0.55) { this.weapons.addAmmo(AMMO_PER_BOX); this.toast(`${pre}抽屉里有子弹`); } else if (r < 0.8) { this.weapons.addPool("darts", 1); this.toast(`${pre}抽屉里有麻醉镖`); } else { this.weapons.addPool("shells", 1); this.toast(`${pre}抽屉里有霰弹`); } }
@@ -1619,7 +1623,7 @@ export class Engine {
       this.player.pos.set(hxToWorld(portal.to.x + 0.5), 0, hzToWorld(portal.to.z + 0.5));
       this.player.vel.set(0, 0, 0);
       this.audio.creak("wardrobe");
-      this.activeEnemy?.hearNoise(this.player.pos, 9);
+      this.enemies.forEach((en) => en.hearNoise(this.player.pos, 9));
       const zone = this.level.zoneOfWorld(this.player.pos.x, this.player.pos.z);
       this.toast(`到了${ZONE_NAMES[zone] ?? zone}——楼梯声可能引她来`);
       this.pushHud(true);
@@ -1648,7 +1652,7 @@ export class Engine {
       this.level.setDoorOpen(door, !door.open, this.player.sneaking ? 0.7 : slam ? 4.2 : 2.2);
       if (door.open) this.audio.doorOpen(); else this.audio.creak("wardrobe");
       if (!this.player.sneaking) {
-        this.activeEnemy?.hearNoise(door.pos.clone(), slam ? 20 : 8);
+        this.enemies.forEach((en) => en.hearNoise(door.pos.clone(), slam ? 20 : 8));
       }
       this.pushHud(true);
       return;
@@ -1920,7 +1924,7 @@ export class Engine {
       if (this.mode.id !== "practice" && this.wakeDelayT > 0) {
         this.wakeDelayT -= dt;
         if (this.wakeDelayT <= 0) {
-          if (!this.activeEnemy && !this.spawning) this.spawnTier(0);
+          if (!this.activeEnemy && !this.spawning) { this.spawnTier(0); this.spawnTier(1); }
           else if (this.activeEnemy && this.activeEnemy.state === "dormant") {
             this.activeEnemy.activate(this.level.entitySpawnCell);
             this.audio.stinger(0.55);
@@ -1949,20 +1953,6 @@ export class Engine {
       this.items.update(dt, t);
       this.level.updateDoors(dt);
       this.updateTrapsCreaksStone(dt);
-      // v0.4 broken attic floor: fall to foyer, loud
-      this.brokenFloorCd = Math.max(0, this.brokenFloorCd - dt);
-      if (this.brokenFloorCd <= 0 && !this.hiding.active) {
-        const hx = hxToWorld(126.5), hz = hzToWorld(17.5);
-        if (Math.hypot(hx - this.player.pos.x, hz - this.player.pos.z) < 0.75) {
-          this.brokenFloorCd = 5;
-          this.player.pos.set(hxToWorld(26.5), 0, hzToWorld(30.5));
-          this.player.vel.set(0, 0, 0);
-          this.audio.stinger(0.7);
-          this.toast("阁楼地板塌了——你掉到地面层，好大一声！");
-          this.activeEnemy?.hearNoise(this.player.pos, 20);
-          this.pushHud(true);
-        }
-      }
       this.updateEnemyDoors(dt);
       this.updateBarricadeLights(dt);
       this.weapons.update(dt, t, this.enemies);
@@ -2101,7 +2091,7 @@ export class Engine {
         this.breath = 0.35;
         this.audio.gasp();
         this.fearSpike = Math.min(1, this.fearSpike + 0.3);
-        this.activeEnemy?.hearNoise(this.player.pos.clone(), 13);
+        this.enemies.forEach((en) => en.hearNoise(this.player.pos.clone(), 13));
         this.pushHud(true);
       }
     } else {

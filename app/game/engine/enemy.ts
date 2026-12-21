@@ -72,6 +72,21 @@ export const ENEMIES: EnemyConfig[] = [
     stepLength: 0.55,
     screechInterval: 7,
   },
+  {
+    // v0.78 second hunter: small, quick patrol/search, slower chase
+    slug: "small-one",
+    displayName: "小个子",
+    height: 1.22,
+    yawOffset: 0,
+    speedMultipliers: { roam: 1.15, stalk: 1.05, chase: 0.78, search: 1.1 },
+    killRange: 1.15,
+    attackWindup: 0.4,
+    hp: 70,
+    clips: { idle: "Idle", walk: "Walk", attack: "Attack" },
+    runTimeScale: 1.25,
+    stepLength: 0.4,
+    screechInterval: 9,
+  },
 ];
 
 // Base speeds (m/s). Chase deliberately faster than player sprint 4.7:
