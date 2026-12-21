@@ -60,7 +60,7 @@ function loadSound(): SoundSettings {
   return DEFAULT_SOUND;
 }
 
-export const APP_VERSION = "0.62-test";
+export const APP_VERSION = "0.63-test";
 const SAVE_KEYS_PREFIX = "laowu-";
 function collectSave(): string {
   const data: Record<string, string> = {};
@@ -97,7 +97,7 @@ const TUTORIAL_STEPS: [string, string][] = [
   ["开锁与工具", "一次只能拿一件工具。武器只能放倒她一阵子，她会爬起来——趁她倒地赶紧搜。"],
   ["被抓不结束", "被抓就过一天，醒来继续，已开的锁保留。第五天被抓才是真失败。戴耳机，听她的哼唱方位。"],
   ["机关与求救", "她进桑拿房时在门外加热能热晕她；门厅铃铛能引她来；花瓶别碰倒。秘密区找信号电池，带去阁楼信号灯守 20 秒也能获救。"],
-  ["机关链", "锤子+木板能钉封起始卧室/厨房/书房门拖住她（她会砸开）；剪刀剪后院铁丝网；厨房冬瓜带去工坊铡台切开得阁楼小钥匙开箱；书房座机拨通后玄关座机响引她；玄关画像后有暗格；保险丝装进地下配电箱全屋来电。"],
+  ["机关链", "锤子+木板能钉封起始卧室/厨房/书房门拖住她（她会砸开）；剪刀剪后院铁丝网；厨房冬瓜带去地下车库铡台切开得阁楼小钥匙开箱；书房座机拨通后玄关座机响引她；玄关画像后有暗格；保险丝装进地下配电箱全屋来电。"],
   ["井口与机关二", "车库麻绳+阁楼摇柄装后院井口绞盘，摇 8 秒降下去是第六条逃生路；客厅留声机唱起来引她来查，她到跟前会砸坏；万能钥匙一次性开任意大门锁；下水道水阀放水让蜘蛛减速；厨房燃气灶布气，她进灶边爆燃放倒，你别站近。"],
   ["核心手感", "设置里新增手感与画面：视野角度60到90、走路头晃强度、画面亮度、胶片噪点、字幕字号、触控按钮透明度，拖动立刻生效并保存。摇杆加了死区和细腻曲线，轻推慢走、推满快跑；转视角做了平滑，不再一格一格跳。晕3D就把头晃拉到0、视野拉大。"],
   ["画面干净了", "游戏画面不再写满状态字：左摇杆走、右半屏滑看向、手按钮互动、蹲下潜行、丢弃放下手里的工具。一次只能拿一件。信息在暂停里看。"],
@@ -876,40 +876,47 @@ export default function GameShell() {
               </ArmedButton>
             </>
           ) : (
-            <div className="relative h-[86vh] w-[94vw] max-w-6xl overflow-hidden rounded-sm bg-[#0a0906]">
-              {/* dim hallway: doorway center, stairs right (own CSS scene, clean model center) */}
-              <div className="absolute inset-0" style={{ background: "radial-gradient(ellipse at 50% 42%, #3a3226 0%, #1c1811 46%, #070605 100%)" }} />
+            <div className="fixed inset-0 z-20 h-[100dvh] w-screen overflow-hidden bg-[#0a0906]" onPointerDown={() => engineRef.current?.unlockAudio()}>
+              {/* v0.63 one-screen menu, no scrolling: PLAY/设置/QUIT left,
+                  title top-right, selected character large in doorway */}
+              <div className="absolute inset-0" style={{ background: "radial-gradient(ellipse at 54% 42%, #3a3226 0%, #1c1811 46%, #070605 100%)" }} />
               <div className="absolute bottom-0 left-0 right-0 h-[26%]" style={{ background: "linear-gradient(to top,#241a10,#171208)", transform: "perspective(300px) rotateX(38deg)", transformOrigin: "bottom" }} />
-              <div className="absolute left-1/2 top-[7%] h-[76%] w-[30%] -translate-x-1/2 border-[10px] border-[#2e2417] bg-[#050403] shadow-[0_0_90px_rgba(0,0,0,0.95)_inset]" />
-              <div className="absolute right-[4%] top-[34%] hidden w-[24%] sm:block">
+              <div className="absolute left-[54%] top-[3%] h-[94%] w-[34%] -translate-x-1/2 border-[10px] border-[#2e2417] bg-[#050403] shadow-[0_0_90px_rgba(0,0,0,0.95)_inset]" />
+              <div className="absolute right-[2%] top-[36%] hidden w-[20%] sm:block">
                 {[0,1,2,3,4].map((n) => (
-                  <div key={n} className="border-t-4 border-[#332818] bg-[#1a140d]" style={{ height: 26, marginLeft: n * 26 }} />
+                  <div key={n} className="border-t-4 border-[#332818] bg-[#1a140d]" style={{ height: 22, marginLeft: n * 22 }} />
                 ))}
               </div>
-              <div className="absolute left-1/2 top-[9%] h-[72%] w-[34%] -translate-x-1/2">
-                <LookPreview look={enemyLook} />
+              <div className="absolute left-[54%] top-0 h-full w-[46%] -translate-x-1/2">
+                <LookPreview look={enemyLook} variant="menu" />
               </div>
-              <h1 className="font-horror-cn absolute right-5 top-4 select-none text-6xl tracking-[0.08em] text-amber-50/95 drop-shadow-[0_4px_14px_rgba(0,0,0,0.9)] sm:text-7xl"
+              <h1 className="font-horror-cn absolute right-5 top-3 select-none text-[12vh] leading-none tracking-[0.08em] text-amber-50/95 drop-shadow-[0_4px_14px_rgba(0,0,0,0.9)]"
                 onPointerDown={() => { titlePressRef.current = setTimeout(() => setShowCheats(true), 900); }}
                 onPointerUp={() => { if (titlePressRef.current) clearTimeout(titlePressRef.current); }}
                 onPointerLeave={() => { if (titlePressRef.current) clearTimeout(titlePressRef.current); }}>
                 老屋惊魂
               </h1>
-              <div className="absolute left-6 top-[30%] flex flex-col items-start gap-2">
+              <div className="absolute left-7 top-1/2 flex -translate-y-1/2 flex-col items-start gap-[2.5vh]">
                 <button onClick={begin} disabled={!booted}
-                  className="font-horror-en text-6xl tracking-[0.06em] text-amber-50/95 drop-shadow-[0_4px_12px_rgba(0,0,0,0.9)] transition-transform hover:scale-105 disabled:opacity-40 sm:text-7xl">
+                  className="font-horror-en text-[14vh] leading-none tracking-[0.06em] text-amber-50/95 drop-shadow-[0_4px_12px_rgba(0,0,0,0.9)] transition-transform hover:scale-105 disabled:opacity-40">
                   {booted ? "PLAY" : "..."}
                 </button>
-                <button onClick={() => { try { window.close(); } catch { /* stay */ } }}
-                  className="font-horror-en text-5xl tracking-[0.06em] text-amber-100/70 drop-shadow-[0_4px_12px_rgba(0,0,0,0.9)] transition-transform hover:scale-105 sm:text-6xl">
+                <button onClick={() => setShowSettings(true)}
+                  className="font-horror-cn text-[8vh] leading-none tracking-[0.25em] text-amber-100/85 drop-shadow-[0_4px_12px_rgba(0,0,0,0.9)] transition-transform hover:scale-105">
+                  设置
+                </button>
+                <button onClick={() => {
+                    const b = (window as unknown as { LaowuAssets?: { quitApp?: () => void } }).LaowuAssets;
+                    if (b?.quitApp) b.quitApp(); else { try { window.close(); } catch { /* stay */ } }
+                  }}
+                  className="font-horror-en text-[11vh] leading-none tracking-[0.06em] text-amber-100/70 drop-shadow-[0_4px_12px_rgba(0,0,0,0.9)] transition-transform hover:scale-105">
                   QUIT
                 </button>
               </div>
-              <div className="absolute bottom-4 left-6 flex gap-5">
-                <button onClick={() => setShowSettings(true)} className="font-horror-cn text-xl tracking-[0.2em] text-amber-100/65 hover:text-amber-50">设置</button>
-                <button onClick={() => setShowCredits(true)} className="font-horror-cn text-xl tracking-[0.2em] text-amber-100/65 hover:text-amber-50">关于</button>
+              <div className="absolute bottom-3 right-5 flex items-center gap-5">
+                <button onClick={() => setShowCredits(true)} className="font-horror-cn text-lg tracking-[0.2em] text-amber-100/55 hover:text-amber-50">关于</button>
+                <span className="font-elite text-[11px] tracking-[0.3em] text-amber-100/30">v{APP_VERSION}</span>
               </div>
-              <div className="font-elite absolute bottom-4 right-5 text-[11px] tracking-[0.3em] text-amber-100/30">v{APP_VERSION}</div>
             </div>
           )}
         </Overlay>
@@ -1226,7 +1233,7 @@ function useMediaQuery(query: string) {
   );
 }
 
-function LookPreview({ look }: { look: string }) {
+function LookPreview({ look, variant }: { look: string; variant?: "menu" }) {
   const [loadError, setLoadError] = useState<string | null>(null);
   useEffect(() => { setLoadError(null); }, [look]);
   const ref = useRef<HTMLCanvasElement | null>(null);
@@ -1239,12 +1246,13 @@ function LookPreview({ look }: { look: string }) {
       const canvas = ref.current;
       if (!canvas || dead) return;
       const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
-      renderer.setSize(340, 300, false);
+      renderer.setSize(variant === "menu" ? 520 : 340, variant === "menu" ? 520 : 300, false);
       renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
       const scene = new THREE.Scene();
-      const cam = new THREE.PerspectiveCamera(34, 340 / 300, 0.1, 50);
-      cam.position.set(0, 0.92, 5.6);
-      cam.lookAt(0, 0.82, 0);
+      const cam = new THREE.PerspectiveCamera(variant === "menu" ? 38 : 34, variant === "menu" ? 1 : 340 / 300, 0.1, 50);
+      // v0.63 menu: close-up, upper body/face fills doorway (was distant)
+      cam.position.set(0, variant === "menu" ? 1.18 : 0.92, variant === "menu" ? 2.55 : 5.6);
+      cam.lookAt(0, variant === "menu" ? 1.02 : 0.82, 0);
       scene.add(new THREE.AmbientLight(0xfff2dd, 2.4));
       scene.add(new THREE.HemisphereLight(0xfff6e0, 0x334, 1.2));
       const key = new THREE.DirectionalLight(0xffe6bb, 3.6);
@@ -1277,7 +1285,7 @@ function LookPreview({ look }: { look: string }) {
           if (dead) return;
           const bbox = new THREE.Box3().setFromObject(gltf.scene);
           const h = Math.max(0.01, bbox.max.y - bbox.min.y);
-          const sc = 1.42 / h;
+          const sc = (variant === "menu" ? 1.78 : 1.42) / h;
           gltf.scene.scale.setScalar(sc);
           gltf.scene.position.set(-((bbox.min.x + bbox.max.x) / 2) * sc,
             -bbox.min.y * sc, -((bbox.min.z + bbox.max.z) / 2) * sc);
@@ -1291,7 +1299,7 @@ function LookPreview({ look }: { look: string }) {
           holder.add(gltf.scene);
         } catch (e) { if (!dead) setLoadError(e instanceof Error ? e.message : String(e)); }
       }
-      let yaw = 0.4, pitch = 0, dragging = false, lx = 0, ly = 0;
+      let yaw = variant === "menu" ? 0 : 0.4, pitch = 0, dragging = false, lx = 0, ly = 0;
       const down = (e: PointerEvent) => { dragging = true; lx = e.clientX; ly = e.clientY; };
       const move = (e: PointerEvent) => {
         if (!dragging) return;
@@ -1307,7 +1315,7 @@ function LookPreview({ look }: { look: string }) {
       const tick = () => {
         if (dead) return;
         const t = (performance.now() - t0) / 1000;
-        holder.rotation.y = yaw + (dragging ? 0 : t * 0.5);
+        holder.rotation.y = yaw + (dragging ? 0 : variant === "menu" ? Math.sin(t * 0.6) * 0.16 : t * 0.5);
         holder.rotation.x = pitch;
         holder.position.y = Math.abs(Math.sin(t * 3.2)) * 0.03;
         renderer.render(scene, cam);
@@ -1324,9 +1332,10 @@ function LookPreview({ look }: { look: string }) {
     return () => { dead = true; cancelAnimationFrame(raf); cleanup(); };
   }, [look]);
   return (
-    <div className="relative mx-auto w-fit max-w-full">
-      <canvas ref={ref} width={340} height={300}
-        className="mx-auto block touch-pan-y rounded-lg bg-[#2a2620]" style={{ height: "min(36vh, 230px)", width: "auto", maxWidth: "100%" }} />
+    <div className={variant === "menu" ? "relative h-full w-full" : "relative mx-auto w-fit max-w-full"}>
+      <canvas ref={ref} width={variant === "menu" ? 520 : 340} height={variant === "menu" ? 520 : 300}
+        className={variant === "menu" ? "block h-full w-full" : "mx-auto block touch-pan-y rounded-lg bg-[#2a2620]"}
+        style={variant === "menu" ? undefined : { height: "min(36vh, 230px)", width: "auto", maxWidth: "100%" }} />
       {loadError && look !== "procedural" && (
         <p className="absolute inset-x-2 bottom-2 rounded bg-black/70 px-2 py-1 text-center text-xs text-amber-200">
           模型加载失败，游戏内将使用程序化老太太{loadError ? `（${loadError}）` : ""}

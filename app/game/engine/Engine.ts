@@ -291,6 +291,7 @@ export class Engine {
   private autoLevel = 0;
   private shadowCullT = 0;
   private shadowCasters = new Set<THREE.Mesh>();
+  private shadowScanN = 0;
   private dust: THREE.Points | null = null;
   private beam: THREE.Mesh | null = null;
   private lastPrompt: string | null = null;
@@ -576,10 +577,15 @@ export class Engine {
     this.shadowCullT -= dt;
     if (this.shadowCullT > 0) return;
     this.shadowCullT = 0.5;
-    this.scene.traverse((o) => {
-      const m = o as THREE.Mesh;
-      if (m.isMesh && (m.castShadow || m.userData.laowuShadowCulled)) this.shadowCasters.add(m);
-    });
+    // v0.63 full-scene traverse only every ~4s (new casters are rare after
+    // build); the distance check itself runs on the cached set.
+    this.shadowScanN++;
+    if (this.shadowScanN % 8 === 1 || this.shadowCasters.size === 0) {
+      this.scene.traverse((o) => {
+        const m = o as THREE.Mesh;
+        if (m.isMesh && (m.castShadow || m.userData.laowuShadowCulled)) this.shadowCasters.add(m);
+      });
+    }
     for (const m of this.shadowCasters) {
       m.getWorldPosition(this.vA);
       const d = Math.hypot(this.vA.x - this.player.pos.x, this.vA.z - this.player.pos.z);
@@ -966,12 +972,8 @@ export class Engine {
     e.onSabotageLight = (pos) => this.sabotageLight(pos);
     e.onBarricade = (pos) => this.placeBarricade(pos);
     e.onStairs = () => { this.toast("楼梯有脚步声——她换层了"); if (this.settings.subtitles) this.showSubtitle("楼梯有脚步声——她换层了"); this.audio.creak("wardrobe"); };
-    e.onTeleport = (from, to) => {
-      this.vfx.teleportPuff(from, false);
-      this.vfx.teleportPuff(to, false);
-    };
-    e.activate(this.level.entitySpawnCell);
-    this.vfx.teleportPuff(e.pos, false);
+    e.onTeleport = () => { /* v0.63 no puff: stairs are walked, not teleported */ };
+    e.activate(this.level.entitySpawnCell); // far basement spawn, unseen
     this.enemies.push(e);
     this.activeEnemy = e;
     this.audio.stinger(0.55);
@@ -1089,7 +1091,7 @@ export class Engine {
   private buildTrapsCreaksNotes() {
     // Bear traps near doorways (house-local coords, own placement).
     const trapSpots: [number, number][] = [
-      [21, 20], [10, 17], [44, 20], [36, 31], [15, 26], [53, 13], [10, 60], [18, 64], [24, 61],
+      [21, 20], [16, 20], [44, 20], [36, 31], [24, 9], [53, 13], [10, 60], [18, 64], [24, 61],
     ];
     const steel = new THREE.MeshStandardMaterial({ color: 0x555a60, roughness: 0.45, metalness: 0.8 });
     const rust = new THREE.MeshStandardMaterial({ color: 0x6e4a30, roughness: 0.8, metalness: 0.4 });
@@ -1141,7 +1143,7 @@ export class Engine {
       { x: 32, y: 0.85, z: 3.6, text: "纸条：「大门三道锁，工具散在屋里。别想一次拿完。」" },
       { x: 20, y: 0.85, z: 13.9, text: "纸条：「她踩自己的夹子也会倒。门关上，她要推一会儿。」" },
       { x: 56, y: 0.9, z: 6.9, text: "纸条：「缝纫机停了以后，她就开始哼歌。哼歌时她不在找你。」" },
-      { x: 4, y: 1.0, z: 16.9, text: "纸条：「地下车库的车缺汽油、火花塞和车钥匙。装一件响一声，发动更响。」" },
+      { x: 88, y: 1.0, z: 44, text: "纸条：「地下车库的车缺汽油、火花塞和车钥匙。装一件响一声，发动更响。」" },
       { x: 54.5, y: 0.95, z: 23.2, text: "纸条：「婴儿房没有婴儿。摇椅自己动的时候，躲好。」" },
     ];
     const paperMat = new THREE.MeshStandardMaterial({
@@ -1282,20 +1284,39 @@ export class Engine {
     if (this.activeEnemy && !this.activeEnemy.downed) this.activeEnemy.knockDown(60);
     else this.toast("她还没出动");
   }
+  /** v0.63 antenna projection: always returns a point when cheat is on.
+      Behind camera / offscreen clamps to the screen edge in her direction
+      (old code returned null when v.z>1, so the line broke on every turn). */
+  private antennaPos(world: THREE.Vector3): { x: number; y: number } {
+    const cam = this.player.camera;
+    const v = this.vA.copy(world).project(cam);
+    const to = this.vB.copy(world).sub(cam.position);
+    const fwd = cam.getWorldDirection(new THREE.Vector3());
+    const behind = to.dot(fwd) <= 0;
+    if (!behind && Math.abs(v.x) <= 1 && Math.abs(v.y) <= 1) {
+      return { x: (v.x * 0.5 + 0.5) * 100, y: (-v.y * 0.5 + 0.5) * 100 };
+    }
+    // direction in camera space -> edge point
+    const local = cam.worldToLocal(world.clone());
+    let dx = local.x, dy = -local.y;
+    if (local.z > 0) { dx = dx === 0 ? (local.x >= 0 ? 1 : -1) : dx * 4; dy = Math.abs(dy) * 0.3 - 0.2; }
+    const m = Math.max(Math.abs(dx), Math.abs(dy), 0.001);
+    return {
+      x: Math.max(1, Math.min(99, 50 + (dx / m) * 49)),
+      y: Math.max(1, Math.min(99, 50 + (dy / m) * 49)),
+    };
+  }
   private esp2ScreenPos(): { x: number; y: number } | null {
     if (!this.cheatCfg.espLine || !this.spider || this.mode.id === "practice") return null;
-    const v = this.vA.copy(this.spider.pos).setY(0.8).project(this.player.camera);
-    if (v.z > 1) return null;
-    return { x: Math.max(0, Math.min(100, (v.x * 0.5 + 0.5) * 100)), y: Math.max(0, Math.min(100, (-v.y * 0.5 + 0.5) * 100)) };
+    return this.antennaPos(this.vA.copy(this.spider.pos).setY(0.8).clone());
   }
   private espScreenPos(): { x: number; y: number } | null {
-    if (!this.cheatCfg.espLine || !this.activeEnemy || this.activeEnemy.state === "dormant") return null;
-    const v = this.vA.copy(this.activeEnemy.headWorldPos).project(this.player.camera);
-    if (v.z > 1) return null;
-    return {
-      x: Math.max(0, Math.min(100, (v.x * 0.5 + 0.5) * 100)),
-      y: Math.max(0, Math.min(100, (-v.y * 0.5 + 0.5) * 100)),
-    };
+    if (!this.cheatCfg.espLine || this.mode.id === "practice") return null;
+    // v0.63 show her even before wake / dormant: cheat means cheat
+    const head = this.activeEnemy
+      ? this.activeEnemy.headWorldPos.clone()
+      : new THREE.Vector3(this.level.worldX(this.level.entitySpawnCell.x), 1.5, this.level.worldZ(this.level.entitySpawnCell.z));
+    return this.antennaPos(head);
   }
   cheatFullBattery() {
     this.player.battery = 1;
@@ -1411,52 +1432,51 @@ export class Engine {
     const railMat = new THREE.MeshStandardMaterial({ color: 0x7a5c3a, roughness: 0.8 });
     const darkMat = new THREE.MeshStandardMaterial({ color: 0x3d2f20, roughness: 0.95 });
     const glowMat = new THREE.MeshBasicMaterial({ color: 0xffc873 });
+    // v0.63 instanced: 18 portal ends x 44 small meshes (~792 draw calls)
+    // collapse to 8 InstancedMesh draws, same geometry/positions.
+    const STEPS = 9;
+    const railLen = Math.hypot(STEPS * 0.32, STEPS * 0.27);
+    const parts: { geo: THREE.BufferGeometry; mat: THREE.Material; mats: THREE.Matrix4[]; shadow: boolean }[] = [
+      { geo: new THREE.BoxGeometry(1.5, 0.09, 0.34), mat: stepMat, mats: [], shadow: true },
+      { geo: new THREE.BoxGeometry(1.5, 0.27, 0.05), mat: darkMat, mats: [], shadow: false },
+      { geo: new THREE.BoxGeometry(1.7, 0.12, 1.1), mat: stepMat, mats: [], shadow: true },
+      { geo: new THREE.CylinderGeometry(0.025, 0.025, 0.85, 6), mat: railMat, mats: [], shadow: false },
+      { geo: new THREE.BoxGeometry(0.07, 0.06, railLen), mat: railMat, mats: [], shadow: true },
+      { geo: new THREE.BoxGeometry(0.13, 1.15, 0.13), mat: darkMat, mats: [], shadow: false },
+      { geo: new THREE.SphereGeometry(0.09, 10, 8), mat: railMat, mats: [], shadow: false },
+      { geo: new THREE.SphereGeometry(0.07, 10, 8), mat: glowMat, mats: [], shadow: false },
+    ];
+    const q = new THREE.Quaternion(), e = new THREE.Euler();
+    const one = new THREE.Vector3(1, 1, 1), pv = new THREE.Vector3();
     for (const p of PORTALS) {
       for (const end of [p.a, p.b]) {
-        const g = new THREE.Group();
-        g.position.set(hxToWorld(end.x + 0.5), 0, hzToWorld(end.z + 0.5));
-        // deterministic facing per portal end so flights vary
-        g.rotation.y = ((end.x * 7 + end.z * 13) % 4) * (Math.PI / 2);
-        const STEPS = 9;
+        const gx = hxToWorld(end.x + 0.5), gz = hzToWorld(end.z + 0.5);
+        const ry = ((end.x * 7 + end.z * 13) % 4) * (Math.PI / 2);
+        const put = (part: number, x: number, y: number, z: number, rx = 0) => {
+          e.set(rx, ry, 0, "YXZ"); q.setFromEuler(e);
+          pv.set(x, y, z).applyAxisAngle(UP, ry); pv.x += gx; pv.z += gz;
+          parts[part].mats.push(new THREE.Matrix4().compose(pv.clone(), q.clone(), one));
+        };
         for (let i = 0; i < STEPS; i++) {
-          const step = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.09, 0.34), stepMat);
-          step.position.set(0, 0.12 + i * 0.27, 0.9 - i * 0.32);
-          step.castShadow = true; step.receiveShadow = true;
-          g.add(step);
-          const riser = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.27, 0.05), darkMat);
-          riser.position.set(0, 0.0 + i * 0.27, 1.05 - i * 0.32);
-          g.add(riser);
+          put(0, 0, 0.12 + i * 0.27, 0.9 - i * 0.32);
+          put(1, 0, i * 0.27, 1.05 - i * 0.32);
         }
-        // top landing slab
-        const landing = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.12, 1.1), stepMat);
-        landing.position.set(0, 0.12 + STEPS * 0.27, 0.9 - STEPS * 0.32 - 0.4);
-        landing.castShadow = true;
-        g.add(landing);
-        // railings both sides: balusters + sloped handrail + newel balls
+        put(2, 0, 0.12 + STEPS * 0.27, 0.9 - STEPS * 0.32 - 0.4);
         for (const side of [-0.82, 0.82]) {
-          for (let i = 0; i < STEPS; i += 1) {
-            const bal = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.85, 6), railMat);
-            bal.position.set(side, 0.55 + i * 0.27, 0.9 - i * 0.32);
-            g.add(bal);
-          }
-          const railLen = Math.hypot(STEPS * 0.32, STEPS * 0.27);
-          const rail = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.06, railLen), railMat);
-          rail.position.set(side, 1.0 + (STEPS * 0.27) / 2, 0.9 - (STEPS * 0.32) / 2);
-          rail.rotation.x = Math.atan2(STEPS * 0.27, STEPS * 0.32);
-          rail.castShadow = true;
-          g.add(rail);
-          const newel = new THREE.Mesh(new THREE.BoxGeometry(0.13, 1.15, 0.13), darkMat);
-          newel.position.set(side, 0.57, 1.15);
-          g.add(newel);
-          const ball = new THREE.Mesh(new THREE.SphereGeometry(0.09, 10, 8), railMat);
-          ball.position.set(side, 1.2, 1.15);
-          g.add(ball);
+          for (let i = 0; i < STEPS; i++) put(3, side, 0.55 + i * 0.27, 0.9 - i * 0.32);
+          put(4, side, 1.0 + (STEPS * 0.27) / 2, 0.9 - (STEPS * 0.32) / 2, Math.atan2(STEPS * 0.27, STEPS * 0.32));
+          put(5, side, 0.57, 1.15);
+          put(6, side, 1.2, 1.15);
         }
-        const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.07, 10, 8), glowMat);
-        lamp.position.set(0.95, 2.1, -0.6);
-        g.add(lamp);
-        this.scene.add(g);
+        put(7, 0.95, 2.1, -0.6);
       }
+    }
+    for (const part of parts) {
+      const im = new THREE.InstancedMesh(part.geo, part.mat, part.mats.length);
+      part.mats.forEach((m, i) => im.setMatrixAt(i, m));
+      im.instanceMatrix.needsUpdate = true;
+      im.castShadow = part.shadow; im.receiveShadow = true;
+      this.scene.add(im);
     }
     // v0.8 searchable drawers: 2-4 per main room, all wall-hugging
     // (axis-aligned, centre walkway clear), loot cycles battery/ammo/note.
@@ -1864,7 +1884,7 @@ export class Engine {
   private wearTool(t: string) {
     if (this.durability[t] === undefined) return;
     this.durability[t] = Math.max(0, this.durability[t] - 1);
-    if (this.durability[t] === 1) this.toast(`${TOOL_NAMES[t]}快坏了——工坊/车库工作台能修`);
+    if (this.durability[t] === 1) this.toast(`${TOOL_NAMES[t]}快坏了——地下车库工作台能修`);
     if (this.durability[t] === 0) this.toast(`${TOOL_NAMES[t]}用钝了！去工作台维修（不丢）`);
   }
   private collectItem(id: string, name: string) {
@@ -1903,11 +1923,10 @@ export class Engine {
     const clue = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.03, 0.26),
       new THREE.MeshStandardMaterial({ color: 0xe6dcc2, roughness: 1 }));
     mk("clue", "线索纸条", 89, 0.85, 17.5, clue);
-    // workbenches: workshop + basement garage
+    // v0.63 workbench: basement garage only (west annex removed)
     const benchMat = new THREE.MeshStandardMaterial({ color: 0x5d4a33, roughness: 0.9 });
-    mk("bench", "工作台", 1.2, 0.5, 1.2, new THREE.Mesh(new THREE.BoxGeometry(1.8, 1.0, 0.8), benchMat));
     mk("bench", "工作台", 94, 0.5, 37.2, new THREE.Mesh(new THREE.BoxGeometry(1.8, 1.0, 0.8), benchMat));
-    // v0.9 extra-lock screwdriver (workshop bench) for extra/nightmare
+    // v0.9 extra-lock screwdriver (basement bench) for extra/nightmare
     if (this.mode.id === "extra" || this.mode.id === "nightmare") {
       const sd = new THREE.Group();
       const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.045, 0.16, 10),
@@ -1916,7 +1935,7 @@ export class Engine {
       const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.22, 8),
         new THREE.MeshStandardMaterial({ color: 0xb9c0c6, roughness: 0.3, metalness: 0.85 }));
       shaft.rotation.z = Math.PI / 2; shaft.position.x = 0.19; sd.add(shaft);
-      mk("tool:screwdriver", "螺丝刀", 1.2, 1.08, 1.2, sd);
+      mk("tool:screwdriver", "螺丝刀", 94, 1.08, 37.2, sd);
     }
   }
   private near06(): (typeof this.pickups06)[number] | null {
@@ -2106,6 +2125,7 @@ export class Engine {
       // simple wall slide: try full move, then axis moves, using level collision if available
       const step = dir.multiplyScalar(Math.min(len, speed * dt));
       sp.pos.add(step);
+      this.level.collide(sp.pos, 0.45); // v0.63 no wall-clipping
       sp.group.rotation.y = Math.atan2(dir.x, dir.z);
     }
     sp.t += dt * (sp.chase ? 14 : 7);
@@ -2461,8 +2481,8 @@ export class Engine {
       m.position.set(hxToWorld(hx), y, hzToWorld(hz)); m.castShadow = true; this.scene.add(m); return m;
     };
     const defs: { kind: string; name: string; x: number; y: number; z: number; color: number; geo: THREE.BufferGeometry }[] = [
-      { kind: "hammer", name: "锤子", x: 4.5, y: 1.05, z: 2.5, color: 0xc0c8d0, geo: new THREE.BoxGeometry(0.34, 0.12, 0.14) },
-      { kind: "board", name: "木板", x: 10.5, y: 0.5, z: 3.5, color: 0xa87c4f, geo: new THREE.BoxGeometry(1.5, 0.08, 0.28) },
+      { kind: "hammer", name: "锤子", x: 72, y: 1.05, z: 38, color: 0xc0c8d0, geo: new THREE.BoxGeometry(0.34, 0.12, 0.14) },
+      { kind: "board", name: "木板", x: 84, y: 0.5, z: 49, color: 0xa87c4f, geo: new THREE.BoxGeometry(1.5, 0.08, 0.28) },
       { kind: "board", name: "木板", x: 54.5, y: 0.5, z: 15.5, color: 0xa87c4f, geo: new THREE.BoxGeometry(1.5, 0.08, 0.28) },
       { kind: "scissors", name: "剪刀", x: 55.5, y: 0.95, z: 8.5, color: 0xd8dee6, geo: new THREE.ConeGeometry(0.09, 0.42, 8) },
       { kind: "melon", name: "老冬瓜", x: 20.5, y: 1.15, z: 1.8, color: 0x5d8a4a, geo: new THREE.SphereGeometry(0.3, 14, 10) },
@@ -2473,9 +2493,9 @@ export class Engine {
       if (d.kind === "melon") mesh.scale.set(1.25, 0.85, 0.9);
       this.pickups17.push({ kind: d.kind, name: d.name, pos: mesh.position.clone(), mesh, taken: false });
     }
-    // stations: cutter bench (workshop), attic chest, study phone, foyer painting, backyard wire, fuse box
-    mk(2.0, 0.55, 4.0, new THREE.BoxGeometry(1.5, 1.1, 0.8), 0x6a6f76, 0.05);
-    mk(2.0, 1.35, 4.0, new THREE.BoxGeometry(1.3, 0.08, 0.1), 0xb8c0c8, 0.1);
+    // stations: cutter bench (basement garage), attic chest, study phone, foyer painting, backyard wire, fuse box
+    mk(86.0, 0.55, 37.0, new THREE.BoxGeometry(1.5, 1.1, 0.8), 0x6a6f76, 0.05);
+    mk(86.0, 1.35, 37.0, new THREE.BoxGeometry(1.3, 0.08, 0.1), 0xb8c0c8, 0.1);
     mk(140.5, 0.4, 14.5, new THREE.BoxGeometry(1.1, 0.8, 0.8), 0x7a5a34, 0.06);
     mk(32.5, 0.95, 1.5, new THREE.BoxGeometry(0.42, 0.22, 0.34), 0x2e2e34, 0.12);
     mk(26.5, 0.95, 24.5, new THREE.BoxGeometry(0.42, 0.22, 0.34), 0x2e2e34, 0.12);
@@ -2518,7 +2538,7 @@ export class Engine {
         return this.hasHammer && this.boards > 0 ? `钉木板封住${sp.label}（拖她）` : `封${sp.label}需要锤子+木板`;
       }
     }
-    if (this.near17(2.0, 4.0, 2.1)) return this.hasMelon ? "把老冬瓜放上铡台切开" : "铡台——冬瓜里好像藏着东西（厨房找冬瓜）";
+    if (this.near17(86.0, 37.0, 2.1)) return this.hasMelon ? "把老冬瓜放上铡台切开" : "铡台——冬瓜里好像藏着东西（厨房找冬瓜）";
     if (this.near17(140.5, 14.5, 2.1)) return this.chestOpened ? "阁楼箱子已开" : this.atticKey ? "用阁楼小钥匙开箱" : "阁楼箱子锁着——小钥匙藏在冬瓜里";
     if (this.near17(32.5, 1.5)) return this.phoneCd > 0 ? `座机冷却 ${Math.ceil(this.phoneCd)} 秒` : "拨座机——玄关那台会响引她去";
     if (this.near17(20.8, 30.5)) return this.paintingOpened ? "画像后的暗格已空" : "推开玄关画像看看";
@@ -2533,7 +2553,7 @@ export class Engine {
         if (p.kind === "hammer") { this.hasHammer = true; this.toast("拿到锤子——配木板能钉封一扇门拖住她"); }
         else if (p.kind === "board") { this.boards++; this.toast(`拿到木板（${this.boards}）——去起始卧室/厨房/书房门口钉封`); }
         else if (p.kind === "scissors") { this.hasScissors = true; this.toast("拿到剪刀——能剪后院井口的铁丝网"); }
-        else if (p.kind === "melon") { this.hasMelon = true; this.toast("抱起老冬瓜——里面晃着响，带去工坊铡台切开"); }
+        else if (p.kind === "melon") { this.hasMelon = true; this.toast("抱起老冬瓜——里面晃着响，带去地下车库铡台切开"); }
         else { this.hasFuse = true; this.toast("拿到保险丝——带去地下走廊配电箱装上，全屋来电"); }
         this.pushHud(true); return true;
       }
@@ -2549,11 +2569,11 @@ export class Engine {
           this.activeEnemy?.hearNoise(sp.pos.clone(), 16);
           this.toast(`钉封${sp.label}——钉子声引她注意，但她得砸开才能过`);
           this.unlockAchievement("board-seal");
-        } else { this.toast(`封${sp.label}需要锤子+木板（锤子工坊、木板车库/储藏室）`); this.audio.click(); }
+        } else { this.toast(`封${sp.label}需要锤子+木板（锤子土房、木板地下车库/储藏室）`); this.audio.click(); }
         this.pushHud(true); return true;
       }
     }
-    if (this.near17(2.0, 4.0, 2.1)) {
+    if (this.near17(86.0, 37.0, 2.1)) {
       if (!this.hasMelon) { this.toast("铡台空着——厨房的老冬瓜里好像藏着东西"); this.audio.click(); return true; }
       this.hasMelon = false; this.atticKey = true;
       this.audio.stinger(0.5); this.vibrate(70);
@@ -2563,7 +2583,7 @@ export class Engine {
     }
     if (this.near17(140.5, 14.5, 2.1)) {
       if (this.chestOpened) { this.toast("阁楼箱子已经开过了"); return true; }
-      if (!this.atticKey) { this.toast("箱子锁着——小钥匙藏在厨房冬瓜里，工坊铡台切开"); this.audio.click(); return true; }
+      if (!this.atticKey) { this.toast("箱子锁着——小钥匙藏在厨房冬瓜里，地下车库铡台切开"); this.audio.click(); return true; }
       this.chestOpened = true;
       this.audio.pickup(); this.toast("箱子开了——里面是空的，只有灰");
       this.pushHud(true); return true;
@@ -2643,7 +2663,7 @@ export class Engine {
       const m=new THREE.Mesh(geo,new THREE.MeshStandardMaterial({color,roughness:0.55,emissive:color,emissiveIntensity:em}));
       m.position.set(hxToWorld(hx),y,hzToWorld(hz)); m.castShadow=true; this.scene.add(m); return m; };
     const defs:{kind:string;name:string;x:number;y:number;z:number;color:number;geo:THREE.BufferGeometry}[]=[
-      {kind:"rope",name:"粗麻绳",x:8.5,y:0.7,z:15.5,color:0xb59a68,geo:new THREE.TorusGeometry(0.32,0.09,8,20)},
+      {kind:"rope",name:"粗麻绳",x:92,y:0.7,z:49,color:0xb59a68,geo:new THREE.TorusGeometry(0.32,0.09,8,20)},
       {kind:"crank",name:"绞盘摇柄",x:132.5,y:0.9,z:8.5,color:0x8a929c,geo:new THREE.BoxGeometry(0.5,0.09,0.09)},
       {kind:"skeleton",name:"万能钥匙",x:94.5,y:0.95,z:24.5,color:0xffd76a,geo:new THREE.BoxGeometry(0.34,0.06,0.12)},
     ];
@@ -2671,7 +2691,7 @@ export class Engine {
   }
   private prompt18():string|null{
     for(const p of this.pickups18) if(!p.taken&&p.pos.distanceTo(this.player.pos)<1.8) return `捡${p.name}`;
-    if(this.near17(18.5,57.5,2.3)) return this.wellT>=0?`摇绞盘中 ${Math.ceil(this.wellT)} 秒——别走远`:this.wellReady?"摇井口绞盘降下去逃出（8秒，声响引她）":(this.hasRope&&this.hasCrank)?"把麻绳和摇柄装上井口绞盘":`井口绞盘缺${this.hasRope?"":"麻绳(车库)"}${this.hasCrank?"":"摇柄(阁楼)"}`;
+    if(this.near17(18.5,57.5,2.3)) return this.wellT>=0?`摇绞盘中 ${Math.ceil(this.wellT)} 秒——别走远`:this.wellReady?"摇井口绞盘降下去逃出（8秒，声响引她）":(this.hasRope&&this.hasCrank)?"把麻绳和摇柄装上井口绞盘":`井口绞盘缺${this.hasRope?"":"麻绳(地下车库)"}${this.hasCrank?"":"摇柄(阁楼)"}`;
     if(this.near17(44.5,22.5,2.1)) return this.gramBroken?"留声机被她砸坏了——过天修好":this.gramT>0?"留声机在唱——她会来客厅":this.gramCd>0?`留声机上弦冷却 ${Math.ceil(this.gramCd)} 秒`:"摇留声机——唱片声把她引到客厅";
     if(this.near17(17.5,1.5,2.1)) return this.gasUsed?"燃气灶爆燃过了——过天复原":this.gasT>0?`燃气已布好 ${Math.ceil(this.gasT)} 秒——她进厨房就爆燃，快躲远`:"打开燃气灶布气（她进厨房爆燃放倒，你别站近）";
     if(this.near17(131.5,77.5,2.2)) return this.valveT>0?`水阀放水中 ${Math.ceil(this.valveT)} 秒——蜘蛛游不动`:"拧下水道水阀放水（蜘蛛减速45秒）";
@@ -2686,7 +2706,7 @@ export class Engine {
       if(!p.taken&&p.pos.distanceTo(this.player.pos)<1.8){
         p.taken=true;p.mesh.visible=false;this.audio.pickup();
         if(p.kind==="rope"){this.hasRope=true;this.toast("拿到粗麻绳——配阁楼摇柄装井口绞盘");}
-        else if(p.kind==="crank"){this.hasCrank=true;this.toast("拿到绞盘摇柄——配车库麻绳装井口绞盘");}
+        else if(p.kind==="crank"){this.hasCrank=true;this.toast("拿到绞盘摇柄——配地下车库麻绳装井口绞盘");}
         else if(p.kind==="skeleton"){this.skeletonKeys++;this.toast("拿到万能钥匙——大门任意一道锁一次性打开（有对应工具时不浪费）");}
         this.pushHud(true);return true;
       }
@@ -2695,7 +2715,7 @@ export class Engine {
       if(this.wellT>=0){this.toast("正在摇绞盘——别走远");return true;}
       if(!this.wellReady){
         if(this.hasRope&&this.hasCrank){this.hasRope=false;this.hasCrank=false;this.wellReady=true;this.audio.creak("wardrobe");this.toast("绞盘装好了——再按互动摇 8 秒降进井底暗道逃出");}
-        else {this.toast(`绞盘缺件：${this.hasRope?"":"麻绳在车库 "}${this.hasCrank?"":"摇柄在阁楼"}`);this.audio.click();}
+        else {this.toast(`绞盘缺件：${this.hasRope?"":"麻绳在地下车库 "}${this.hasCrank?"":"摇柄在阁楼"}`);this.audio.click();}
         this.pushHud(true);return true;
       }
       this.wellT=8;this.audio.stinger(0.4);this.toast("开始摇绞盘——吱呀声会引她来后院，守住 8 秒！");

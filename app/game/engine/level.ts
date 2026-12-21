@@ -1040,6 +1040,21 @@ export class Level {
     return false;
   }
 
+  /** v0.63 nearest open cell (spiral) — patrol/search targets that land
+      inside furniture resolve to a walkable neighbour instead of failing. */
+  nearestOpenCell(x: number, z: number, maxR = 6): { x: number; z: number } | null {
+    if (!this.isBlocked(x, z)) return { x, z };
+    for (let r = 1; r <= maxR; r++) {
+      for (let dz = -r; dz <= r; dz++) {
+        for (let dx = -r; dx <= r; dx++) {
+          if (Math.max(Math.abs(dx), Math.abs(dz)) !== r) continue;
+          if (!this.isBlocked(x + dx, z + dz)) return { x: x + dx, z: z + dz };
+        }
+      }
+    }
+    return null;
+  }
+
   /** Random reachable open cell at least `minDistFromSpawn` walking cells out. */
   randomOpenCell(rng: Rand, minDistFromSpawn = 0): { x: number; z: number } {
     const S = this.size;

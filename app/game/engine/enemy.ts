@@ -177,7 +177,7 @@ export class Enemy {
   private stuckT = 0;
   private patrolIdx = 0;
   private searchMemory: { x: number; z: number }[] = [];
-  private transit: { to: { x: number; z: number }; t: number; phase: number } | null = null;
+  private transit: { to: { x: number; z: number }; t: number; phase: number; fx: number; fz: number; hx: number; hz: number } | null = null;
   /** v0.6 vision cone: 100deg total core, 50-70deg peripheral, head scan */
   private scanPhase = 0;
   private scanOffset = 0;
@@ -779,7 +779,18 @@ export class Enemy {
           // v0.7 fake leave: sometimes footsteps fade, then she returns
           if (this.fakeLeaveCd <= 0 && this.rng() < 0.55) {
             this.fakeLeaveCd = 45;
-            const away = this.level.randomOpenCell(this.rng, 10);
+            // v0.63 fake-leave stays in her zone (was: any open cell house-wide,
+            // so she could "leave" through a stair portal and never come back)
+            const here = this.level.cellOf(this.pos.x, this.pos.z);
+            const zoneHere = this.level.zoneOfCell(here.x, here.z);
+            let away: { x: number; z: number } | null = null;
+            for (let i = 0; i < 24 && !away; i++) {
+              const ang = this.rng() * Math.PI * 2;
+              const cand = this.level.nearestOpenCell(
+                here.x + Math.round(Math.cos(ang) * 8), here.z + Math.round(Math.sin(ang) * 8), 3);
+              if (cand && this.level.zoneOfCell(cand.x, cand.z) === zoneHere && this.aStar(here, cand)) away = cand;
+            }
+            if (!away) away = here;
             this.fakeLeave = { phase: 0, t: 6, back: this.lastKnownPlayer.clone() };
             this.waypoint = away; this.path = []; this.pathIdx = 0; this.lastPathTarget = null; this.repathTimer = 0;
             this.searchTimer = 999;
@@ -822,22 +833,32 @@ export class Enemy {
     // v0.6 stair transit: she visibly climbs (y rises), crosses, descends
     // on the other floor — no instant pop to a room centre.
     if (this.transit) {
+      // v0.63 walked stairs: climb forward+up the flight, cross zones at
+      // the top (ends are in different floor areas, never both in view),
+      // then walk down the far flight into the cell. No mid-air pop.
       const tr = this.transit;
       tr.t += dt;
+      const DUR = 1.4;
       if (tr.phase === 0) {
-        this.pos.y = Math.min(2.4, tr.t * 3);
-        if (tr.t > 0.85) {
+        const k = Math.min(1, tr.t / DUR);
+        this.pos.x = tr.fx + tr.hx * 2.2 * k;
+        this.pos.z = tr.fz + tr.hz * 2.2 * k;
+        this.pos.y = 2.4 * k;
+        if (k >= 1) {
           tr.phase = 1; tr.t = 0;
-          this.vTeleportFrom.copy(this.pos);
-          const keepY = this.pos.y;
+          const tx = this.level.worldX(tr.to.x), tz = this.level.worldZ(tr.to.z);
           this.teleportToCell(tr.to.x, tr.to.z);
-          this.pos.y = keepY;
-          this.onTeleport?.(this.vTeleportFrom, this.pos);
+          this.pos.x = tx - tr.hx * 2.2; this.pos.z = tz - tr.hz * 2.2;
+          this.pos.y = 2.4;
+          tr.fx = this.pos.x; tr.fz = this.pos.z;
           this.onStairs?.();
         }
       } else {
-        this.pos.y = Math.max(0, 2.4 - tr.t * 3);
-        if (tr.t > 0.85) { this.transit = null; this.pos.y = 0; this.repathTimer = 0; }
+        const k = Math.min(1, tr.t / DUR);
+        this.pos.x = tr.fx + tr.hx * 2.2 * k;
+        this.pos.z = tr.fz + tr.hz * 2.2 * k;
+        this.pos.y = 2.4 * (1 - k);
+        if (k >= 1) { this.transit = null; this.pos.y = 0; this.repathTimer = 0; }
       }
       this.animate(dt, 1.2);
       return;
@@ -846,7 +867,8 @@ export class Enemy {
       const wx = this.level.worldX(this.portalHop.at.x);
       const wz = this.level.worldZ(this.portalHop.at.z);
       if (Math.hypot(wx - this.pos.x, wz - this.pos.z) < 0.9) {
-        this.transit = { to: this.portalHop.to, t: 0, phase: 0 };
+        this.transit = { to: this.portalHop.to, t: 0, phase: 0,
+          fx: this.pos.x, fz: this.pos.z, hx: Math.sin(this.heading), hz: Math.cos(this.heading) };
         this.portalHop = null;
       }
     }
@@ -986,22 +1008,6 @@ export class Enemy {
     this.animate(dt, speed);
   }
 
-  private relocateNear(playerPos: THREE.Vector3, minCells: number, maxCells: number) {
-    const pc = this.level.cellOf(playerPos.x, playerPos.z);
-    for (let i = 0; i < 60; i++) {
-      const ang = this.rng() * Math.PI * 2;
-      const r = randRange(this.rng, minCells, maxCells);
-      const cx = Math.round(pc.x + Math.cos(ang) * r);
-      const cz = Math.round(pc.z + Math.sin(ang) * r);
-      if (!this.level.isBlocked(cx, cz) && !this.level.lineOfSight(cx, cz, pc.x, pc.z)) {
-        this.vTeleportFrom.copy(this.pos);
-        this.teleportToCell(cx, cz);
-        this.onTeleport?.(this.vTeleportFrom, this.pos);
-        return;
-      }
-    }
-  }
-
   private computePath(ctx: EnemyContext) {
     const from = this.level.cellOf(this.pos.x, this.pos.z);
     let target: { x: number; z: number };
@@ -1036,7 +1042,10 @@ export class Enemy {
             (m) => Math.abs(m.x - this.waypoint!.x) + Math.abs(m.z - this.waypoint!.z) < 3);
           if (!seen) break;
         }
-        if (!this.waypoint || this.level.isBlocked(this.waypoint.x, this.waypoint.z)) this.waypoint = lk;
+        if (!this.waypoint || this.level.isBlocked(this.waypoint.x, this.waypoint.z)) {
+          this.waypoint = this.level.nearestOpenCell(this.waypoint?.x ?? lk.x, this.waypoint?.z ?? lk.z)
+            ?? this.level.nearestOpenCell(lk.x, lk.z) ?? lk; // v0.63
+        }
         this.searchMemory.push({ x: this.waypoint.x, z: this.waypoint.z });
         if (this.searchMemory.length > 12) this.searchMemory.shift(); // v0.61 longer search memory
       }
@@ -1067,10 +1076,13 @@ export class Enemy {
             z: Math.floor((r.rect.z0 + r.rect.z1) / 2) + HOUSE_OZ,
           };
           if (c.x === from.x && c.z === from.z) continue;
-          if (this.level.isBlocked(c.x, c.z)) continue;
+          // v0.63 centre blocked by table/car: use nearest open cell in room
+          const open = this.level.nearestOpenCell(c.x, c.z, 4);
+          if (!open) continue;
+          c.x = open.x; c.z = open.z;
           if (this.aStar(from, c)) { picked = c; this.patrolIdx += i + 1; this.visitedRooms.set(r.id, ++this.visitClock); break; }
         }
-        this.waypoint = picked ?? this.level.randomOpenCell(this.rng, 8);
+        this.waypoint = picked ?? this.level.nearestOpenCell(from.x + 6, from.z, 6) ?? from; // v0.63 no cross-zone random
       }
       target = this.waypoint;
     }
@@ -1151,21 +1163,52 @@ export class Enemy {
     if (this.level.isBlocked(to.x, to.z)) return null;
     const S = this.level.size;
     const key = (x: number, z: number) => z * S + x;
-    const open = new Map<number, number>(); // key -> f
+    // v0.63 binary-heap A*: the old linear scan over the open map with a
+    // 2500-iteration cap reported "no path" on long cross-house routes.
     const g = new Map<number, number>();
     const came = new Map<number, number>();
     const startK = key(from.x, from.z);
     const goalK = key(to.x, to.z);
     g.set(startK, 0);
-    open.set(startK, Math.abs(to.x - from.x) + Math.abs(to.z - from.z));
+    const heapK: number[] = [startK];
+    const heapF: number[] = [Math.abs(to.x - from.x) + Math.abs(to.z - from.z)];
+    const heapPush = (k: number, f: number) => {
+      heapK.push(k); heapF.push(f);
+      let i = heapK.length - 1;
+      while (i > 0) {
+        const par = (i - 1) >> 1;
+        if (heapF[par] <= heapF[i]) break;
+        [heapK[par], heapK[i]] = [heapK[i], heapK[par]];
+        [heapF[par], heapF[i]] = [heapF[i], heapF[par]];
+        i = par;
+      }
+    };
+    const heapPop = (): number => {
+      const top = heapK[0];
+      const lk2 = heapK.pop()!, lf = heapF.pop()!;
+      if (heapK.length > 0) {
+        heapK[0] = lk2; heapF[0] = lf;
+        let i = 0;
+        for (;;) {
+          const l = i * 2 + 1, r = l + 1;
+          let m = i;
+          if (l < heapK.length && heapF[l] < heapF[m]) m = l;
+          if (r < heapK.length && heapF[r] < heapF[m]) m = r;
+          if (m === i) break;
+          [heapK[m], heapK[i]] = [heapK[i], heapK[m]];
+          [heapF[m], heapF[i]] = [heapF[i], heapF[m]];
+          i = m;
+        }
+      }
+      return top;
+    };
+    const closed = new Set<number>();
 
     let iterations = 0;
-    while (open.size > 0 && iterations++ < 2500) {
-      // lowest f
-      let curK = -1, curF = Infinity;
-      for (const [k, f] of open) {
-        if (f < curF) { curF = f; curK = k; }
-      }
+    while (heapK.length > 0 && iterations++ < 20000) {
+      const curK = heapPop();
+      if (closed.has(curK)) continue;
+      closed.add(curK);
       if (curK === goalK) {
         const cells: { x: number; z: number }[] = [];
         let k = curK;
@@ -1176,7 +1219,6 @@ export class Enemy {
         cells.reverse();
         return this.smoothPath(cells);
       }
-      open.delete(curK);
       const cx = curK % S, cz = Math.floor(curK / S);
       for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
         if (!this.level.canMove(cx, cz, dx, dz)) continue;
@@ -1186,7 +1228,7 @@ export class Enemy {
         if (ng < (g.get(nk) ?? Infinity)) {
           g.set(nk, ng);
           came.set(nk, curK);
-          open.set(nk, ng + Math.abs(to.x - nx) + Math.abs(to.z - nz));
+          heapPush(nk, ng + Math.abs(to.x - nx) + Math.abs(to.z - nz));
         }
       }
     }

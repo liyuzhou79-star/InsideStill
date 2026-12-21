@@ -38,6 +38,10 @@ public class MainActivity extends Activity {
         web.loadUrl("file:///android_asset/index.html");
     }
     public class AssetBridge {
+        // v0.63 QUIT button: window.close() does nothing in WebView
+        @JavascriptInterface public void quitApp() {
+            runOnUiThread(() -> { finishAndRemoveTask(); });
+        }
         @JavascriptInterface public String readBase64(String path) {
             try {
                 if (path == null || !path.startsWith("assets/") || path.contains("..")) return "";
