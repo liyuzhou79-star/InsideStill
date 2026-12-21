@@ -147,7 +147,7 @@ export class Engine {
   private spawning = false;
   /** v0.2: all door locks removed */
   exitUnlocked = false;
-  books = 0; hasMap = false; private visitedRooms = new Set<string>(); private mapEl: HTMLDivElement | null = null;
+  books = 0; hasMap = false; private visitedRooms = new Set<string>(); private trail: {x:number;z:number}[] = []; private mapEl: HTMLDivElement | null = null;
   /** v0.2 five-day system */
   private day = 1;
   /** seconds until she (re)activates after wake-up */
@@ -1891,7 +1891,7 @@ export class Engine {
       }
 
       this.player.update(dt, t);
-      { const gx=this.player.pos.x-hxToWorld(0), gz=this.player.pos.z-hzToWorld(0); for(const r of ROOMS) if(gx>=r.rect.x0&&gx<=r.rect.x1+1&&gz>=r.rect.z0&&gz<=r.rect.z1+1) this.visitedRooms.add(r.id); } // v0.99
+      { const gx=this.player.pos.x-hxToWorld(0), gz=this.player.pos.z-hzToWorld(0); for(const r of ROOMS) if(gx>=r.rect.x0&&gx<=r.rect.x1+1&&gz>=r.rect.z0&&gz<=r.rect.z1+1) this.visitedRooms.add(r.id); const last=this.trail[this.trail.length-1]; if(!last||Math.hypot(gx-last.x,gz-last.z)>2){this.trail.push({x:gx,z:gz}); if(this.trail.length>400)this.trail.shift();} } // v0.99/v0.105
       this.updateHidingExit(dt);
 
       // v0.2: she activates after the wake-up delay (also each new day).
@@ -2331,6 +2331,7 @@ export class Engine {
       if (LOCKED_ROOMS.includes(r.id)) { g.fillStyle = "#ff8888"; g.fillText("锁", r.rect.x0 * 10 + 3, r.rect.z0 * 10 + 28); }
       if (r.id === "exit-hall") { g.fillStyle = "#ffd977"; g.font = "bold 13px sans-serif"; g.fillText("EXIT", r.rect.x0 * 10 + 3, r.rect.z0 * 10 + 30); }
     }
+    g.strokeStyle="rgba(255,217,119,.75)"; g.lineWidth=2; g.beginPath(); this.trail.forEach((t,i)=>{const x=t.x*10,z=t.z*10; if(i===0)g.moveTo(x,z); else g.lineTo(x,z);}); g.stroke(); // v0.105 trail
     const px = (this.player.pos.x - hxToWorld(0)) * 10, pz = (this.player.pos.z - hzToWorld(0)) * 10;
     g.fillStyle = "#ff4444"; g.beginPath(); g.arc(px, pz, 6, 0, 7); g.fill();
     const fx = Math.sin(this.player.yaw), fz = Math.cos(this.player.yaw);
