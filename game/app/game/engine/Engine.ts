@@ -1650,12 +1650,12 @@ export class Engine {
         this.player.battery = 1;
         this.toast("电池换上——手电回满");
       } else if (p.kind === "tool" && p.item === "book") {
-        this.books++; this.toast(`旧书 ${this.books}/8`);
+        this.books++; this.toast(`旧书 ${this.books}/8`); this.enemies.forEach((en) => en.hearNoise(this.player.pos, 9)); // v0.93 book rustle draws hunters
       } else if (p.kind === "tool" && p.item === "map") {
         this.hasMap = true; this.toast("拿到地窖地图"); this.toggleMap(true);
       } else if (p.kind === "tool") {
         this.holdTool(p.item);
-        this.toast((Engine.CAR_PARTS as readonly string[]).includes(p.item) ? `拿到${TOOL_NAMES[p.item]}——带去地下车库装到旧车上` : `拿到${TOOL_NAMES[p.item]}——去出口开锁`);
+        this.toast(TOOL_NAMES[p.item]); this.enemies.forEach((en) => en.hearNoise(this.player.pos, 12)); // v0.93 key clink, no narration
       } else if (p.kind === "weapon") {
         const id = p.item as WeaponId;
         this.weapons.give(id);
