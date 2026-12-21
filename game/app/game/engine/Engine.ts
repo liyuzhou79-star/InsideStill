@@ -1649,13 +1649,13 @@ export class Engine {
         this.player.battery = 1;
         this.toast("电池换上——手电回满");
       } else if (p.kind === "tool" && p.item === "book") {
-        this.books++; this.toast(`旧书 ${this.books}/8`); this.enemies.forEach((en) => en.hearNoise(this.player.pos, 9)); // v0.93 book rustle draws hunters
-        if (this.books >= 8) this.enemies.forEach((en) => { en.raiseAnger(1); en.hearNoise(this.player.pos, 30); }); // v0.95 last book: both converge
+        this.books++; this.toast(`旧书 ${this.books}/8`); this.enemies.forEach((en) => en.hearNoise(this.player.pos, this.player.sneaking ? 3 : 9)); // v0.98 sneak pickup quieter
+        if (this.books >= 8) this.enemies.forEach((en) => { en.raiseAnger(1); en.hearNoise(this.player.pos, this.player.sneaking ? 18 : 30); }); // v0.95 last book: both converge
       } else if (p.kind === "tool" && p.item === "map") {
         this.hasMap = true; this.toast("拿到地窖地图"); this.toggleMap(true);
       } else if (p.kind === "tool") {
         this.holdTool(p.item);
-        this.toast(TOOL_NAMES[p.item]); this.enemies.forEach((en) => en.hearNoise(this.player.pos, 12)); // v0.93 key clink, no narration
+        this.toast(TOOL_NAMES[p.item]); this.enemies.forEach((en) => en.hearNoise(this.player.pos, this.player.sneaking ? 4 : 12)); // v0.98 sneak key quieter
       } else if (p.kind === "weapon") {
         const id = p.item as WeaponId;
         this.weapons.give(id);
