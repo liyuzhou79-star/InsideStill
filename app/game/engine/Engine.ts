@@ -1130,7 +1130,7 @@ export class Engine {
     // Creaky floorboards (visual: darker plank patch).
     const creakSpots: [number, number][] = [
       [20, 4], [20, 13], [6, 32], [32, 9], [26, 20], [36, 37], [10, 27], [36, 25], [85.5, 5.5], [97, 13.5], [127, 5], [143, 5], [88, 43], [75, 55], [131, 40], // v0.71 attic/basement/secret creaks
-      [97, 3], [137, 56], [24, 57], [136, 69], [125, 85], // v0.72 bedroom1 diagonal/meat/shed/sewer creaks
+      [97, 3], [103, 18], [95, 17], [137, 56], [24, 57], [136, 69], [125, 85], // v0.72 bedroom1 diagonal/meat/shed/sewer creaks
     ];
     const plankMat = new THREE.MeshStandardMaterial({ color: 0x4a3826, roughness: 0.95 });
     for (const [hx, hz] of creakSpots) {
@@ -1487,7 +1487,7 @@ export class Engine {
     // (axis-aligned, centre walkway clear), loot cycles battery/ammo/note.
     const drawerDefs: [number, number][] = [
       [74, 0.55], [78, 0.55], [84, 0.55], [88, 0.55], [92, 0.55], [98, 10.45],
-      [102, 0.55], [105, 14.45], [74, 16.55], [80, 26.45], [86, 16.55], [93, 26.45],
+      [102, 0.55], [105, 14.45], [86, 16.55], [93, 26.45], [109, 0.55], [97, 26.45],
       [122, 0.55], [134, 10.45], [138, 0.55], [150, 10.45], [122, 12.55],
       [136, 12.55], [142, 22.45], [72, 36.55], [80, 46.45], [84, 36.55],
       [94, 50.45], [98, 36.55], [98, 48.55], [108, 62.45], [122, 36.55],

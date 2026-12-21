@@ -1103,7 +1103,7 @@ export class Enemy {
           // v0.69 loop patrol for every zone in reference ring order
           const loops: Record<string, string[]> = {
             ground: ["foyer", "kitchen", "dining", "living", "study", "hallway"],
-            upper: ["upper-landing", "start-bedroom", "upper-bathroom", "upper-bedroom-a", "walkin-closet", "bookshelf-room", "upper-bedroom-b"],
+            upper: ["upper-landing", "start-bedroom", "upper-bathroom", "upper-bedroom-a", "walkin-closet", "bookshelf-east", "bookshelf-room", "upper-bedroom-b"],
             attic: ["attic-hall", "attic-mannequin", "attic-nursery", "attic-special", "attic-jail"],
             basement: ["basement-hall", "basement-dirt", "basement-garage", "basement-tunnel", "basement-cellar", "basement-sauna"],
             secret: ["secret-top", "secret-mid", "secret-closet", "secret-meat"],
