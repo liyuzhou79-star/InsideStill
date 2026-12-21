@@ -76,6 +76,8 @@ export interface HudState {
   /** v0.10 fps + quality tier label */
   fps: number;
   quality: string;
+  /** v0.75 cellar map item held (touch map button lights up) */
+  hasMap: boolean;
 }
 
 /** v0.10 quality tiers — promise: tier means exactly these costs, auto adapts resolution only */
@@ -94,28 +96,6 @@ export const MODES = [
   { id: "timed", name: "计时" },
   { id: "daily", name: "每日挑战" },
   { id: "extra", name: "额外锁" },
-] as const;
-export const ACHIEVEMENTS = [
-  { id: "first-escape", name: "初逃", desc: "第一次逃出老屋" },
-  { id: "no-catch", name: "毫发无伤", desc: "一整局没被抓就逃出" },
-  { id: "nightmare-escape", name: "噩梦生还", desc: "噩梦模式逃出" },
-  { id: "timed-escape", name: "争分夺秒", desc: "计时模式逃出" },
-  { id: "daily-done", name: "今日功课", desc: "完成一次每日挑战" },
-  { id: "collector", name: "收藏家", desc: "集齐 8 件收藏品" },
-  { id: "notes-all", name: "读完纸条", desc: "一局读完所有故事纸条" },
-  { id: "knock3", name: "别惹我", desc: "一局放倒她 3 次" },
-  { id: "car-escape", name: "开车走人", desc: "修好地下车库的车开出去" },
-  { id: "sewer-escape", name: "钻管而逃", desc: "从下水道管道逃出" },
-  { id: "quiet-hunter", name: "以静制动", desc: "用麻醉弩放倒她" },
-  { id: "sauna-trap", name: "蒸个桑拿", desc: "用桑拿房加热放倒她" },
-  { id: "signal-escape", name: "信号求救", desc: "阁楼信号灯引来救援" },
-  { id: "map-complete", name: "拼齐地图", desc: "集齐 3 片地图碎片" },
-  { id: "melon-key", name: "切瓜高手", desc: "铡开冬瓜拿到阁楼小钥匙" },
-  { id: "board-seal", name: "钉死这扇门", desc: "用木板封住一扇门拖住她" },
-  { id: "power-on", name: "来电了", desc: "装上保险丝恢复全屋供电" },
-  { id: "well-escape", name: "井底逃生", desc: "摇井口绞盘降下去逃出" },
-  { id: "gas-boom", name: "燃气爆燃", desc: "用厨房燃气灶放倒她" },
-  { id: "gramophone-lure", name: "留声机诱饵", desc: "留声机把她引到客厅" },
 ] as const;
 
 /** v0.3 difficulty tiers — hardest keeps the user's fly-fast chase ratio. */
@@ -444,7 +424,7 @@ export class Engine {
       this.audio.meleeImpact();
     };
     this.weapons.onDryFire = () => this.audio.click();
-    this.weapons.onWeaponKnock = (id) => { if (id === "crossbow") this.unlockAchievement("quiet-hunter"); };
+    this.weapons.onWeaponKnock = () => {};
     this.weapons.onSwing = () => this.audio.meleeSwing();
 
     // P6: hang world-space effects off the weapon events.
@@ -2226,7 +2206,7 @@ export class Engine {
     for (const p of this.pickups15) {
       if (!p.taken && p.pos.distanceTo(this.player.pos) < 1.8) {
         p.taken = true; p.mesh.visible = false; this.audio.pickup();
-        if (p.kind === "map") { this.mapFrags++; this.toast(`地图碎片 ${this.mapFrags}/3${this.mapFrags >= 3 ? "——拼齐了！HUD 显示她的大致方位" : ""}`); if (this.mapFrags >= 3) this.unlockAchievement("map-complete"); }
+        if (p.kind === "map") { this.mapFrags++; this.toast(`地图碎片 ${this.mapFrags}/3${this.mapFrags >= 3 ? "——拼齐了！HUD 显示她的大致方位" : ""}`); }
         else { this.signalBattery = true; this.toast("拿到信号电池——带去阁楼特殊间的信号灯"); }
         this.pushHud(true); return true;
       }
@@ -2240,7 +2220,7 @@ export class Engine {
       this.activeEnemy!.knockDown(60); this.activeEnemy!.raiseAnger(1);
       this.audio.stinger(0.6); this.vibrate(80);
       this.toast("蒸汽喷涌——她在桑拿房里热晕了，约 60 秒！");
-      this.unlockAchievement("sauna-trap"); this.pushHud(true); return true;
+      this.pushHud(true); return true;
     }
     if (this.near15(26.5, 42.4)) {
       if (this.bellCd > 0) { this.toast(`铃铛冷却 ${Math.ceil(this.bellCd)} 秒`); return true; }
@@ -2593,7 +2573,6 @@ export class Engine {
           this.audio.stinger(0.45); this.vibrate(60);
           this.activeEnemy?.hearNoise(sp.pos.clone(), 16);
           this.toast(`钉封${sp.label}——钉子声引她注意，但她得砸开才能过`);
-          this.unlockAchievement("board-seal");
         } else { this.toast(`封${sp.label}需要锤子+木板（锤子土房、木板地下车库/储藏室）`); this.audio.click(); }
         this.pushHud(true); return true;
       }
@@ -2604,7 +2583,7 @@ export class Engine {
       this.audio.stinger(0.5); this.vibrate(70);
       this.activeEnemy?.hearNoise(this.player.pos.clone(), 12);
       this.toast("铡开冬瓜——里面藏着阁楼小钥匙！去阁楼特殊间开箱");
-      this.unlockAchievement("melon-key"); this.pushHud(true); return true;
+      this.pushHud(true); return true;
     }
     if (this.near17(140.5, 14.5, 2.1)) {
       if (this.chestOpened) { this.toast("阁楼箱子已经开过了"); return true; }
@@ -2641,7 +2620,7 @@ export class Engine {
       this.audio.stinger(0.55); this.vibrate(80);
       this.activeEnemy?.hearNoise(this.player.pos.clone(), 18);
       this.toast("装上保险丝——全屋灯光变亮，合闸声引她来地下室查");
-      this.unlockAchievement("power-on"); this.pushHud(true); return true;
+      this.pushHud(true); return true;
     }
     return false;
   }
@@ -2792,7 +2771,6 @@ export class Engine {
       const e=this.activeEnemy;
       if(e&&!e.downed&&e.state!=="dormant"&&e.pos.distanceTo(pos)<2.6){
         this.gramT=0;this.gramBroken=true;e.raiseAnger(1);this.audio.stinger(0.65);this.vibrate(70);
-        this.unlockAchievement("gramophone-lure");
         this.toast("她一巴掌砸停了留声机——更生气了，过天修好");
         this.pushHud(true);
       } else if(this.gramT<=0){this.gramCd=75;this.toast("留声机唱完了——上弦冷却 75 秒");this.pushHud(true);}
@@ -2812,7 +2790,6 @@ export class Engine {
       if(e&&!e.downed&&e.state!=="dormant"&&e.pos.distanceTo(stove)<4.2){
         this.gasT=0;this.gasUsed=true;e.knockDown(45);e.raiseAnger(1);
         this.audio.stinger(0.85);this.vibrate([90,40,90]);this.fearSpike=1;
-        this.unlockAchievement("gas-boom");
         if(this.player.pos.distanceTo(stove)<4.5){this.toast("燃气爆燃放倒了她——你站太近，被热浪掀退了！");}
         else this.toast("燃气爆燃——她被放倒了，约 45 秒，快搜！");
         if(this.settings.subtitles)this.showSubtitle("厨房爆燃声");
@@ -2975,7 +2952,7 @@ export class Engine {
       } else if (p.kind === "tool" && p.item === "book") {
         this.books++; this.toast(`旧书 ${this.books}/8`);
       } else if (p.kind === "tool" && p.item === "map") {
-        this.hasMap = true; this.toast("拿到地窖地图——按 M 打开"); this.toggleMap(true);
+        this.hasMap = true; this.toast("拿到地窖地图"); this.toggleMap(true);
       } else if (p.kind === "tool") {
         this.holdTool(p.item);
         this.toast((Engine.CAR_PARTS as readonly string[]).includes(p.item) ? `拿到${TOOL_NAMES[p.item]}——带去地下车库装到旧车上` : `拿到${TOOL_NAMES[p.item]}——去出口开锁`);
@@ -3660,7 +3637,8 @@ export class Engine {
   /* ------------------------------- HUD ------------------------------- */
 
   /** v0.74 in-game plane map item: own layout drawn from ROOMS rects */
-  private toggleMap(forceOpen = false) {
+  /** v0.75 touch map button + KeyM */
+  toggleMap(forceOpen = false) {
     if (!this.hasMap && !forceOpen) { this.toast("还没有地图"); return; }
     if (this.mapEl && !forceOpen) { this.mapEl.remove(); this.mapEl = null; return; }
     if (this.mapEl) this.mapEl.remove();
@@ -3736,6 +3714,7 @@ export class Engine {
       mood: this.mode.id === "practice" ? "练习·她不在家" : hunter ? hunter.mood : "屋里安静",
       mode: this.mode.name,
       fps: this.fpsShown,
+      hasMap: this.hasMap,
       quality: `${this.quality.name}${this.autoLevel === 1 ? "·省电" : this.autoLevel >= 2 ? "·极省" : ""}·${this.renderer.info.render.calls}绘制`, // v0.61
     });
   }
@@ -3755,16 +3734,6 @@ export class Engine {
     st.runs = (st.runs ?? 0) + 1;
     this.saveStats(st);
   }
-  private unlockAchievement(id: string) {
-    try {
-      const raw = JSON.parse(localStorage.getItem("laowu-achievements") ?? "[]") as string[];
-      if (raw.includes(id)) return;
-      raw.push(id);
-      localStorage.setItem("laowu-achievements", JSON.stringify(raw));
-      const a = ACHIEVEMENTS.find((x) => x.id === id);
-      if (a) setTimeout(() => this.toast(`🏆 成就解锁：${a.name}——${a.desc}`), 600);
-    } catch { /* private */ }
-  }
   private recordRunEnd(escaped: boolean, route: string) {
     const st = this.loadStats();
     const secs = Math.floor(this.elapsed - this.startedAt);
@@ -3772,16 +3741,7 @@ export class Engine {
       st.escapes = (st.escapes ?? 0) + 1;
       st[`route-${route}`] = (st[`route-${route}`] ?? 0) + 1;
       if (!st.fastest || secs < st.fastest) st.fastest = secs;
-      this.unlockAchievement("first-escape");
-      if (route === "car") this.unlockAchievement("car-escape");
-      if (route === "sewer") this.unlockAchievement("sewer-escape");
-      if (route === "signal") this.unlockAchievement("signal-escape");
-      if (route === "well") this.unlockAchievement("well-escape");
-      if (this.catches === 0 && this.mode.id !== "practice") this.unlockAchievement("no-catch");
-      if (this.mode.id === "nightmare") this.unlockAchievement("nightmare-escape");
-      if (this.mode.id === "timed") this.unlockAchievement("timed-escape");
       if (this.mode.id === "daily") {
-        this.unlockAchievement("daily-done");
         try {
           const now = new Date();
           const key = `laowu-daily-${now.getFullYear()}-${now.getMonth() + 1}-${now.getDate()}`;
@@ -3793,9 +3753,6 @@ export class Engine {
       st.failures = (st.failures ?? 0) + 1;
     }
     st.catches = (st.catches ?? 0) + this.catches;
-    if (this.collectionsFound.size >= 8) this.unlockAchievement("collector");
-    if (this.notesFound >= this.notes.length && this.notes.length > 0) this.unlockAchievement("notes-all");
-    if (this.knockdowns >= 3) this.unlockAchievement("knock3");
     this.saveStats(st);
   }
 

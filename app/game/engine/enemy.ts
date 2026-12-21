@@ -1083,11 +1083,9 @@ export class Enemy {
         const zone = this.level.zoneOfCell(from.x, from.z);
         // v0.7: sometimes patrol another floor's loop (walks stairs, no teleport);
         // and bias toward rooms with hiding spots she has learned you use.
-        const crossZone = zone === "backyard" ? this.rng() < 0.8 : this.rng() < 0.3; // v0.12: she chases out, then heads back in
-        let rooms = ROOMS.filter((r) => crossZone ? (r.zone ?? "ground") !== zone : (r.zone ?? "ground") === zone);
-        // v0.70 research: ground floor is her most-patrolled area (few hiding spots there)
-        if (crossZone && zone !== "ground" && this.rng() < 0.55) { const g = rooms.filter((r) => (r.zone ?? "ground") === "ground"); if (g.length > 0) rooms = g; }
-        if (rooms.length === 0) rooms = ROOMS.filter((r) => (r.zone ?? "ground") === zone);
+        // v0.75 single-floor cellar: no cross-zone patrol, walk the ring
+        const crossZone = false;
+        let rooms = ROOMS.filter((r) => (r.zone ?? "ground") === zone);
         const learnedRooms = new Set([...this.hideMemory.entries()]
           .filter(([, n]) => n >= 2).map(([k]) => k.split(":")[0]));
         if (learnedRooms.size > 0 && this.rng() < 0.5) {
@@ -1101,7 +1099,7 @@ export class Enemy {
         // ping-ponging; LRU order kept for other zones / cross-zone.
         if (!crossZone) {
           // v0.69 loop patrol for every zone in reference ring order
-          const loops: Record<string, string[]> = { ground: ["entry","c9","c10","exit-hall","c8","c7","c6","c5","c1","c2","c3","c4"] };
+          const loops: Record<string, string[]> = { ground: ["entry","c9","c10","exit-hall","c8","c4","c3","c2","c1","c5","c6","c7"] }; // v0.75 geographic ring, all 12 rooms
           const loop = loops[zone] ?? [];
           const inLoop = rooms.filter((r) => loop.includes(r.id))
             .sort((a, b) => loop.indexOf(a.id) - loop.indexOf(b.id));

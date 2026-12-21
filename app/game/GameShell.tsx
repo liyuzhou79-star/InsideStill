@@ -42,7 +42,7 @@ const INITIAL_HUD: HudState = {
   breathHold: false,
   pack: "",
   timer: "0:00",
-  safePad: null, mood: "屋里安静", mode: "普通", fps: 60, quality: "自动",
+  safePad: null, mood: "屋里安静", mode: "普通", fps: 60, quality: "自动", hasMap: false,
 };
 
 interface SoundSettings {
@@ -60,7 +60,7 @@ function loadSound(): SoundSettings {
   return DEFAULT_SOUND;
 }
 
-export const APP_VERSION = "0.74-test";
+export const APP_VERSION = "0.75-test";
 const SAVE_KEYS_PREFIX = "laowu-";
 function collectSave(): string {
   const data: Record<string, string> = {};
@@ -81,28 +81,13 @@ function applySaveCode(code: string): boolean {
   } catch { return false; }
 }
 function saveSummary() {
-  let st: Record<string, number> = {}; let ach = 0; let col = 0;
+  let st: Record<string, number> = {}; let col = 0;
   try {
     st = JSON.parse(localStorage.getItem("laowu-stats") ?? "{}");
-    ach = (JSON.parse(localStorage.getItem("laowu-achievements") ?? "[]") as string[]).length;
     col = (JSON.parse(localStorage.getItem("laowu-collections") ?? "[]") as string[]).length;
   } catch { /* fresh */ }
-  return { runs: st.runs ?? 0, escapes: st.escapes ?? 0, fastest: st.fastest ?? 0, ach, col };
+  return { runs: st.runs ?? 0, escapes: st.escapes ?? 0, fastest: st.fastest ?? 0, col };
 }
-const TUTORIAL_STEPS: [string, string][] = [
-  ["你在老屋里醒来", "五天时间。找黄铜钥匙、断线钳、撬棍，开大门三道锁逃出去；也能走地窖管道、棚屋侧门，或找汽油/火花塞/车钥匙修地下车库的车开出去。"],
-  ["移动与看向", "左下任意位置按住出摇杆移动、右半屏拖动看向，两根手指可同时。摇杆推满是冲刺。冲刺快，但脚步声会把她引来。"],
-  ["她听得见", "走路、响地板、开抽屉、扔东西都有声。蹲下潜行几乎无声，背后她看不见——绕到她身后走。"],
-  ["躲起来", "衣柜和床底能躲，后院高草丛潜行蹲入也能躲。被她看见躲进去会被拖出来；躲时按潜行屏息，憋不住喘气会暴露。"],
-  ["开锁与工具", "一次只能拿一件工具。武器只能放倒她一阵子，她会爬起来——趁她倒地赶紧搜。"],
-  ["被抓不结束", "被抓就过一天，醒来继续，已开的锁保留。第五天被抓才是真失败。戴耳机，听她的哼唱方位。"],
-  ["机关与求救", "她进桑拿房时在门外加热能热晕她；门厅铃铛能引她来；花瓶别碰倒。秘密区找信号电池，带去阁楼信号灯守 20 秒也能获救。"],
-  ["机关链", "锤子+木板能钉封起始卧室/厨房/书房门拖住她（她会砸开）；剪刀剪后院铁丝网；厨房冬瓜带去地下车库铡台切开得阁楼小钥匙开箱；书房座机拨通后玄关座机响引她；玄关画像后有暗格；保险丝装进地下配电箱全屋来电。"],
-  ["井口与机关二", "车库麻绳+阁楼摇柄装后院井口绞盘，摇 8 秒降下去是第六条逃生路；客厅留声机唱起来引她来查，她到跟前会砸坏；万能钥匙一次性开任意大门锁；下水道水阀放水让蜘蛛减速；厨房燃气灶布气，她进灶边爆燃放倒，你别站近。"],
-  ["核心手感", "设置里新增手感与画面：视野角度60到90、走路头晃强度、画面亮度、胶片噪点、字幕字号、触控按钮透明度，拖动立刻生效并保存。摇杆加了死区和细腻曲线，轻推慢走、推满快跑；转视角做了平滑，不再一格一格跳。晕3D就把头晃拉到0、视野拉大。"],
-  ["画面干净了", "游戏画面不再写满状态字：左摇杆走、右半屏滑看向、手按钮互动、蹲下潜行、丢弃放下手里的工具。一次只能拿一件。信息在暂停里看。"],
-  ["暂存与诱饵", "大门、棚屋、管道出口旁有暂存箱：工具先分段运到存好，空手按互动取出。丢工具按钮（键盘 X）把工具咣当丢地上引她来查，潜行时是轻放无声。潜行搜抽屉慢但无声；同一躲藏点别反复用，她会想起；越往后几天她越快、听得越远，放倒她也越来越短。"],
-];
 
 /** banner subtitle per objective phase (objective text before the dash) */
 const OBJECTIVE_HINTS: Record<string, string> = {
@@ -134,8 +119,6 @@ export default function GameShell() {
   const [banner, setBanner] = useState<{ title: string; hint: string } | null>(null);
   const [showCredits, setShowCredits] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
-  const [showTutorial, setShowTutorial] = useState(false);
-  const [tutorialStep, setTutorialStep] = useState(0);
   const [saveCode, setSaveCode] = useState("");
   const [saveMsg, setSaveMsg] = useState("");
   const [logOn, setLogOn] = useState<boolean>(() => { try { return localStorage.getItem("laowu-log") === "1"; } catch { return false; } });
@@ -260,17 +243,7 @@ export default function GameShell() {
     if (isTouch && portrait) engineRef.current?.pause();
   }, [isTouch, portrait]);
 
-  const begin = () => {
-    let seen = true;
-    try { seen = localStorage.getItem("laowu-tutorial-seen") === "1"; } catch { /* ignore */ }
-    if (!seen) { setTutorialStep(0); setShowTutorial(true); return; }
-    engineRef.current?.start();
-  };
-  const finishTutorial = (startAfter: boolean) => {
-    try { localStorage.setItem("laowu-tutorial-seen", "1"); } catch { /* ignore */ }
-    setShowTutorial(false);
-    if (startAfter) engineRef.current?.start();
-  };
+  const begin = () => { engineRef.current?.start(); };
   const resume = () => {
     setResuming(true);
     engineRef.current?.resume();
@@ -332,6 +305,7 @@ export default function GameShell() {
           sneaking={hud.sneaking}
           weapon={hud.weapon}
             held={hud.locks}
+          hasMap={hud.hasMap}
           opacity={display.touchOpacity}
         />
       )}
@@ -470,37 +444,6 @@ export default function GameShell() {
       )}
 
 
-      {showTutorial && state === "idle" && (
-        <div className="absolute inset-0 z-30 flex items-center justify-center bg-black/85 px-6">
-          <div className="w-full max-w-md rounded-3xl border border-amber-100/25 bg-[#14110a] px-7 py-7 text-center shadow-[0_20px_60px_rgba(0,0,0,0.9)]">
-            <div className="font-elite text-[11px] tracking-[0.5em] text-amber-100/40">新手引导 {tutorialStep + 1}/{TUTORIAL_STEPS.length}</div>
-            <h3 className="font-elite mt-3 text-2xl tracking-[0.2em] text-amber-50">{TUTORIAL_STEPS[tutorialStep][0]}</h3>
-            <p className="font-elite mt-4 min-h-20 text-left text-[14px] leading-7 text-amber-100/70">{TUTORIAL_STEPS[tutorialStep][1]}</p>
-            <div className="mt-2 flex justify-center gap-1.5">
-              {TUTORIAL_STEPS.map((_, i) => (
-                <span key={i} className={`h-1.5 w-5 rounded-full ${i === tutorialStep ? "bg-amber-100" : "bg-amber-100/20"}`} />
-              ))}
-            </div>
-            <div className="mt-6 flex items-center justify-between gap-3">
-              <button className="font-elite px-3 py-2 text-[12px] tracking-[0.25em] text-amber-100/45"
-                onClick={() => finishTutorial(false)}>跳过</button>
-              <div className="flex gap-2">
-                {tutorialStep > 0 && (
-                  <button className="font-elite border border-amber-100/35 px-5 py-2.5 text-sm tracking-[0.25em] text-amber-100/75"
-                    onClick={() => setTutorialStep(tutorialStep - 1)}>上一步</button>
-                )}
-                {tutorialStep < TUTORIAL_STEPS.length - 1 ? (
-                  <button className="font-elite bg-amber-100/90 px-6 py-2.5 text-sm tracking-[0.25em] text-black"
-                    onClick={() => setTutorialStep(tutorialStep + 1)}>下一步</button>
-                ) : (
-                  <button className="font-elite bg-amber-100/90 px-6 py-2.5 text-sm tracking-[0.25em] text-black"
-                    onClick={() => finishTutorial(true)}>进入老屋</button>
-                )}
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* v0.3 cheat menu: floating circular button (top-center, draggable) */}
       <div
@@ -638,7 +581,7 @@ export default function GameShell() {
                 <button className="flex w-full items-center justify-between px-5 py-3 text-left hover:bg-white/5"
                   onClick={() => {
                     const sm = saveSummary();
-                    const text = `老屋惊魂 v${APP_VERSION} 日志\n总局 ${sm.runs} 逃脱 ${sm.escapes} 成就 ${sm.ach}/14 收藏 ${sm.col}/8\n难度 ${difficulty} 模式 ${mode} 形象 ${enemyLook} 画质 ${quality}\n`;
+                    const text = `老屋惊魂 v${APP_VERSION} 日志\n总局 ${sm.runs} 逃脱 ${sm.escapes} 收藏 ${sm.col}/8\n难度 ${difficulty} 模式 ${mode} 形象 ${enemyLook} 画质 ${quality}\n`;
                     const a = document.createElement("a");
                     a.href = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
                     a.download = "laowu-log.txt"; a.click(); URL.revokeObjectURL(a.href);
@@ -859,8 +802,6 @@ export default function GameShell() {
                   className="font-elite mt-2 w-full rounded border border-amber-100/20 bg-black/50 px-3 py-2 text-[11px] text-amber-100/80" />
                 {saveMsg && <div className="font-elite mt-2 text-center text-[11px] text-amber-100/60">{saveMsg}</div>}
                 <div className="mt-3 flex justify-center gap-3">
-                  <button className="font-elite border border-amber-100/35 px-4 py-1.5 text-[12px] tracking-[0.25em] text-amber-100/70"
-                    onClick={() => { setShowSettings(false); setTutorialStep(0); setShowTutorial(true); }}>重看新手引导</button>
                   <button className="font-elite border border-red-300/40 px-4 py-1.5 text-[12px] tracking-[0.25em] text-red-200/80"
                     onClick={() => { if (saveMsg === "再点一次确认清空") {
                         try { const ks: string[] = []; for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k?.startsWith("laowu-")) ks.push(k); } ks.forEach((k) => localStorage.removeItem(k)); } catch { /* ignore */ }
@@ -1093,6 +1034,7 @@ function TouchControls({
   sneaking,
   weapon,
   held,
+  hasMap,
   opacity,
 }: {
   engineRef: React.RefObject<Engine | null>;
@@ -1101,6 +1043,7 @@ function TouchControls({
   sneaking: boolean;
   weapon: HudState["weapon"];
   held: string;
+  hasMap: boolean;
   opacity: number;
 }) {
   // v0.61 touch redo (original-like): floating joystick where thumb lands
@@ -1212,6 +1155,11 @@ function TouchControls({
             onPointerDown={(e) => { e.stopPropagation(); engineRef.current?.touchTorch(); }}>灯</button>
         </div>
       </div>
+      <button aria-label="地图"
+        className={`font-elite pointer-events-auto absolute left-4 top-4 flex h-11 w-11 items-center justify-center rounded-full border text-[12px] ${hasMap ? "border-amber-100/70 bg-amber-100/25 text-amber-50" : "border-amber-100/25 bg-black/25 text-amber-100/40"}`}
+        onPointerDown={(e) => { e.stopPropagation(); engineRef.current?.toggleMap(); }}>
+        地图
+      </button>
       <button aria-label="暂停"
         className="font-elite pointer-events-auto absolute right-4 top-4 flex h-11 w-11 items-center justify-center rounded-full border border-amber-100/35 bg-black/35 text-[12px] text-amber-100/80"
         onPointerDown={(e) => { e.stopPropagation(); engineRef.current?.pause(); }}>
@@ -1350,23 +1298,12 @@ const COLLECTIONS: [string, string][] = [
   ["wooden-horse", "木马"], ["glass-marble", "玻璃弹珠"], ["silver-spoon", "银勺子"],
   ["tin-soldier", "锡兵"], ["safe-gem", "保险箱绿宝石"],
 ];
-const ACH_LIST: [string, string, string][] = [
-  ["first-escape", "初逃", "第一次逃出"], ["no-catch", "毫发无伤", "没被抓逃出"],
-  ["nightmare-escape", "噩梦生还", "噩梦逃出"], ["timed-escape", "争分夺秒", "计时逃出"],
-  ["daily-done", "今日功课", "完成每日挑战"], ["collector", "收藏家", "集齐8件收藏"],
-  ["notes-all", "读完纸条", "读完所有纸条"], ["knock3", "别惹我", "一局放倒她3次"],
-  ["car-escape", "开车走人", "修车开出去"], ["sewer-escape", "钻管而逃", "下水道逃出"],
-  ["quiet-hunter", "以静制动", "麻醉弩放倒她"], ["sauna-trap", "蒸个桑拿", "桑拿加热放倒她"],
-  ["signal-escape", "信号求救", "阁楼信号获救"], ["map-complete", "拼齐地图", "集齐3片碎片"],
-];
 function GalleryBlock() {
   let found: string[] = [];
-  let ach: string[] = [];
   let st: Record<string, number> = {};
   const best: string[] = [];
   try {
     found = JSON.parse(localStorage.getItem("laowu-collections") ?? "[]") as string[];
-    ach = JSON.parse(localStorage.getItem("laowu-achievements") ?? "[]") as string[];
     st = JSON.parse(localStorage.getItem("laowu-stats") ?? "{}") as Record<string, number>;
     for (let i = 1; i <= 5; i++) {
       const v = Number(localStorage.getItem(`laowu-best-${i}`) ?? 0);
@@ -1386,14 +1323,6 @@ function GalleryBlock() {
       <p className="mt-3 text-center text-amber-100/50">
         预设最佳逃脱：{best.map((b, i) => `预设${i + 1} ${b}`).join(" · ")}
       </p>
-      <p className="mt-4 text-center text-amber-100/70">成就 {ach.length}/{ACH_LIST.length}</p>
-      <div className="mt-2 grid grid-cols-2 gap-1.5">
-        {ACH_LIST.map(([id, name, desc]) => (
-          <div key={id} className={`rounded border px-3 py-1.5 text-[12px] ${ach.includes(id) ? "border-amber-100/50 text-amber-50" : "border-white/10 text-amber-100/30"}`}>
-            {ach.includes(id) ? "🏆" : "◇"} {name} · {desc}
-          </div>
-        ))}
-      </div>
       <p className="mt-3 text-center leading-6 text-amber-100/50">
         统计：总局 {st.runs ?? 0} · 逃脱 {st.escapes ?? 0} · 失败 {st.failures ?? 0} · 被抓 {st.catches ?? 0} 次
         {st.fastest ? ` · 最快 ${Math.floor(st.fastest / 60)}:${String(st.fastest % 60).padStart(2, "0")}` : ""}
