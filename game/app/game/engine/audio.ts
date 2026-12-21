@@ -535,11 +535,11 @@ export class GameAudio {
       }
       this.nextHum = 6 + Math.random() * 7;
     }
-    // v0.5 thunder: flash first, rumble follows
+    // v0.89 cellar: no thunder underground — distant pipe groan instead
     this.nextThunder -= dt;
     if (this.nextThunder <= 0) {
-      this.thunder();
-      this.nextThunder = 26 + Math.random() * 42;
+      this.pipeGroan();
+      this.nextThunder = 22 + Math.random() * 38;
     }
 
     // Heartbeat (P7): the sample loops, rate/gain driven by the old fear
@@ -862,6 +862,35 @@ export class GameAudio {
     const pn = ctx.createStereoPanner(); pn.pan.value = Math.max(-1, Math.min(1, pan));
     o.connect(g); g.connect(pn); pn.connect(this.sfx);
     o.start(t); o.stop(t + 0.2);
+    // v0.89 echo plink off stone, quieter and opposite-ish
+    const o2 = ctx.createOscillator(); o2.type = "sine";
+    o2.frequency.setValueAtTime(950 + Math.random() * 300, t + 0.22);
+    o2.frequency.exponentialRampToValueAtTime(520, t + 0.32);
+    const g2 = ctx.createGain();
+    g2.gain.setValueAtTime(vol * 0.35, t + 0.22);
+    g2.gain.exponentialRampToValueAtTime(0.0001, t + 0.42);
+    const pn2 = ctx.createStereoPanner(); pn2.pan.value = Math.max(-1, Math.min(1, -pan * 0.6));
+    o2.connect(g2); g2.connect(pn2); pn2.connect(this.sfx);
+    o2.start(t + 0.22); o2.stop(t + 0.45);
+  }
+
+  /** v0.89 distant pipe groan: low metallic bend, random side */
+  pipeGroan() {
+    if (!this.ctx) return;
+    const ctx = this.ctx, t = ctx.currentTime;
+    const o = ctx.createOscillator(); o.type = "sawtooth";
+    const f = 68 + Math.random() * 40;
+    o.frequency.setValueAtTime(f, t);
+    o.frequency.linearRampToValueAtTime(f * 1.35, t + 0.7);
+    o.frequency.linearRampToValueAtTime(f * 0.8, t + 1.6);
+    const bp = ctx.createBiquadFilter(); bp.type = "bandpass"; bp.frequency.value = 320; bp.Q.value = 9;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(0.028, t + 0.5);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 1.8);
+    const pn = ctx.createStereoPanner(); pn.pan.value = Math.random() * 1.6 - 0.8;
+    o.connect(bp); bp.connect(g); g.connect(pn); pn.connect(this.sfx);
+    o.start(t); o.stop(t + 1.9);
   }
 
   /** v0.86 positional door: volume/pan by distance, locked rattle lower. */
