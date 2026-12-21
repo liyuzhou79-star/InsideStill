@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { Level, groundHeightWorld } from "./level";
 import { GltfInstance, instantiate } from "./gltf";
 import { mulberry32, Rand, randRange } from "./rng";
-import { HOUSE_OX, HOUSE_OZ, PORTALS, ROOMS } from "./house";
+import { DOORWAYS, HOUSE_OX, HOUSE_OZ, LOCKED_ROOMS, PORTALS, ROOMS } from "./house";
 import { CHECK_STANDOFF, HideSpotState } from "./hiding";
 
 export type EnemyState = "dormant" | "roam" | "stalk" | "chase" | "search";
@@ -111,6 +111,50 @@ const STALK_SPEED = 2.15;
 const CHASE_SPEED = 4.6; // v0.123 fair: normal main ≈4.23 m/s < player sprint 4.7; easy ≈3.59, fast ≈4.83
 const SEARCH_SPEED = 2.4;
 
+/**
+ * v0.130 corridor patrol graph (MAP 1 arms). Nodes are corridor junctions /
+ * arm ends in house-local cells; edges are "walk to that node next" — the
+ * actual route is A* on foot through doorways, never a teleport. At each
+ * node she prefers the least-recently-visited neighbour and avoids an
+ * immediate U-turn unless the arm is a dead end, so patrol reads as walking
+ * the arms (NW / NE / spine / SW / far-west / SE / deep-south / EW link)
+ * instead of ping-ponging a fixed loop. The three hunters start on
+ * different arms with different visit memory, so they split up naturally.
+ */
+const PATROL_NODES: { id: string; x: number; z: number }[] = [
+  { id: "hall", x: 35, z: 10 }, { id: "nw1", x: 24, z: 9 },
+  { id: "nw2", x: 18, z: 16 }, { id: "nw3", x: 11, z: 20 },
+  { id: "sw1", x: 4, z: 31 }, { id: "sw2", x: 16, z: 30 },
+  { id: "midw", x: 24, z: 30 }, { id: "sw3", x: 20, z: 47 },
+  { id: "sw4", x: 14, z: 55 }, { id: "spine1", x: 35, z: 18 },
+  { id: "spine2", x: 30, z: 21 }, { id: "spine3", x: 34, z: 33 },
+  { id: "spine4", x: 44, z: 41 }, { id: "spine5", x: 35, z: 47 },
+  { id: "spine6", x: 25, z: 56 }, { id: "spine7", x: 38, z: 61 },
+  { id: "deep", x: 38, z: 70 }, { id: "ewe", x: 48, z: 21 },
+  { id: "ne1", x: 48, z: 9 }, { id: "ne2", x: 52, z: 18 },
+  { id: "ne3", x: 60, z: 25 }, { id: "se1", x: 66, z: 34 },
+  { id: "se2", x: 52, z: 41 }, { id: "se3", x: 57, z: 47 },
+  { id: "se4", x: 66, z: 55 }, { id: "se5", x: 58, z: 61 },
+];
+const PATROL_EDGES: Record<string, string[]> = {
+  hall: ["nw1", "ne1", "spine1"], nw1: ["hall", "nw2"],
+  nw2: ["nw1", "nw3", "spine2"], nw3: ["nw2", "sw1"],
+  sw1: ["nw3", "sw2"], sw2: ["sw1", "midw"],
+  midw: ["sw2", "spine2", "spine3"], sw3: ["spine5", "sw4"],
+  sw4: ["sw3", "spine6"], spine1: ["hall", "spine2"],
+  spine2: ["spine1", "midw", "ewe", "nw2"], spine3: ["midw", "spine4"],
+  spine4: ["spine3", "se2", "spine5"], spine5: ["spine4", "sw3", "spine6"],
+  spine6: ["spine5", "sw4", "spine7"], spine7: ["spine6", "deep", "se5"],
+  deep: ["spine7"], ewe: ["spine2", "ne2"],
+  ne1: ["hall", "ne2"], ne2: ["ne1", "ewe", "ne3"],
+  ne3: ["ne2", "se1"], se1: ["ne3", "se2"],
+  se2: ["se1", "spine4", "se3"], se3: ["se2", "se4"],
+  se4: ["se3", "se5"], se5: ["se4", "spine7"],
+};
+/** v0.130 room-peek fairness: per-room cooldown + per-enemy gap (seconds) */
+const PEEK_ROOM_CD = 90;
+const PEEK_GAP = 25;
+
 const FADE = 0.25;
 
 // --- P5 hiding: caught-entering + search paranoia ---
@@ -206,6 +250,19 @@ export class Enemy {
   private stuckPos = new THREE.Vector3();
   private stuckT = 0;
   private patrolIdx = 0;
+  /** v0.130 corridor patrol graph state */
+  private patrolNode = -1;
+  private patrolPrev = -1;
+  private nodeVisit = new Map<string, number>();
+  private nodeClock = 0;
+  /** v0.130 dead-end room peek (roam) + fair search queue */
+  private peekRoomCd = new Map<string, number>();
+  private peekGapT = 12; // first peek not in the opening seconds
+  private clockT = 0; // v0.130 own clock for peek cooldowns (seconds)
+  private peekDwellT = 0;
+  private waypointKind: "patrol" | "peek" | "searchRoom" | "other" = "other";
+  private searchQueue: { x: number; z: number; room: boolean }[] = [];
+  private searchOrigin: { x: number; z: number } | null = null;
   private searchMemory: { x: number; z: number }[] = [];
   private transit: { to: { x: number; z: number }; t: number; phase: number; fx: number; fz: number; hx: number; hz: number } | null = null;
   /** v0.6 vision cone: 100deg total core, 50-70deg peripheral, head scan */
@@ -291,6 +348,10 @@ export class Enemy {
     inst?: GltfInstance,
   ) {
     this.rng = mulberry32(seed ^ 0xbeef);
+    // v0.130 split the arms: each hunter starts patrolling a different arm
+    const startId = cfg.slug === "small-one" ? "nw2" : cfg.slug === "tall-one" ? "se3" : "spine3";
+    this.patrolNode = PATROL_NODES.findIndex((n) => n.id === startId);
+    PATROL_NODES.forEach((n, i) => this.nodeVisit.set(n.id, (i * 7 + this.patrolNode * 3) % 11));
     this.loadHideMemory();
     this.hp = cfg.hp;
     if (!inst) {
@@ -594,12 +655,13 @@ export class Enemy {
     this.state = s;
     this.path = []; this.pathIdx = 0; this.lastPathTarget = null;
     this.repathTimer = 0;
+    if (s === "chase" || s === "stalk") this.peekDwellT = 0; // v0.130
     if (s === "chase" && prev !== "chase") {
       this.alertT = 0.65; this.chaseT = 0; // v0.123 reaction delay + accel ramp
       this.onScreech?.();
       this.screechTimer = this.cfg.screechInterval;
     }
-    if (s === "search") this.searchTimer = 7 + this.anger * 2.5;
+    if (s === "search") { this.searchTimer = 7 + this.anger * 2.5; this.searchQueue = []; this.searchOrigin = null; } // v0.130 fresh fair queue
   }
 
   /** Straight-line visibility between enemy and player (grid based). */
@@ -666,6 +728,7 @@ export class Enemy {
       return;
     }
 
+    this.clockT += dt; // v0.130
     const toPlayer = this.vToPlayer.subVectors(ctx.playerPos, this.pos);
     const dist = toPlayer.length();
     // v0.6 vision cone: core 100deg total (50deg each side of facing,
@@ -687,7 +750,8 @@ export class Enemy {
     while (angDiff < -Math.PI) angDiff += Math.PI * 2;
     const angDeg = Math.abs(angDiff) * 180 / Math.PI;
     const viewDist = (ctx.playerSneaking ? 11 : 22) * this.noticeMult * (ctx.flashlightOn ? 1 : 0.68); // v0.101 dark stealth: torch off shrinks sight
-    const gridLos = this.hasLOS(ctx.playerPos) && !ctx.playerHidden && !this.blind;
+    // v0.130 FPS: sight range caps ~25m, so past 30m skip the LOS grid march
+    const gridLos = dist <= 30 && this.hasLOS(ctx.playerPos) && !ctx.playerHidden && !this.blind;
     let los = false;
     if (gridLos && dist < 1.3) los = true; // touch
     else if (gridLos && angDeg <= 50 && dist <= viewDist) los = true;
@@ -698,6 +762,8 @@ export class Enemy {
     }
     if (!(gridLos && angDeg > 50 && angDeg <= 70)) this.peripheralT = 0;
     this.paranoiaCd -= dt;
+    this.peekGapT -= dt; // v0.130
+    if (this.peekDwellT > 0) this.peekDwellT -= dt;
     this.fakeLeaveCd -= dt; this.lightCd -= dt; this.barricadeCd -= dt;
     // v0.7: if you hide while she recently saw you / is searching nearby, she learns the spot
     if (ctx.playerHidden && !this.wasHidden && (this.losLostTime < 4 || (this.state === "search" && dist < 16))) {
@@ -880,7 +946,7 @@ export class Enemy {
     const m = this.cfg.speedMultipliers;
     if (this.state !== "chase") this.chaseStamina = Math.min(1, this.chaseStamina + dt / 6);
     const ramp = this.state === "chase" ? Math.min(1, this.chaseT / 1.8) * (this.chaseStamina <= 0 ? 0.45 : 1) : 1; // v0.123
-    const speed = ramp * (this.frozen || this.attackT > 0 || this.hitT > 0 || this.fakeLeave?.phase === 1
+    const speed = ramp * (this.frozen || this.attackT > 0 || this.hitT > 0 || this.peekDwellT > 0 || this.fakeLeave?.phase === 1
       ? 0
       : this.state === "chase"
         ? CHASE_SPEED * m.chase * this.chaseMult / 0.95
@@ -1069,6 +1135,120 @@ export class Enemy {
     this.animate(dt, speed);
   }
 
+
+  /** v0.130 waypoint arrival by distance (path following stops ~0.5m short) */
+  private arrivedAtWaypoint(from: { x: number; z: number }): boolean {
+    if (!this.waypoint) return false;
+    if (from.x === this.waypoint.x && from.z === this.waypoint.z) return true;
+    const dx = this.level.worldX(this.waypoint.x) - this.pos.x;
+    const dz = this.level.worldZ(this.waypoint.z) - this.pos.z;
+    return dx * dx + dz * dz < 0.81 && this.pathIdx >= this.path.length;
+  }
+
+  private roomCentreCell(roomId: string): { x: number; z: number } | null {
+    const r = ROOMS.find((q) => q.id === roomId);
+    if (!r) return null;
+    const c = {
+      x: Math.floor((r.rect.x0 + r.rect.x1) / 2) + HOUSE_OX,
+      z: Math.floor((r.rect.z0 + r.rect.z1) / 2) + HOUSE_OZ,
+    };
+    return this.level.nearestOpenCell(c.x, c.z, 4) ?? c;
+  }
+
+  /**
+   * v0.130 fair search queue around the last-seen cell: nearest unlocked
+   * dead-end rooms first (max 3, ordered by distance from last-seen only),
+   * then the two nearest corridor nodes. Locked rooms excluded — she has
+   * no key and never forces one.
+   */
+  private buildSearchQueue(lk: { x: number; z: number }): { x: number; z: number; room: boolean }[] {
+    const rooms = ROOMS
+      .filter((r) => r.id.startsWith("c") && !LOCKED_ROOMS.includes(r.id))
+      .map((r) => ({ id: r.id, c: this.roomCentreCell(r.id) }))
+      .filter((r): r is { id: string; c: { x: number; z: number } } => r.c !== null)
+      .map((r) => ({ ...r, d: Math.hypot(r.c.x - lk.x, r.c.z - lk.z) }))
+      .filter((r) => r.d <= 20)
+      .sort((a, b) => a.d - b.d)
+      .slice(0, 3)
+      .map((r) => ({ x: r.c.x, z: r.c.z, room: true }));
+    const nodes = PATROL_NODES
+      .map((n) => ({ x: n.x + HOUSE_OX, z: n.z + HOUSE_OZ, room: false,
+        d: Math.hypot(n.x + HOUSE_OX - lk.x, n.z + HOUSE_OZ - lk.z) }))
+      .filter((n) => n.d <= 16)
+      .sort((a, b) => a.d - b.d)
+      .slice(0, 2)
+      .map(({ x, z, room }) => ({ x, z, room }));
+    // interleave: room, node, room, room, node — she sweeps, not camps
+    const out: { x: number; z: number; room: boolean }[] = [];
+    if (rooms[0]) out.push(rooms[0]);
+    if (nodes[0]) out.push(nodes[0]);
+    if (rooms[1]) out.push(rooms[1]);
+    if (rooms[2]) out.push(rooms[2]);
+    if (nodes[1]) out.push(nodes[1]);
+    return out;
+  }
+
+  /**
+   * v0.130 roam waypoint: occasionally peek into a nearby unlocked dead-end
+   * room (per-room 90s cooldown, per-enemy 25s gap, dwell-scan inside, then
+   * back out the same door); otherwise walk the corridor-arm graph to the
+   * least-recently-visited neighbouring node, no U-turn unless dead end.
+   * Learned hiding rooms still bias the peek choice. Always on foot.
+   */
+  private pickPatrolWaypoint(from: { x: number; z: number }): { x: number; z: number } {
+    const now = this.clockT; // v0.130 seconds, matches PEEK_ROOM_CD
+    if (this.peekGapT <= 0 && this.rng() < 0.6) {
+      const learnedRooms = new Set([...this.hideMemory.entries()]
+        .filter(([, n]) => n >= 2).map(([k]) => k.split(":")[0]));
+      const cands: { id: string; c: { x: number; z: number }; d: number }[] = [];
+      for (const d of DOORWAYS) {
+        const roomId = d.between[0];
+        if (LOCKED_ROOMS.includes(roomId)) continue; // never force a locked room
+        if ((this.peekRoomCd.get(roomId) ?? -1e9) > now - PEEK_ROOM_CD) continue;
+        const doorCell = { x: d.x + HOUSE_OX, z: d.z + HOUSE_OZ };
+        const dist = Math.hypot(doorCell.x - from.x, doorCell.z - from.z);
+        if (dist > 8) continue;
+        const c = this.roomCentreCell(roomId);
+        if (c) cands.push({ id: roomId, c, d: dist - (learnedRooms.has(roomId) ? 4 : 0) });
+      }
+      cands.sort((a, b) => a.d - b.d);
+      const pick = cands[0];
+      if (pick && this.aStar(from, pick.c)) {
+        this.peekRoomCd.set(pick.id, now);
+        this.peekGapT = PEEK_GAP;
+        this.waypointKind = "peek";
+        this.visitedRooms.set(pick.id, ++this.visitClock);
+        return pick.c;
+      }
+    }
+    // corridor-arm graph walk
+    if (this.patrolNode < 0) this.patrolNode = 0;
+    const cur = PATROL_NODES[this.patrolNode];
+    const neighbours = (PATROL_EDGES[cur.id] ?? [])
+      .map((id) => PATROL_NODES.findIndex((n) => n.id === id))
+      .filter((i) => i >= 0);
+    const forward = neighbours.filter((i) => i !== this.patrolPrev);
+    const pool = forward.length > 0 ? forward : neighbours; // dead-end arm: turn back
+    pool.sort((a, b) =>
+      ((this.nodeVisit.get(PATROL_NODES[a].id) ?? 0) + this.rng() * 2) -
+      ((this.nodeVisit.get(PATROL_NODES[b].id) ?? 0) + this.rng() * 2));
+    for (const idx of pool) {
+      const n = PATROL_NODES[idx];
+      const cell = { x: n.x + HOUSE_OX, z: n.z + HOUSE_OZ };
+      const open = this.level.nearestOpenCell(cell.x, cell.z, 3) ?? cell;
+      if (open.x === from.x && open.z === from.z) continue;
+      if (!this.aStar(from, open)) continue;
+      this.patrolPrev = this.patrolNode;
+      this.patrolNode = idx;
+      this.nodeVisit.set(n.id, ++this.nodeClock + 11);
+      this.waypointKind = "patrol";
+      return open;
+    }
+    // graph target unreachable (barricade etc.): nearest open cell, repath soon
+    this.waypointKind = "other";
+    return this.level.nearestOpenCell(from.x + 6, from.z, 6) ?? from;
+  }
+
   private computePath(ctx: EnemyContext) {
     const from = this.level.cellOf(this.pos.x, this.pos.z);
     let target: { x: number; z: number };
@@ -1083,7 +1263,12 @@ export class Enemy {
       if (this.level.isBlocked(target.x, target.z)) target = this.level.cellOf(ctx.playerPos.x, ctx.playerPos.z);
     } else if (this.state === "search") {
       const lk = this.level.cellOf(this.lastKnownPlayer.x, this.lastKnownPlayer.z);
-      if (!this.waypoint || (from.x === this.waypoint.x && from.z === this.waypoint.z)) {
+      if (this.arrivedAtWaypoint(from)) {
+        // v0.130 arrived inside a checked room: dwell and scan, then move on
+        if (this.waypointKind === "searchRoom") this.peekDwellT = Math.max(this.peekDwellT, 1.0);
+        this.waypoint = null; this.waypointKind = "other";
+      }
+      if (!this.waypoint) {
         // Search paranoia: sometimes it goes and LOOKS inside a nearby
         // hiding spot instead of just wandering past. hunter rules.
         if (this.paranoiaCd <= 0 && this.rng() < PARANOIA_CHANCE) {
@@ -1094,67 +1279,40 @@ export class Enemy {
             return;
           }
         }
-        for (let tries = 0; tries < 6; tries++) {
-          this.waypoint = {
-            x: lk.x + Math.round(randRange(this.rng, -4, 4)),
-            z: lk.z + Math.round(randRange(this.rng, -4, 4)),
-          };
-          const seen = this.searchMemory.some(
-            (m) => Math.abs(m.x - this.waypoint!.x) + Math.abs(m.z - this.waypoint!.z) < 3);
-          if (!seen) break;
+        // v0.130 fair dead-end search: check the nearest unlocked rooms to
+        // the LAST-SEEN point in order (never the player's real position),
+        // then nearby corridor nodes. Locked rooms are never entered.
+        if (!this.searchOrigin || Math.hypot(lk.x - this.searchOrigin.x, lk.z - this.searchOrigin.z) > 8) {
+          this.searchOrigin = { x: lk.x, z: lk.z };
+          this.searchQueue = this.buildSearchQueue(lk);
+          // enough time to actually walk the queue, capped so it ends
+          this.searchTimer = Math.max(this.searchTimer, Math.min(26, 9 + this.searchQueue.length * 4));
         }
-        if (!this.waypoint || this.level.isBlocked(this.waypoint.x, this.waypoint.z)) {
-          this.waypoint = this.level.nearestOpenCell(this.waypoint?.x ?? lk.x, this.waypoint?.z ?? lk.z)
-            ?? this.level.nearestOpenCell(lk.x, lk.z) ?? lk; // v0.63
+        let next = this.searchQueue.shift();
+        while (next && this.searchMemory.some(
+          (m) => Math.abs(m.x - next!.x) + Math.abs(m.z - next!.z) < 2)) next = this.searchQueue.shift();
+        if (next) {
+          this.waypoint = { x: next.x, z: next.z };
+          this.waypointKind = next.room ? "searchRoom" : "other";
+        } else {
+          // queue exhausted: one last look around the last-seen cell
+          this.waypoint = this.level.nearestOpenCell(
+            lk.x + Math.round(randRange(this.rng, -3, 3)),
+            lk.z + Math.round(randRange(this.rng, -3, 3))) ?? lk;
+          this.waypointKind = "other";
         }
         this.searchMemory.push({ x: this.waypoint.x, z: this.waypoint.z });
-        if (this.searchMemory.length > 12) this.searchMemory.shift(); // v0.61 longer search memory
+        if (this.searchMemory.length > 12) this.searchMemory.shift();
       }
       target = this.waypoint;
     } else {
-      if (!this.waypoint || (from.x === this.waypoint.x && from.z === this.waypoint.z)) {
-        // v0.6 patrol loop: room centres in her current zone, in sequence,
-        // only reachable ones (no unreachable random cells -> no stuck)
-        const zone = this.level.zoneOfCell(from.x, from.z);
-        // v0.7: sometimes patrol another floor's loop (walks stairs, no teleport);
-        // and bias toward rooms with hiding spots she has learned you use.
-        // v0.75 single-floor cellar: no cross-zone patrol, walk the ring
-        const crossZone = false;
-        let rooms = ROOMS.filter((r) => (r.zone ?? "ground") === zone);
-        const learnedRooms = new Set([...this.hideMemory.entries()]
-          .filter(([, n]) => n >= 2).map(([k]) => k.split(":")[0]));
-        if (learnedRooms.size > 0 && this.rng() < 0.5) {
-          const fav = rooms.filter((r) => learnedRooms.has(r.id));
-          if (fav.length > 0) rooms = fav;
-        }
-        // v0.61 patrol coverage: least-recently-visited rooms first
-        rooms = [...rooms].sort((a, b) => (this.visitedRooms.get(a.id) ?? 0) - (this.visitedRooms.get(b.id) ?? 0));
-        // v0.68 ground loop patrol: foyer->kitchen->dining->living->study in
-        // sequence (reference ground ring), so she walks the loop instead of
-        // ping-ponging; LRU order kept for other zones / cross-zone.
-        if (!crossZone) {
-          // v0.69 loop patrol for every zone in reference ring order
-          const loops: Record<string, string[]> = { ground: ["entry","c9","c10","exit-hall","c8","c4","c3","c2","c1","c5","c6","c7"] }; // v0.75 geographic ring, all 12 rooms
-          const loop = loops[zone] ?? [];
-          const inLoop = rooms.filter((r) => loop.includes(r.id))
-            .sort((a, b) => loop.indexOf(a.id) - loop.indexOf(b.id));
-          if (inLoop.length > 0) rooms = inLoop;
-        }
-        let picked: { x: number; z: number } | null = null;
-        for (let i = 0; i < rooms.length; i++) {
-          const r = rooms[(this.patrolIdx + i) % rooms.length];
-          const c = {
-            x: Math.floor((r.rect.x0 + r.rect.x1) / 2) + HOUSE_OX,
-            z: Math.floor((r.rect.z0 + r.rect.z1) / 2) + HOUSE_OZ,
-          };
-          if (c.x === from.x && c.z === from.z) continue;
-          // v0.63 centre blocked by table/car: use nearest open cell in room
-          const open = this.level.nearestOpenCell(c.x, c.z, 4);
-          if (!open) continue;
-          c.x = open.x; c.z = open.z;
-          if (this.aStar(from, c)) { picked = c; this.patrolIdx += i + 1; this.visitedRooms.set(r.id, ++this.visitClock); break; }
-        }
-        this.waypoint = picked ?? this.level.nearestOpenCell(from.x + 6, from.z, 6) ?? from; // v0.63 no cross-zone random
+      if (this.arrivedAtWaypoint(from)) {
+        // v0.130 peek dwell: stand in the room and scan before leaving
+        if (this.waypointKind === "peek") this.peekDwellT = Math.max(this.peekDwellT, 1.2);
+        this.waypoint = null; this.waypointKind = "other";
+      }
+      if (!this.waypoint) {
+        this.waypoint = this.pickPatrolWaypoint(from);
       }
       target = this.waypoint;
     }
@@ -1293,7 +1451,7 @@ export class Enemy {
       }
       const cx = curK % S, cz = Math.floor(curK / S);
       for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-        if (!this.level.canMove(cx, cz, dx, dz)) continue;
+        if (!this.level.canMove(cx, cz, dx, dz, true)) continue; // v0.130 pushable doors are routes, locked are not
         const nx = cx + dx, nz = cz + dz;
         const nk = key(nx, nz);
         const ng = g.get(curK)! + 1;

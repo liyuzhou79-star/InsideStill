@@ -275,6 +275,13 @@ export class Engine {
   private autoLevel = 0;
   private shadowCullT = 0;
   private lightAssignT = 0; // v0.72
+  /** v0.130 FPS: alternate-frame shadow updates, far-enemy AI LOD accumulators,
+   *  reused per-frame objects (no hot-loop allocation) */
+  private frameN = 0;
+  private enemyAcc = new Map<object, number>();
+  private trailT = 0;
+  private lightCandidates: { f: Level["fixtures"][number]; d: number; mult: number }[] = [];
+  private enemyCtx: import("./enemy").EnemyContext | null = null;
   private shadowCasters = new Set<THREE.Mesh>();
   private shadowScanN = 0;
   private dust: THREE.Points | null = null;
@@ -334,6 +341,7 @@ export class Engine {
     this.renderer.setSize(width, height, false);
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, this.dynPr));
     this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.autoUpdate = false; // v0.130 alternate-frame shadow pass
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.2;
@@ -501,6 +509,7 @@ export class Engine {
     try { localStorage.setItem("laowu-quality", q.id); } catch { /* ignore */ }
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, this.dynPr));
     this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.autoUpdate = false; // v0.130 alternate-frame shadow pass
     this.renderer.shadowMap.type = q.id === "smooth" ? THREE.BasicShadowMap : THREE.PCFSoftShadowMap;
     const fl = this.player.flashlight;
     if (fl.shadow.mapSize.x !== q.shadow) {
@@ -1139,14 +1148,20 @@ export class Engine {
     for (const d of this.level.doors) {
       if (d.jamT > 0) d.jamT -= dt;
       if (d.open || d.locked) continue;
-      let pushing = false;
+      // v0.130 patrol/search/chase all push unlocked doors (roam used to be
+      // excluded, so patrol stuck at a player-closed door); locked never.
+      // Push time by urgency, creak at push start = fair audible warning.
+      let pushSecs = 0;
       for (const e of this.enemies) {
-        if (e.downed || e.state === "dormant" || e.state === "roam") continue;
-        if (Math.hypot(e.pos.x - d.pos.x, e.pos.z - d.pos.z) < 1.35) { pushing = true; break; }
+        if (e.downed || e.state === "dormant") continue;
+        if (Math.hypot(e.pos.x - d.pos.x, e.pos.z - d.pos.z) < 1.35) {
+          const secs = e.state === "chase" ? 0.8 : e.state === "roam" ? 1.6 : 1.2;
+          if (pushSecs === 0 || secs < pushSecs) pushSecs = secs;
+        }
       }
-      if (pushing) {
+      if (pushSecs > 0) {
         if (d.pushT <= 0) {
-          d.pushT = d.jamT > 0 ? 2.6 : 1.2; // v0.90 jammed door buys time
+          d.pushT = d.jamT > 0 ? 2.6 : pushSecs; // v0.90 jammed door buys time
           d.swingV += 0.9;
           const a = this.doorPan(d.pos); this.audio.doorAt(a.dist, a.pan, "locked");
         }
@@ -1843,7 +1858,8 @@ export class Engine {
 
       this.player.update(dt, t);
       if (this.alarmLight) { this.alarmLight.position.set(this.player.pos.x, 3, this.player.pos.z); this.alarmLight.intensity = this.books >= 8 ? 1.6 + Math.sin(this.elapsed * 6) * 1.2 : this.books >= 6 ? 0.5 + Math.sin(this.elapsed * 3) * 0.4 : 0; } // v0.124 red alarm pulse final phase
-      { const gx=this.player.pos.x-hxToWorld(0), gz=this.player.pos.z-hzToWorld(0); for(const r of ROOMS) if(gx>=r.rect.x0&&gx<=r.rect.x1+1&&gz>=r.rect.z0&&gz<=r.rect.z1+1) this.visitedRooms.add(r.id); const last=this.trail[this.trail.length-1]; if(!last||Math.hypot(gx-last.x,gz-last.z)>2){this.trail.push({x:gx,z:gz}); if(this.trail.length>400)this.trail.shift();} } // v0.99/v0.105
+      this.trailT -= dt; // v0.130 5Hz is plenty for map trail/visited
+      if (this.trailT <= 0) { this.trailT = 0.2; const gx=this.player.pos.x-hxToWorld(0), gz=this.player.pos.z-hzToWorld(0); for(const r of ROOMS) if(gx>=r.rect.x0&&gx<=r.rect.x1+1&&gz>=r.rect.z0&&gz<=r.rect.z1+1) this.visitedRooms.add(r.id); const last=this.trail[this.trail.length-1]; if(!last||Math.hypot(gx-last.x,gz-last.z)>2){this.trail.push({x:gx,z:gz}); if(this.trail.length>400)this.trail.shift();} } // v0.99/v0.105
       this.updateHidingExit(dt);
 
       // v0.2: she activates after the wake-up delay (also each new day).
@@ -1875,20 +1891,32 @@ export class Engine {
       if (this.secondSpawnT > 0) { this.secondSpawnT -= dt; if (this.secondSpawnT <= 0 && this.enemies.length < 2) this.spawnTier(1); }
       if (this.thirdSpawnT > 0) { this.thirdSpawnT -= dt; if (this.thirdSpawnT <= 0 && this.enemies.length < 3) this.spawnTier(2); }
       const camDir = this.player.camera.getWorldDirection(this.vCamDir);
+      // v0.130 FPS: reuse one ctx object; far roam/search AI at 10Hz with
+      // accumulated dt (same speed, ~83% fewer A*/LOS marches), near/chase full rate
+      if (!this.enemyCtx) this.enemyCtx = {
+        playerPos: this.player.pos, playerHead: this.player.camera.position, camDir,
+        playerSpeed: 0, playerVel: this.player.vel, playerSprinting: false,
+        playerSneaking: false, playerHidden: false, flashlightOn: true, time: t,
+      };
+      const ctx = this.enemyCtx;
+      ctx.playerPos = this.player.pos; ctx.playerHead = this.player.camera.position;
+      ctx.camDir = camDir; ctx.playerSpeed = this.player.speed; ctx.playerVel = this.player.vel;
+      ctx.playerSprinting = this.player.sprinting; ctx.playerSneaking = this.player.sneaking;
+      ctx.playerHidden = this.hiding.active !== null || this.inGrass;
+      ctx.flashlightOn = this.player.flashlightOn; ctx.time = t;
       for (const e of this.enemies) {
         if (this.cheats.freeze && !e.dying) continue;
-        e.update(dt, {
-          playerPos: this.player.pos,
-          playerHead: this.player.camera.position,
-          camDir,
-          playerSpeed: this.player.speed,
-          playerVel: this.player.vel,
-          playerSprinting: this.player.sprinting,
-          playerSneaking: this.player.sneaking,
-          playerHidden: this.hiding.active !== null || this.inGrass,
-          flashlightOn: this.player.flashlightOn,
-          time: t,
-        });
+        const far = (e.state === "roam" || e.state === "search") && !e.downed &&
+          e.pos.distanceToSquared(this.player.pos) > 34 * 34;
+        if (far) {
+          const acc = (this.enemyAcc.get(e) ?? 0) + dt;
+          if (acc < 0.1) { this.enemyAcc.set(e, acc); continue; }
+          this.enemyAcc.set(e, 0);
+          e.update(acc, ctx);
+        } else {
+          this.enemyAcc.set(e, 0);
+          e.update(dt, ctx);
+        }
       }
 
       // v0.118 pack coordination: a chasing hunter screams your position to the others (cooldown),
@@ -1946,6 +1974,10 @@ export class Engine {
     this.vfx.update(dt); // ticks in every state — effects finish during death cam
 
     this.fx.update(t, this.fear, this.glitch, this.beat, this.deathT);
+    // v0.130 shadow map at half rate (30Hz at 60fps): flashlight shadows
+    // lag one frame, imperceptible, shadow pass cost halved
+    this.frameN++;
+    this.renderer.shadowMap.needsUpdate = this.frameN % 2 === 0 || this.state !== "playing";
     this.fx.render();
 
     this.hudTimer -= dt;
@@ -2076,15 +2108,15 @@ export class Engine {
     if (this.apparitionT > 0) { this.apparitionT -= dt; if (this.apparitionT <= 0 && this.apparition) this.apparition.visible = false; }
     this.nextApparition -= dt;
     if (this.nextApparition <= 0 && this.state === "playing" && this.activeEnemy?.state !== "chase" && this.apparition) {
-      this.nextApparition = 34 + Math.random() * 28;
+      this.nextApparition = 26 + Math.random() * 22; // v0.130 slightly more often (praised)
       const fx = -Math.sin(this.player.yaw), fz = -Math.cos(this.player.yaw);
-      this.apparition.position.set(this.player.pos.x + fx * 7.5, 0, this.player.pos.z + fz * 7.5);
+      this.apparition.position.set(this.player.pos.x + fx * 6.5, 0, this.player.pos.z + fz * 6.5); // v0.130 closer
       this.apparition.lookAt(this.player.pos.x, 0, this.player.pos.z);
-      this.apparition.visible = true; this.apparitionT = 1.05;
-      this.audio.stinger(0.4); this.fearSpike = Math.min(1, this.fearSpike + 0.35); this.vibrate(40);
+      this.apparition.visible = true; this.apparitionT = 1.25; // v0.130 lingers a touch longer
+      this.audio.stinger(0.4); this.fearSpike = Math.min(1, this.fearSpike + 0.42); this.vibrate(40); // v0.130 volume unchanged (keep low)
     }
     if (this.nextAmbientEvent <= 0 && this.state === "playing") {
-      this.nextAmbientEvent = randRange(Math.random, 16, 38);
+      this.nextAmbientEvent = randRange(Math.random, 13, 30); // v0.130 random events a bit denser
       if (this.activeEnemy?.state !== "chase") {
         const wantFlare = Math.random() < 0.45;
         const dead = wantFlare
@@ -2098,7 +2130,7 @@ export class Engine {
           const f = dead[Math.floor(Math.random() * dead.length)];
           this.fixtureFlare.set(f.index, 4.5 + Math.random() * 3);
           this.audio.buzz();
-        } else if (Math.random() < 0.22 && this.blackoutT <= 0) {
+        } else if (Math.random() < 0.26 && this.blackoutT <= 0) { // v0.130
           // v0.5 blackout: whole house goes dark for a few seconds
           this.blackoutT = 5 + Math.random() * 4;
           this.audio.blackoutSound();
@@ -2118,7 +2150,7 @@ export class Engine {
       }
     }
 
-    const candidates: { f: (typeof fixtures)[number]; d: number; mult: number }[] = [];
+    const candidates = this.lightCandidates; candidates.length = 0; // v0.130 reused
     this.nearestLitSq = Infinity;
 
     for (const f of fixtures) {

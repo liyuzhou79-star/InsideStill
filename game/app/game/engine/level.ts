@@ -169,6 +169,9 @@ export class Level {
   /** v0.3 interior doors (built in build()) */
   readonly doors: DoorState[] = [];
   private closedDoorEdges = new Set<string>();
+  /** v0.130 locked-door edges only: enemy pathing may route through closed
+   *  unlocked doors (she pushes them open) but never through locked ones */
+  private lockedDoorEdges = new Set<string>();
   /** v0.7 crate barricade cells she shoves into a doorway (temporary) */
   readonly barricadeCells = new Set<string>();
   setBarricade(x: number, z: number, on: boolean) {
@@ -226,16 +229,19 @@ export class Level {
   }
 
   /** Can an agent step from cell (x,z) one cell in direction (dx,dz)? */
-  canMove(x: number, z: number, dx: number, dz: number): boolean {
+  canMove(x: number, z: number, dx: number, dz: number, throughUnlockedDoors = false): boolean {
     const nx = x + dx, nz = z + dz;
     if (this.isBlocked(nx, nz)) return false;
     if (this.barricadeCells.has(`${nx},${nz}`)) return false; // v0.7 crate blocks pathing
-    if (this.closedDoorEdges.size > 0) {
+    // v0.130: enemy pathing treats a closed unlocked door as a pushable
+    // route (door-push opens it on arrival); locked doors stay impassable.
+    const doorEdges = throughUnlockedDoors ? this.lockedDoorEdges : this.closedDoorEdges;
+    if (doorEdges.size > 0) {
       // v0.3: a closed door blocks its two opening edges
-      if (dx === 1 && this.closedDoorEdges.has(`V:${x + 1},${z}`)) return false;
-      if (dx === -1 && this.closedDoorEdges.has(`V:${x},${z}`)) return false;
-      if (dz === 1 && this.closedDoorEdges.has(`H:${x},${z + 1}`)) return false;
-      if (dz === -1 && this.closedDoorEdges.has(`H:${x},${z}`)) return false;
+      if (dx === 1 && doorEdges.has(`V:${x + 1},${z}`)) return false;
+      if (dx === -1 && doorEdges.has(`V:${x},${z}`)) return false;
+      if (dz === 1 && doorEdges.has(`H:${x},${z + 1}`)) return false;
+      if (dz === -1 && doorEdges.has(`H:${x},${z}`)) return false;
     }
     // v0.6: mezzanine edge is railed — height jumps >0.65m are not walkable
     // (pathfinding must route via the stair ramp; under-platform stays free
@@ -1034,7 +1040,10 @@ export class Level {
       });
       if (locked) {
         const st = this.doors[this.doors.length - 1];
-        for (const c of st.cells) this.closedDoorEdges.add(`${st.kind}:${c.x},${c.z}`);
+        for (const c of st.cells) {
+          this.closedDoorEdges.add(`${st.kind}:${c.x},${c.z}`);
+          this.lockedDoorEdges.add(`${st.kind}:${c.x},${c.z}`); // v0.130
+        }
       }
     });
   }
@@ -1046,8 +1055,11 @@ export class Level {
     d.swingV += (open ? 1 : -1) * impulse; // v0.64 thrown swing, spring settles
     for (const c of d.cells) {
       const key = `${d.kind}:${c.x},${c.z}`;
-      if (open) this.closedDoorEdges.delete(key);
-      else this.closedDoorEdges.add(key);
+      if (open) { this.closedDoorEdges.delete(key); this.lockedDoorEdges.delete(key); }
+      else {
+        this.closedDoorEdges.add(key);
+        if (d.locked) this.lockedDoorEdges.add(key); else this.lockedDoorEdges.delete(key); // v0.130
+      }
     }
   }
 
