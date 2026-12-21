@@ -87,13 +87,28 @@ export const ENEMIES: EnemyConfig[] = [
     stepLength: 0.4,
     screechInterval: 9,
   },
+  {
+    // v0.114 third hunter: tall, slow patrol, relentless chase, deep south spawn
+    slug: "tall-one",
+    displayName: "高个子",
+    height: 1.88,
+    yawOffset: 0,
+    speedMultipliers: { roam: 0.72, stalk: 0.95, chase: 0.9, search: 0.95 },
+    killRange: 1.45,
+    attackWindup: 0.55,
+    hp: 140,
+    clips: { idle: "Idle", walk: "Walk", attack: "Attack" },
+    runTimeScale: 0.9,
+    stepLength: 0.75,
+    screechInterval: 11,
+  },
 ];
 
 // Base speeds (m/s). Chase deliberately faster than player sprint 4.7:
 // tier1 ≈6.7, tier2 ≈6.9, tier3 ≈7.1 — hide, don't outrun.
 const ROAM_SPEED = 1.3;
 const STALK_SPEED = 2.15;
-const CHASE_SPEED = 7.05; // tier1 chase = 7.05*0.95 ≈ 6.7 m/s (user ratio 8.5:6.0 vs sprint 4.7)
+const CHASE_SPEED = 4.6; // v0.123 fair: normal main ≈4.23 m/s < player sprint 4.7; easy ≈3.59, fast ≈4.83
 const SEARCH_SPEED = 2.4;
 
 const FADE = 0.25;
@@ -199,7 +214,7 @@ export class Enemy {
   /** v0.64 alert snap pulse + spot-check cooldowns (hiding fairness) */
   private alertT = 0;
   private spotCheckCd = new Map<string, number>();
-  private peripheralT = 0;
+  private peripheralT = 0; private gazeBreakT = 0; private chaseT = 0; private chaseStamina = 1; private tiredT = 0; // v0.123 ramp+stamina
   private prevPos = new THREE.Vector3();
   onStairs: (() => void) | null = null;
   /** v0.7 AI evolution */
@@ -580,7 +595,7 @@ export class Enemy {
     this.path = []; this.pathIdx = 0; this.lastPathTarget = null;
     this.repathTimer = 0;
     if (s === "chase" && prev !== "chase") {
-      this.alertT = 0.45; // v0.64 head snaps before body commits
+      this.alertT = 0.65; this.chaseT = 0; // v0.123 reaction delay + accel ramp
       this.onScreech?.();
       this.screechTimer = this.cfg.screechInterval;
     }
@@ -671,7 +686,7 @@ export class Enemy {
     while (angDiff > Math.PI) angDiff -= Math.PI * 2;
     while (angDiff < -Math.PI) angDiff += Math.PI * 2;
     const angDeg = Math.abs(angDiff) * 180 / Math.PI;
-    const viewDist = (ctx.playerSneaking ? 11 : 22) * this.noticeMult;
+    const viewDist = (ctx.playerSneaking ? 11 : 22) * this.noticeMult * (ctx.flashlightOn ? 1 : 0.68); // v0.101 dark stealth: torch off shrinks sight
     const gridLos = this.hasLOS(ctx.playerPos) && !ctx.playerHidden && !this.blind;
     let los = false;
     if (gridLos && dist < 1.3) los = true; // touch
@@ -737,7 +752,7 @@ export class Enemy {
       case "roam": {
         this.frozen = false;
         // Sneaking players are much harder to notice.
-        const noticeRange = (ctx.playerSneaking ? 11 : 22) * this.noticeMult;
+        const noticeRange = (ctx.playerSneaking ? 11 : 22) * this.noticeMult * (ctx.flashlightOn ? 1 : 0.68); // v0.101
         if (dist < noticeRange && (los || ctx.playerSprinting)) this.setState("stalk");
         // Horror director: if the player has been "safe" too long, close in.
         this.farFromPlayerTime = dist > 38 ? this.farFromPlayerTime + dt : 0;
@@ -768,12 +783,16 @@ export class Enemy {
         } else {
           this.observedTime = Math.max(0, this.observedTime - dt * 0.5);
         }
+        // v0.103 cellar rule: turn your back and walk calmly, she loses interest
+        if (facingDot < 0.15 && dist > 7 && !ctx.playerSprinting) { this.gazeBreakT += dt; if (this.gazeBreakT > 1.4) { this.gazeBreakT = 0; this.setState("search"); break; } } else this.gazeBreakT = 0;
         if (dist < (ctx.playerSneaking ? 5.5 : 8) * this.noticeMult && los && !this.frozen) this.setState("chase");
         if (dist > 36) this.setState("roam");
         break;
       }
       case "chase": {
-        this.frozen = false;
+        // v0.104 cellar rule: the small one freezes in a direct torch beam
+        this.frozen = this.cfg.slug === "small-one" && observed && ctx.flashlightOn && dist > 3;
+        if (this.frozen) { this.observedTime += dt; if (this.observedTime > 2.2) { this.frozen = false; this.observedTime = 0; } } else this.observedTime = Math.max(0, this.observedTime - dt);
         // Climbing into furniture mid-chase snaps the thread instantly —
         // unless it saw you climb in (the engine fires a spot check then).
         if (ctx.playerHidden) {
@@ -782,6 +801,8 @@ export class Enemy {
         }
         // Breaking line of sight is rewarded sooner — duck around a corner
         // and hold your nerve and it loses the thread.
+        this.chaseT += dt; this.chaseStamina = Math.max(0, this.chaseStamina - dt / 9);
+        if (this.chaseStamina <= 0) { this.tiredT += dt; if (this.tiredT > 3) { this.tiredT = 0; this.chaseStamina = 0.45; this.setState("search"); break; } }
         if (this.losLostTime > 3.5 && dist > 11) this.setState("search");
         // An active chase keeps screaming — you should never feel safe.
         this.screechTimer -= dt;
@@ -857,15 +878,17 @@ export class Enemy {
 
     // ---------- pathing ----------
     const m = this.cfg.speedMultipliers;
-    const speed = (this.frozen || this.attackT > 0 || this.hitT > 0 || this.fakeLeave?.phase === 1
+    if (this.state !== "chase") this.chaseStamina = Math.min(1, this.chaseStamina + dt / 6);
+    const ramp = this.state === "chase" ? Math.min(1, this.chaseT / 1.8) * (this.chaseStamina <= 0 ? 0.45 : 1) : 1; // v0.123
+    const speed = ramp * (this.frozen || this.attackT > 0 || this.hitT > 0 || this.fakeLeave?.phase === 1
       ? 0
       : this.state === "chase"
-        ? CHASE_SPEED * this.chaseMult
+        ? CHASE_SPEED * m.chase * this.chaseMult / 0.95
         : this.state === "stalk"
           ? STALK_SPEED * m.stalk
           : this.state === "search"
             ? SEARCH_SPEED * m.search
-            : ROAM_SPEED * m.roam * (dist > 30 && !los ? 1.9 : 1))
+            : ROAM_SPEED * m.roam * (dist > 30 && !los ? 1.25 : 1))
         * (1 + this.anger * (this.state === "chase" ? 0.045 : 0.09)) * this.cheatSpeedMult;
 
     // v0.6 stair transit: she visibly climbs (y rises), crosses, descends
@@ -941,10 +964,7 @@ export class Enemy {
     if (this.stuckT > 1.1) {
       const moved = Math.hypot(this.pos.x - this.stuckPos.x, this.pos.z - this.stuckPos.z);
       if (speed > 0.4 && moved < 0.14 && !this.frozen) {
-        const side = this.rng() < 0.5 ? 1 : -1;
-        this.pos.x += Math.cos(this.heading) * 0.5 * side;
-        this.pos.z -= Math.sin(this.heading) * 0.5 * side;
-        this.level.collide(this.pos, 0.38);
+        // v0.123 no sidestep teleport: only repath, continuous movement
         this.waypoint = null;
         this.path = []; this.pathIdx = 0; this.lastPathTarget = null;
         this.repathTimer = 0;
@@ -1114,7 +1134,7 @@ export class Enemy {
         // ping-ponging; LRU order kept for other zones / cross-zone.
         if (!crossZone) {
           // v0.69 loop patrol for every zone in reference ring order
-          const loops: Record<string, string[]> = { ground: ["entry","c9","c10","exit-hall","c8","c4","c3","c2","c1","c5","c6","c7"] }; // v0.75 geographic ring, all 12 rooms
+          const loops: Record<string, string[]> = { ground: ["hall","c1","c3","c7","c11","c15","c17","c21","c23","c5"] }; // v0.75 geographic ring, all 12 rooms
           const loop = loops[zone] ?? [];
           const inLoop = rooms.filter((r) => loop.includes(r.id))
             .sort((a, b) => loop.indexOf(a.id) - loop.indexOf(b.id));
@@ -1532,7 +1552,7 @@ export class Enemy {
       this.lookGlb.position.y = Math.abs(Math.sin(warp)) * 0.055 * amp - plant;
       this.lookGlb.rotation.z = Math.sin(warp) * 0.055 * (0.4 + amp) + alert * 0.06;
       this.lookGlb.rotation.y = this.scanOffset * 0.55;
-      this.lookGlb.rotation.x = 0.06 + amp * 0.16 + alert * 0.22 + (this.attackT > 0 ? 0.25 : 0);
+      this.lookGlb.rotation.x = 0.06 + amp * 0.16 + alert * 0.22 + (this.state === "chase" ? 0.18 + Math.sin(this.lookPhase * 3.1) * 0.05 : 0) + (this.attackT > 0 ? 0.25 : 0);
       this.syncEsp();
       return;
     }
@@ -1548,9 +1568,14 @@ export class Enemy {
       this.ladyArmL.rotation.x = -0.9;
       this.ladyArmR.rotation.x = -0.9;
     } else {
-      // asymmetric arms: left swings wider and later than right
-      this.ladyArmL.rotation.x = Math.sin(warp - 0.45) * swing * 1.2 - 0.15 - alert * 0.5;
-      this.ladyArmR.rotation.x = -s * swing * 0.8 - 0.15 - alert * 0.5;
+      // v0.85 chase: both arms reach forward clawing, patrol asymmetric swing
+      if (this.state === "chase") {
+        this.ladyArmL.rotation.x = -1.55 + Math.sin(warp * 2) * 0.28;
+        this.ladyArmR.rotation.x = -1.55 - Math.sin(warp * 2) * 0.28;
+      } else {
+        this.ladyArmL.rotation.x = Math.sin(warp - 0.45) * swing * 1.2 - 0.15 - alert * 0.5;
+        this.ladyArmR.rotation.x = -s * swing * 0.8 - 0.15 - alert * 0.5;
+      }
     }
     const plant = Math.pow(Math.abs(Math.cos(warp)), 3) * 0.025 * Math.min(1, speed / 2);
     this.lady.position.y = Math.abs(Math.sin(warp)) * 0.035 * Math.min(1, speed / 2) - plant;
@@ -1560,7 +1585,7 @@ export class Enemy {
     // head follows scan with lag; search tilts wrong-angle, chase locks forward
     this.ladyHead.rotation.z = this.state === "search" ? Math.sin(this.ladyPhase * 0.35) * 0.28 : Math.sin(this.ladyPhase * 0.5) * 0.06;
     this.ladyHead.rotation.y = this.scanOffset * 0.85;
-    this.ladyHead.rotation.x = 0.22 + alert * 0.25;
+    this.ladyHead.rotation.x = 0.22 + alert * 0.25 + (this.state === "chase" ? Math.sin(this.ladyPhase * 3.1) * 0.07 : 0); // v0.85 chase head twitch
     this.syncEsp();
   }
 

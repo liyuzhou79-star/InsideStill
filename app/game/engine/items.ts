@@ -84,7 +84,7 @@ export class Items {
       ...shuffle(rng, cellarRooms.filter((r) => !LOCKED_ROOMS.includes(r.id))).slice(0, 3).map((r, i) => ({
         item: ["brass-key", "bolt-cutters", "crowbar"][i], room: r.id, pos: spot(r),
       })),
-      { item: "map", room: "entry", pos: { x: 5, y: 0.9, z: 40 } },
+      { item: "map", room: "hall", pos: { x: 33, y: 0.9, z: 10 } },
     ];
     // preset items + the remaining fixed weapons so every run is armed-able
     const presetItems = new Set(preset.map((i) => i.item));
@@ -101,8 +101,8 @@ export class Items {
       ...extraWeapons.map((s) => ({ id: s.id, kind: "weapon" as const, item: s.item, pos: s.pos })),
       // v0.3 flashlight batteries (fixed spots, own placement)
       ...[
-        { x: 17, y: 1.0, z: 20 }, { x: 47, y: 0.9, z: 5 },
-        { x: 7, y: 0.9, z: 21 }, { x: 57, y: 0.9, z: 30 },
+        { x: 35, y: 1.0, z: 18 }, { x: 18, y: 0.9, z: 16 },
+        { x: 52, y: 0.9, z: 20 }, { x: 38, y: 0.9, z: 61 },
       ].map((pos, n) => ({
         id: `battery-${n}`, kind: "battery" as const, item: "battery",
         pos: new THREE.Vector3(hxToWorld(pos.x), pos.y, hzToWorld(pos.z)),

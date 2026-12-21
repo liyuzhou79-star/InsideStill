@@ -970,7 +970,7 @@ export class Engine {
     e.onStairs = () => { this.toast("楼梯有脚步声——她换层了"); if (this.settings.subtitles) this.showSubtitle("楼梯有脚步声——她换层了"); this.audio.creak("wardrobe"); };
     e.onTeleport = () => { /* v0.63 no puff: stairs are walked, not teleported */ };
     // v0.78: she starts centre-east, small one starts north-west corner
-    e.activate(tier === 0 ? this.level.entitySpawnCell : tier === 1 ? { x: 21, z: 9 } : { x: 27, z: 69 }); if (tier === 2) { e.hearMult *= 1.35; e.noticeMult *= 0.85; }
+    e.activate(tier === 0 ? this.level.entitySpawnCell : tier === 1 ? { x: 22, z: 17 } : { x: 42, z: 62 }); if (tier === 2) { e.hearMult *= 1.35; e.noticeMult *= 0.85; }
     this.enemies.push(e);
     if (tier === 0) this.activeEnemy = e;
     this.audio.stinger(0.55);
@@ -1068,7 +1068,7 @@ export class Engine {
     this.knockdownsToday = 0;
     this.searchChannel = null;
     this.enemies.forEach((en, i) => {
-      en.resetForDay(i === 0 ? this.level.entitySpawnCell : { x: 21, z: 9 });
+      en.resetForDay(i === 0 ? this.level.entitySpawnCell : { x: 22, z: 17 });
       this.applyDayEscalation(en);
     });
     if (this.activeEnemy) {
@@ -1088,7 +1088,7 @@ export class Engine {
   /* ---------------- v0.3 traps / creaks / notes / stone ---------------- */
 
   private buildTrapsCreaksNotes() {
-    const creakSpots: [number, number][] = [[17,20],[37,20],[57,20],[26,13],[46,29],[26,33],[57,40],[7,41]];
+    const creakSpots: [number, number][] = [[35,18],[25,28],[44,40],[26,52],[52,20],[18,16],[38,61],[66,34]]; // v0.127 corridor spots
     const plankMat = new THREE.MeshStandardMaterial({ color: 0x4a3826, roughness: 0.95 });
     // v0.74 FPS: all creak patches in one instanced draw
     const patches = new THREE.InstancedMesh(new THREE.BoxGeometry(1.1, 0.02, 1.1), plankMat, creakSpots.length);
@@ -1420,7 +1420,7 @@ export class Engine {
       new THREE.BoxGeometry(1.3, 0.03, 1.3),
       new THREE.MeshStandardMaterial({ color: 0x0a0806, roughness: 1 }),
     );
-    hole.position.set(hxToWorld(47), 0.02, hzToWorld(21));
+    hole.position.set(hxToWorld(35), 0.02, hzToWorld(18));
     this.scene.add(hole);
   }
 
@@ -2315,12 +2315,12 @@ export class Engine {
     const cv = document.createElement("canvas"); cv.width = 720; cv.height = 780; const MS=7.6; // v0.120 fit east wing cv.style.cssText = "width:100%;height:calc(100% - 24px)";
     const g = cv.getContext("2d")!;
     for (const r of ROOMS) {
-      g.fillStyle = !this.visitedRooms.has(r.id) ? "#171410" : r.id === "c10" ? "#5a3a1a" : r.id === "entry" ? "#2a4a2a" : LOCKED_ROOMS.includes(r.id) ? "#5a1f1f" : "#4a4232"; // v0.99 visited brighter
+      g.fillStyle = !this.visitedRooms.has(r.id) ? "#171410" : r.id === "hall" ? "#5a3a1a" : LOCKED_ROOMS.includes(r.id) ? "#5a1f1f" : "#4a4232"; // v0.99 visited brighter
       g.fillRect(r.rect.x0 * MS, r.rect.z0 * MS, (r.rect.x1 - r.rect.x0 + 1) * MS, (r.rect.z1 - r.rect.z0 + 1) * MS);
       g.strokeStyle = "#c9b078"; g.strokeRect(r.rect.x0 * MS, r.rect.z0 * MS, (r.rect.x1 - r.rect.x0 + 1) * MS, (r.rect.z1 - r.rect.z0 + 1) * MS);
       g.fillStyle = this.visitedRooms.has(r.id) ? "#e8d9b0" : "#6a604c"; g.font = "11px sans-serif"; g.fillText(r.name, r.rect.x0 * MS + 3, r.rect.z0 * MS + 14);
       if (LOCKED_ROOMS.includes(r.id)) { g.fillStyle = "#ff8888"; g.fillText("锁", r.rect.x0 * MS + 3, r.rect.z0 * MS + 28); }
-      if (r.id === "c10") { g.fillStyle = "#ffd977"; g.font = "bold 13px sans-serif"; g.fillText("EXIT↑", 42 * MS, 38 * MS); } // v0.125 central-north sole exit
+      if (r.id === "hall") { g.fillStyle = "#ffd977"; g.font = "bold 13px sans-serif"; g.fillText("EXIT↑", 33 * MS, 9 * MS); } // v0.127 MAP1 sole exit
     }
     g.strokeStyle="rgba(255,217,119,.75)"; g.lineWidth=2; g.beginPath(); this.trail.forEach((t,i)=>{const x=t.x*MS,z=t.z*MS; if(i===0)g.moveTo(x,z); else g.lineTo(x,z);}); g.stroke(); // v0.105 trail
     const px = (this.player.pos.x - hxToWorld(0)) * MS, pz = (this.player.pos.z - hzToWorld(0)) * MS;

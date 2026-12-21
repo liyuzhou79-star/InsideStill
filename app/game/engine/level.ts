@@ -95,7 +95,7 @@ export interface DoorState {
   pos: THREE.Vector3;
   open: boolean;
   /** seconds she still needs to push it open (0 = not pushing) */
-  pushT: number;
+  pushT: number; jamT: number;
   pivot: THREE.Group;
   baseAngle: number;
   angle: number;
@@ -343,8 +343,12 @@ export class Level {
         for (let x = x0; x <= x1; x++) {
           const gi = (z + HOUSE_OZ) * S + (x + HOUSE_OX);
           if (this.roomOf[gi] !== -1) {
+            // v0.127 corridor union: corridor/hall rects may overlap
+            const prev = ROOMS[this.roomOf[gi]].id;
+            const open = (id: string) => id.startsWith("corr") || id === "hall";
+            if (open(prev) && open(room.id)) continue;
             throw new Error(
-              `House plan error: rooms "${ROOMS[this.roomOf[gi]].id}" and "${room.id}" overlap at (${x},${z})`,
+              `House plan error: rooms "${prev}" and "${room.id}" overlap at (${x},${z})`,
             );
           }
           this.roomOf[gi] = ri;
@@ -362,12 +366,13 @@ export class Level {
       for (let x = 0; x < S; x++) {
         const a = this.roomOf[z * S + x];
         const b = x + 1 < S ? this.roomOf[z * S + x + 1] : -1;
-        if (a !== b) {
+        const openPair = (i: number, j: number) => i >= 0 && j >= 0 && (ROOMS[i].id.startsWith("corr") || ROOMS[i].id === "hall") && (ROOMS[j].id.startsWith("corr") || ROOMS[j].id === "hall");
+        if (a !== b && !openPair(a, b)) {
           this.wallV[this.vIdx(x + 1, z)] = 1;
           this.wallOwnerV[this.vIdx(x + 1, z)] = owner(a, b);
         }
         const c = z + 1 < S ? this.roomOf[(z + 1) * S + x] : -1;
-        if (a !== c) {
+        if (a !== c && !openPair(a, c)) {
           this.wallH[this.hIdx(x, z + 1)] = 1;
           this.wallOwnerH[this.hIdx(x, z + 1)] = owner(a, c);
         }
@@ -561,7 +566,7 @@ export class Level {
           : id === "plaster" ? loadHorrorTexture("horror-wall.jpg") : maps.map,
         normalMap: maps.normalMap,
         roughnessMap: maps.roughnessMap,
-        normalScale: new THREE.Vector2(0.35, 0.35),
+        normalScale: new THREE.Vector2(0.35, 0.35), roughness: 0.96, color: id === "concrete" ? 0xb8a89a : 0xa89c8c, // v0.84 damp tint, no plastic sheen
       });
       wallSets.set(id, m);
       return m;
@@ -583,7 +588,7 @@ export class Level {
       }),
       concrete: new THREE.MeshStandardMaterial({
         map: loadHorrorTexture("horror-floor.jpg"), normalMap: garageConcrete.normalMap, roughnessMap: garageConcrete.roughnessMap,
-        normalScale: new THREE.Vector2(0.7, 0.7),
+        normalScale: new THREE.Vector2(0.7, 0.7), roughness: 1, color: 0x9a8f80,
       }),
     };
     const ceilMat = new THREE.MeshStandardMaterial({
@@ -939,7 +944,7 @@ export class Level {
       this.doors.push({
         index, kind: d.kind,
         cells: [{ x: gx, z: gz }, d.kind === "V" ? { x: gx, z: gz + 1 } : { x: gx + 1, z: gz }],
-        pos, open: !locked, pushT: 0, pivot, baseAngle, angle: openAngle, swingV: 0, locked,
+        pos, open: !locked, pushT: 0, jamT: 0, pivot, baseAngle, angle: openAngle, swingV: 0, locked,
       });
       if (locked) {
         const st = this.doors[this.doors.length - 1];
@@ -963,11 +968,12 @@ export class Level {
   updateDoors(dt: number) {
     for (const d of this.doors) {
       const target = d.open ? d.baseAngle + 1.85 : d.baseAngle;
+      if (d.pushT <= 0 && Math.abs(target - d.angle) < 0.001 && Math.abs(d.swingV) < 0.01) continue; // v0.86 settled doors cost nothing
       // v0.64 spring: overshoot + settle; while she pushes, panel rattles
       const stiff = 26, damp = 6.5;
       d.swingV += ((target - d.angle) * stiff - d.swingV * damp) * dt;
       d.angle += d.swingV * dt;
-      const rattle = d.pushT > 0 ? Math.sin(performance.now() * 0.045) * 0.035 : 0;
+      const rattle = d.pushT > 0 ? Math.sin(performance.now() * 0.045) * (d.jamT > 0 ? 0.07 : 0.035) : 0; // v0.90 jammed door shakes harder
       d.pivot.rotation.y = d.angle + rattle;
     }
   }
