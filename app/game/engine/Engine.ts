@@ -1125,7 +1125,7 @@ export class Engine {
 
     // Creaky floorboards (visual: darker plank patch).
     const creakSpots: [number, number][] = [
-      [26, 20], [20, 33], [36, 37], [32, 15], [6, 33], [10, 27], [20, 12], [36, 25], [85.5, 5.5], [97, 13.5], // v0.67 bathroom-centre + landing creaks
+      [20, 4], [20, 13], [6, 32], [32, 9], [26, 20], [36, 37], [10, 27], [36, 25], [85.5, 5.5], [97, 13.5], // v0.70 ground creaks kitchen/dining/living/study + v0.67 bathroom/landing
     ];
     const plankMat = new THREE.MeshStandardMaterial({ color: 0x4a3826, roughness: 0.95 });
     for (const [hx, hz] of creakSpots) {
@@ -3144,10 +3144,11 @@ export class Engine {
     }
     if (this.quality.id === "auto" && this.state === "playing") {
       this.dynTimer += dt;
-      if (this.dynTimer > 1.2) {
+      if (this.dynTimer > 0.8) { // v0.70 faster adaptive resolution reaction
         this.dynTimer = 0;
         let next = this.dynPr;
-        if (this.fpsEma < 42 && next > 0.85) next = Math.max(0.85, next - 0.15);
+        if (this.fpsEma < 30 && next > 0.75) next = Math.max(0.75, next - 0.25); // v0.70 emergency pixel-ratio drop first
+        else if (this.fpsEma < 42 && next > 0.85) next = Math.max(0.85, next - 0.15);
         else if (this.fpsEma < 34 && this.autoLevel < 2) { this.autoLevel++; this.applyAutoLevel(); }
         else if (this.fpsEma > 57 && this.autoLevel > 0) { this.autoLevel--; this.applyAutoLevel(); }
         else if (this.fpsEma > 57 && next < 1.5) next = Math.min(1.5, next + 0.1);

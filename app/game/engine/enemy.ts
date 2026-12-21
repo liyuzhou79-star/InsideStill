@@ -1073,6 +1073,8 @@ export class Enemy {
         // and bias toward rooms with hiding spots she has learned you use.
         const crossZone = zone === "backyard" ? this.rng() < 0.8 : this.rng() < 0.3; // v0.12: she chases out, then heads back in
         let rooms = ROOMS.filter((r) => crossZone ? (r.zone ?? "ground") !== zone : (r.zone ?? "ground") === zone);
+        // v0.70 research: ground floor is her most-patrolled area (few hiding spots there)
+        if (crossZone && zone !== "ground" && this.rng() < 0.55) { const g = rooms.filter((r) => (r.zone ?? "ground") === "ground"); if (g.length > 0) rooms = g; }
         if (rooms.length === 0) rooms = ROOMS.filter((r) => (r.zone ?? "ground") === zone);
         const learnedRooms = new Set([...this.hideMemory.entries()]
           .filter(([, n]) => n >= 2).map(([k]) => k.split(":")[0]));
