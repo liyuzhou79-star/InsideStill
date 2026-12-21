@@ -255,6 +255,7 @@ export class Engine {
   private blackoutT = 0;
   private apparition: THREE.Group | null = null; private apparitionT = 0; private nextApparition = 40; // v0.116 corridor apparition
   private nextRadioEvent = 55;
+  private packAlertCd = 0; private exitGuardCd = 0; // v0.118 pack coordination
   private lightningT = 0;
   private lightningLight: THREE.AmbientLight | null = null;
   /** v0.5 subtitles + breath-hold */
@@ -1946,6 +1947,24 @@ export class Engine {
         });
       }
 
+      // v0.118 pack coordination: a chasing hunter screams your position to the others (cooldown),
+      // pack mates converge from other corridors instead of wandering; rear enemy yields so they don't stack.
+      this.packAlertCd -= dt; this.exitGuardCd -= dt;
+      const chaser = this.enemies.find((e) => e.state === "chase" && !e.downed && !e.dying);
+      if (chaser && this.packAlertCd <= 0 && this.enemies.length > 1) {
+        this.packAlertCd = 14;
+        for (const e of this.enemies) if (e !== chaser && !e.downed) e.hearNoise(this.player.pos.clone(), 60, "pack");
+        this.toast("她尖叫报了你的位置——其他东西也过来了");
+      }
+      for (let i = 0; i < this.enemies.length; i++) for (let j = i + 1; j < this.enemies.length; j++) {
+        const a = this.enemies[i], b = this.enemies[j];
+        if (a.pos.distanceTo(b.pos) < 2.6 && b.state === "chase") b.hearNoise(this.player.pos.clone().add(new (this.player.pos.constructor as any)(6, 0, 6)), 40, "flank");
+      }
+      // v0.118 endgame guard: at 6+ books the tall one drifts to guard the exit hall
+      if (this.books >= 6 && this.exitGuardCd <= 0 && this.enemies[2] && !this.enemies[2].downed && this.enemies[2].state !== "chase") {
+        this.exitGuardCd = 25;
+        this.enemies[2].hearNoise(new (this.player.pos.constructor as any)(this.level.exit.doorPos.x, 0, this.level.exit.doorPos.z), 80, "guard");
+      }
       this.items.update(dt, t);
       this.level.updateDoors(dt);
       this.updateTrapsCreaksStone(dt);
