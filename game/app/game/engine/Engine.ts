@@ -256,6 +256,7 @@ export class Engine {
   private apparition: THREE.Group | null = null; private apparitionT = 0; private nextApparition = 40; // v0.116 corridor apparition
   private nextRadioEvent = 55;
   private packAlertCd = 0; private exitGuardCd = 0; // v0.118 pack coordination
+  private genCranks = 0; private genOn = false; private floodMesh: THREE.Mesh | null = null; private genLight: THREE.PointLight | null = null; // v0.121 generator+pump
   private lightningT = 0;
   private lightningLight: THREE.AmbientLight | null = null;
   /** v0.5 subtitles + breath-hold */
@@ -371,6 +372,15 @@ export class Engine {
       const ring = new THREE.Mesh(new THREE.TorusGeometry(0.32, 0.045, 8, 20), iron);
       ring.rotation.x = Math.PI / 2; ring.position.set(hxToWorld(68), 0.14, hzToWorld(88)); this.scene.add(ring);
       const glow = new THREE.PointLight(0xffd977, 0.7, 6); glow.position.set(hxToWorld(68), 0.8, hzToWorld(88)); this.scene.add(glow);
+    }
+    { // v0.121 flooded east wing + generator in deep east cellar (own geometry)
+      const water = new THREE.Mesh(new THREE.PlaneGeometry(20, 92), new THREE.MeshStandardMaterial({ color: 0x1a3a3a, roughness: 0.15, metalness: 0.1, transparent: true, opacity: 0.72 }));
+      water.rotation.x = -Math.PI / 2; water.position.set(hxToWorld(82), 0.16, hzToWorld(46)); this.scene.add(water); this.floodMesh = water;
+      const iron = new THREE.MeshStandardMaterial({ color: 0x3a3f35, roughness: 0.6, metalness: 0.6 });
+      const gen = new THREE.Mesh(new THREE.BoxGeometry(2.2, 1.3, 1.2), iron); gen.position.set(hxToWorld(88), 0.65, hzToWorld(88)); gen.castShadow = true; this.scene.add(gen);
+      const wheel = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.06, 8, 20), new THREE.MeshStandardMaterial({ color: 0x8a2a1a, roughness: 0.5, metalness: 0.5 }));
+      wheel.position.set(hxToWorld(88), 1.0, hzToWorld(87.2)); this.scene.add(wheel);
+      this.genLight = new THREE.PointLight(0xffc266, 0, 14); this.genLight.position.set(hxToWorld(88), 2.2, hzToWorld(88)); this.scene.add(this.genLight);
     }
     this.fixtureMult = new Float32Array(this.level.fixtures.length).fill(-1);
 
@@ -1604,6 +1614,7 @@ export class Engine {
     document.exitPointerLock();
   }
 
+  private genInReach() { return Math.hypot(hxToWorld(88) - this.player.pos.x, hzToWorld(88) - this.player.pos.z) < 2.4; } // v0.121
   private tryInteract() {
     // Hidden: E is always "get out".
     if (this.hiding.active) {
@@ -1611,6 +1622,12 @@ export class Engine {
       return;
     }
     const camDir = this.player.camera.getWorldDirection(this.vCamDir);
+    if (!this.genOn && this.genInReach()) { // v0.121 crank generator 3x, loud, drains flood + lights east wing
+      this.genCranks++; this.audio.click(); this.enemies.forEach((en) => en.hearNoise(this.player.pos.clone(), 26));
+      if (this.genCranks >= 3) { this.genOn = true; if (this.genLight) this.genLight.intensity = 2.2; this.toast("发电机响了——东翼积水退了，灯亮了"); }
+      else this.toast(`摇发电机 ${this.genCranks}/3——声音很大`);
+      this.pushHud(true); return;
+    }
     // v0.3 story note first (small target), then doors, then items/hiding.
     const esc = this.escapeInReach();
     if (esc) {
@@ -1908,7 +1925,9 @@ export class Engine {
         this.lockLossT = 0;
       }
 
+      { const gx0=this.player.pos.x-hxToWorld(0); this.player.speedMult = (!this.genOn && gx0 > 72) ? 0.55 : 1; } // v0.121 wading slows you
       this.player.update(dt, t);
+      if (this.genOn && this.floodMesh && this.floodMesh.position.y > -0.4) this.floodMesh.position.y -= dt * 0.08; // v0.121 pump drains
       { const gx=this.player.pos.x-hxToWorld(0), gz=this.player.pos.z-hzToWorld(0); for(const r of ROOMS) if(gx>=r.rect.x0&&gx<=r.rect.x1+1&&gz>=r.rect.z0&&gz<=r.rect.z1+1) this.visitedRooms.add(r.id); const last=this.trail[this.trail.length-1]; if(!last||Math.hypot(gx-last.x,gz-last.z)>2){this.trail.push({x:gx,z:gz}); if(this.trail.length>400)this.trail.shift();} } // v0.99/v0.105
       this.updateHidingExit(dt);
 
@@ -2063,7 +2082,8 @@ export class Engine {
       const hit = this.items.findInteractable(this.player.camera.position, camDir);
       const door = this.level.doorInReach(this.player.camera.position, camDir);
       const escP = this.escapeInReach();
-      if (escP) prompt = escP.ok ? escP.label : escP.need;
+      if (!this.genOn && this.genInReach()) prompt = `摇发电机 ${this.genCranks}/3`;
+      else if (escP) prompt = escP.ok ? escP.label : escP.need;
       else if (this.drawerInReach()) prompt = this.player.sneaking ? "安静搜抽屉（慢但无声）" : "搜抽屉（有声·潜行可安静搜）";
       else if (door && (!hit || hit.type !== "door")) prompt = door.locked ? "锁着的门" : door.open ? "关门" : "开门";
       else prompt = hit ? hit.label : null;
