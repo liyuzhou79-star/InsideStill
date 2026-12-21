@@ -1101,15 +1101,7 @@ export class Enemy {
         // ping-ponging; LRU order kept for other zones / cross-zone.
         if (!crossZone) {
           // v0.69 loop patrol for every zone in reference ring order
-          const loops: Record<string, string[]> = {
-            ground: ["foyer", "study", "living", "dining", "kitchen", "hallway"],
-            upper: ["upper-landing", "start-bedroom", "upper-bathroom", "upper-bedroom-a", "walkin-closet", "bookshelf-east", "bookshelf-room", "upper-bedroom-b"],
-            attic: ["attic-mannequin", "attic-nursery", "attic-special", "attic-hall", "attic-jail"],
-            basement: ["basement-hall", "basement-dirt", "basement-garage", "basement-tunnel", "basement-cellar", "basement-sauna"],
-            secret: ["secret-top", "secret-mid", "secret-closet", "secret-meat"],
-            sewer: ["sewer-entry", "sewer-pipe", "sewer-cupboard-a", "sewer-crank", "sewer-cupboard-b", "sewer-drain", "sewer-chest", "sewer-hall"],
-            backyard: ["backyard", "shed", "shed-tunnel"],
-          };
+          const loops: Record<string, string[]> = { ground: ["entry","c9","c10","exit-hall","c8","c7","c6","c5","c1","c2","c3","c4"] };
           const loop = loops[zone] ?? [];
           const inLoop = rooms.filter((r) => loop.includes(r.id))
             .sort((a, b) => loop.indexOf(a.id) - loop.indexOf(b.id));

@@ -9,18 +9,20 @@ import { ITEM_PRESETS, hxToWorld, hzToWorld } from "./house";
 /** v0.2 door locks: three locks, three tools (own design). */
 export const DOOR_LOCKS = [
   { id: "padlock", name: "挂锁", tool: "brass-key", toolName: "黄铜钥匙" },
-  { id: "chain", name: "铁链", tool: "bolt-cutters", toolName: "断线钳" },
-  { id: "bolt", name: "门闩", tool: "crowbar", toolName: "撬棍" },
+  { id: "chain", name: "铁锁", tool: "bolt-cutters", toolName: "铁钥匙" },
+  { id: "bolt", name: "铜锁", tool: "crowbar", toolName: "铜钥匙" },
   { id: "electric", name: "电锁", tool: "screwdriver", toolName: "螺丝刀" },
 ] as const;
 export const TOOL_NAMES: Record<string, string> = {
   "brass-key": "黄铜钥匙",
-  "bolt-cutters": "断线钳",
-  crowbar: "撬棍",
+  "bolt-cutters": "铁钥匙",
+  crowbar: "铜钥匙",
   screwdriver: "螺丝刀",
   gasoline: "汽油桶",
   "spark-plug": "火花塞",
   "car-key": "车钥匙",
+  book: "旧书",
+  map: "地窖地图",
 };
 
 export type Interactable =
@@ -95,8 +97,8 @@ export class Items {
       ...extraWeapons.map((s) => ({ id: s.id, kind: "weapon" as const, item: s.item, pos: s.pos })),
       // v0.3 flashlight batteries (fixed spots, own placement)
       ...[
-        { x: 20, y: 1.0, z: 13.4 }, { x: 44, y: 0.65, z: 5.5 },
-        { x: 6.5, y: 0.5, z: 30.5 }, { x: 54, y: 0.95, z: 15 },
+        { x: 17, y: 1.0, z: 20 }, { x: 47, y: 0.9, z: 5 },
+        { x: 7, y: 0.9, z: 21 }, { x: 57, y: 0.9, z: 30 },
       ].map((pos, n) => ({
         id: `battery-${n}`, kind: "battery" as const, item: "battery",
         pos: new THREE.Vector3(hxToWorld(pos.x), pos.y, hzToWorld(pos.z)),

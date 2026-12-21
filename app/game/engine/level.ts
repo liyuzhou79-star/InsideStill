@@ -37,16 +37,7 @@ export const WALL_HALF = 0.12; // partition walls are 24cm thick
  * stair ramp descending south (hz 34..40.5). Everywhere else 0.
  * Actors carry an elevated state so walking UNDER the platform stays 0. */
 export const MEZZ_H = 2.62;
-export function groundHeightHouse(hx: number, hz: number): number {
-  // v0.62 L-shaped landing: east platform + north platform segments
-  // overlooking the foyer (gap hx22..25 over the hallway doorway so
-  // ground pathing through the door stays unblocked).
-  if (hz >= 22 && hz < 24.6 && ((hx >= 20 && hx < 22) || (hx >= 25 && hx < 34))) return MEZZ_H;
-  if (hx < 31.3 || hx >= 34) return 0;
-  if (hz >= 24 && hz < 34) return MEZZ_H;
-  if (hz >= 34 && hz < 40.5) return MEZZ_H * (40.5 - hz) / 6.5;
-  return 0;
-}
+export function groundHeightHouse(_hx: number, _hz: number): number { return 0; } // v0.74 single floor
 export function groundHeightWorld(wx: number, wz: number): number {
   return groundHeightHouse(wx - HOUSE_OX + GRID / 2, wz - HOUSE_OZ + GRID / 2);
 }
@@ -601,8 +592,9 @@ export class Level {
     // Floor: one quad per room, grouped by that room's floor material.
     const floorBuilders = new Map<string, GeoBuilder>();
     for (const room of ROOMS) {
-      let b = floorBuilders.get(room.floor);
-      if (!b) { b = new GeoBuilder(); floorBuilders.set(room.floor, b); }
+      const fk = `${room.zone ?? "ground"}|${room.floor}`;
+      let b = floorBuilders.get(fk);
+      if (!b) { b = new GeoBuilder(); floorBuilders.set(fk, b); }
       const { x0, z0, x1, z1 } = room.rect;
       const wx0 = hxToWorld(x0), wx1 = hxToWorld(x1 + 1);
       const wz0 = hzToWorld(z0), wz1 = hzToWorld(z1 + 1);
@@ -612,36 +604,46 @@ export class Level {
         [[wx0 / 2, wz0 / 2], [wx0 / 2, wz1 / 2], [wx1 / 2, wz1 / 2], [wx1 / 2, wz0 / 2]],
       );
     }
-    for (const [id, b] of floorBuilders) {
+    for (const [key, b] of floorBuilders) {
+      const [zone, id] = key.split("|");
       const mesh = new THREE.Mesh(b.build(), floorMats[id]);
+      mesh.userData.zone = zone; mesh.frustumCulled = false;
       mesh.receiveShadow = true;
       this.group.add(mesh);
     }
 
     // Ceiling: one plaster quad per room (v0.4 floors are separate zones).
-    const ceils = new GeoBuilder();
+    const ceilBuilders = new Map<string, GeoBuilder>();
     for (const room of ROOMS) {
+      const zk = room.zone ?? "ground";
+      let ceils = ceilBuilders.get(zk);
+      if (!ceils) { ceils = new GeoBuilder(); ceilBuilders.set(zk, ceils); }
       if (room.id === "backyard") continue; // v0.12 open sky over the yard
       const cx0 = hxToWorld(room.rect.x0), cx1 = hxToWorld(room.rect.x1 + 1);
       const cz0 = hzToWorld(room.rect.z0), cz1 = hzToWorld(room.rect.z1 + 1);
-      const ceilH = room.id === "foyer" ? WALL_H * 2 : WALL_H; // v0.6 two-story foyer
+      const ceilH = WALL_H;
       ceils.quad(
         [cx0, ceilH, cz0], [cx1, ceilH, cz0], [cx1, ceilH, cz1], [cx0, ceilH, cz1],
         [0, -1, 0],
         [[cx0 / 2.4, cz0 / 2.4], [cx1 / 2.4, cz0 / 2.4], [cx1 / 2.4, cz1 / 2.4], [cx0 / 2.4, cz1 / 2.4]],
       );
     }
-    const ceilMesh = new THREE.Mesh(ceils.build(), ceilMat);
-    ceilMesh.receiveShadow = true;
-    this.group.add(ceilMesh);
+    for (const [zone, b] of ceilBuilders) {
+      const ceilMesh = new THREE.Mesh(b.build(), ceilMat);
+      ceilMesh.userData.zone = zone; ceilMesh.frustumCulled = false;
+      ceilMesh.receiveShadow = true;
+      this.group.add(ceilMesh);
+    }
 
     // Walls from wall edges, grouped into one builder per wallpaper/material
     // id (the edge owner's material). Wallpaper texture spans 4m horizontally.
     const wallBuilders = new Map<string, GeoBuilder>();
     const wallBuilder = (roomIdx: number): GeoBuilder => {
       const id = roomIdx >= 0 ? ROOMS[roomIdx].wall : "plaster";
-      let b = wallBuilders.get(id);
-      if (!b) { b = new GeoBuilder(); wallBuilders.set(id, b); }
+      const zone = roomIdx >= 0 ? (ROOMS[roomIdx].zone ?? "ground") : "ground";
+      const key = `${zone}|${id}`;
+      let b = wallBuilders.get(key);
+      if (!b) { b = new GeoBuilder(); wallBuilders.set(key, b); }
       return b;
     };
     const T = WALL_HALF;
@@ -721,8 +723,10 @@ export class Level {
       }
     }
 
-    for (const [id, b] of wallBuilders) {
+    for (const [key, b] of wallBuilders) {
+      const [zone, id] = key.split("|");
       const mesh = new THREE.Mesh(b.build(), wallMat(id));
+      mesh.userData.zone = zone; mesh.frustumCulled = false;
       mesh.castShadow = true;
       mesh.receiveShadow = true;
       this.group.add(mesh);
@@ -734,6 +738,15 @@ export class Level {
     this.buildExit();
 
     scene.add(this.group);
+  }
+
+  /** v0.74 clean map: only current floor cluster renders (no stacked zones) */
+  setVisibleZone(zone: string) {
+    const show = new Set(zone === "ground" || zone === "backyard" ? ["ground", "backyard"] : [zone]);
+    for (const child of this.group.children) {
+      const z = child.userData.zone as string | undefined;
+      if (z) child.visible = show.has(z);
+    }
   }
 
   private buildFixtures() {
@@ -795,6 +808,7 @@ export class Level {
       mesh.rotation.y = rot;
       mesh.castShadow = true;
       mesh.receiveShadow = true;
+      mesh.userData.zone = ROOMS.find((r) => r.id === def.room)?.zone ?? "ground";
       mesh.matrixAutoUpdate = false;
       mesh.updateMatrix();
       this.group.add(mesh);
@@ -852,6 +866,7 @@ export class Level {
     light.position.set(0, 1.35, 0.45);
     doorGroup.add(light);
 
+    doorGroup.userData.zone = "ground";
     this.exit.door = door;
     this.exit.sign = sign;
     this.exit.light = light;
@@ -888,6 +903,7 @@ export class Level {
       pivot.add(panel, knob);
       const openAngle = baseAngle + 1.85;
       pivot.rotation.y = openAngle; // start open
+      pivot.userData.zone = ROOMS.find((r) => r.id === d.between[0])?.zone ?? "ground";
       this.group.add(pivot);
       this.doors.push({
         index, kind: d.kind,

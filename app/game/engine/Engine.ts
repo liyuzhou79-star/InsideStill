@@ -11,7 +11,7 @@ import { Weapons, WEAPONS, WEAPON_SLOTS, AMMO_PER_BOX, WeaponId } from "./weapon
 import { Hiding, HIDE_EXIT_TIME } from "./hiding";
 import { FURNITURE_SLUGS, loadFurnitureModels } from "./furniture";
 import { randRange } from "./rng";
-import { DOORWAYS, hxToWorld, hzToWorld, PORTALS, ZONE_NAMES } from "./house";
+import { DOORWAYS, hxToWorld, hzToWorld, PORTALS, ROOMS, ZONE_NAMES } from "./house";
 
 export type GameState = "idle" | "playing" | "paused" | "dying" | "dead" | "won";
 
@@ -167,6 +167,7 @@ export class Engine {
   private spawning = false;
   /** v0.2: all door locks removed */
   exitUnlocked = false;
+  books = 0; hasMap = false; private mapEl: HTMLDivElement | null = null;
   /** v0.2 five-day system */
   private day = 1;
   /** seconds until she (re)activates after wake-up */
@@ -424,14 +425,14 @@ export class Engine {
     loadFurnitureModels(this.level);
     this.buildTrapsCreaksNotes();
     this.buildPortalsDrawers();
-    this.buildHouseDressing();
-    this.buildYard();
-    this.buildItems06();
-    this.buildSewer();
-    this.buildMechanisms15();
-    this.buildStaging16();
-    this.build17();
-    this.build18();
+    // v0.74 old map deleted: buildHouseDressing disabled
+    // v0.74 old map deleted: buildYard disabled
+    // v0.74 old map deleted: buildItems06 disabled
+    // v0.74 old map deleted: buildSewer disabled
+    // v0.74 old map deleted: buildMechanisms15 disabled
+    // v0.74 old map deleted: buildStaging16 disabled
+    // v0.74 old map deleted: build17 disabled
+    // v0.74 old map deleted: build18 disabled
 
     this.weapons = new Weapons(this.level, this.player);
     this.weapons.addTo(this.scene);
@@ -578,6 +579,7 @@ export class Engine {
     this.shadowCullT -= dt;
     if (this.shadowCullT > 0) return;
     this.shadowCullT = 0.5;
+    this.level.setVisibleZone(this.level.zoneOfWorld(this.player.pos.x, this.player.pos.z)); // v0.74 only current floor renders
     // v0.63 full-scene traverse only every ~4s (new casters are rare after
     // build); the distance check itself runs on the cached set.
     this.shadowScanN++;
@@ -588,6 +590,18 @@ export class Engine {
       });
     }
     for (const m of this.shadowCasters) {
+      // v0.74 URGENT fix: merged wall/floor meshes and InstancedMeshes sit at
+      // origin with instances/geometry spread over all zones. Distance from
+      // origin is meaningless — far-hiding them deleted every wall when the
+      // player was in upper/attic zones (layers visible stacked). Exempt
+      // large-bounds and instanced meshes, and restore any already hidden.
+      const geo = m.geometry as THREE.BufferGeometry;
+      if (!geo.boundingSphere) geo.computeBoundingSphere();
+      if ((m as THREE.InstancedMesh).isInstancedMesh || (geo.boundingSphere?.radius ?? 0) > 8) {
+        if (m.userData.laowuFarHidden) { m.visible = true; m.userData.laowuFarHidden = false; }
+        if (m.userData.laowuShadowCulled) { m.castShadow = true; m.userData.laowuShadowCulled = false; }
+        continue;
+      }
       m.getWorldPosition(this.vA);
       const d = Math.hypot(this.vA.x - this.player.pos.x, this.vA.z - this.player.pos.z);
       if (d > 14 && m.castShadow) { m.castShadow = false; m.userData.laowuShadowCulled = true; } // v0.69 tighter shadow cull
@@ -789,6 +803,7 @@ export class Engine {
       }
       if (e.code === "KeyE") this.tryInteract();
       if (e.code === "KeyX") this.dropHeldTool();
+      if (e.code === "KeyM") this.toggleMap();
       if (e.code === "KeyF") this.audio.click();
       if (e.code === "Digit1" || e.code === "Digit2" || e.code === "Digit3" || e.code === "Digit4" || e.code === "Digit5") {
         if (this.weapons.selectSlot(Number(e.code.slice(-1)) - 1)) this.pushHud(true);
@@ -1128,11 +1143,7 @@ export class Engine {
     }
 
     // Creaky floorboards (visual: darker plank patch).
-    const creakSpots: [number, number][] = [
-      [20, 4], [20, 13], [6, 32], [32, 9], [26, 20], [36, 37], [10, 27], [36, 25], [85.5, 5.5], [97, 13.5], [127, 5], [143, 5], [88, 43], [75, 55], [131, 40], // v0.71 attic/basement/secret creaks
-      [97, 3], [103, 18], [95, 17], [137, 56], [24, 57], [136, 69], [125, 85], // v0.72 bedroom1 diagonal/meat/shed/sewer creaks
-      [14, 12], [34, 20], [20, 6], [143, 8], [138, 17], // v0.74 map clusters: dining/living seam, foyer->study band, kitchen south, nursery band, special diagonal
-    ];
+    const creakSpots: [number, number][] = [[17,20],[37,20],[57,20],[26,13],[46,29],[26,33],[57,40],[7,41]];
     const plankMat = new THREE.MeshStandardMaterial({ color: 0x4a3826, roughness: 0.95 });
     // v0.74 FPS: all creak patches in one instanced draw
     const patches = new THREE.InstancedMesh(new THREE.BoxGeometry(1.1, 0.02, 1.1), plankMat, creakSpots.length);
@@ -1490,18 +1501,7 @@ export class Engine {
     }
     // v0.8 searchable drawers: 2-4 per main room, all wall-hugging
     // (axis-aligned, centre walkway clear), loot cycles battery/ammo/note.
-    const drawerDefs: [number, number][] = [
-      [74, 0.55], [78, 0.55], [84, 0.55], [88, 0.55], [92, 0.55], [98, 10.45],
-      [102, 0.55], [105, 14.45], [86, 16.55], [93, 26.45], [109, 0.55], [97, 26.45],
-      [122, 0.55], [134, 10.45], [138, 0.55], [150, 10.45], [122, 12.55],
-      [136, 12.55], [142, 22.45], [72, 36.55], [80, 46.45], [84, 36.55],
-      [94, 50.45], [98, 36.55], [98, 48.55], [108, 62.45], [122, 36.55],
-      [142, 44.45], [122, 46.55], [130, 58.45], [134, 46.55], [134, 58.45],
-      [15, 8.55], [25, 17.45], [29, 0.55], [36, 10.45], [1, 23], [12, 42.45],
-      [21, 42.45], [32, 23], [36, 31], [38, 42.45], [21, 52.55], [28, 62.45],
-      [1, 70.45], [18, 53], [20, 0.55], [32, 17.45],
-      [122, 64.55], [142, 64.55], [150, 64.55], [122, 90.45], [150, 90.45], [146, 74.55],
-    ];
+    const drawerDefs: [number, number][] = [[2,0.55],[22,0.55],[42,0.55],[62,0.55],[2,16.55],[22,16.55],[42,16.55],[62,16.55],[18,36.55],[38,36.55]];
     const wood = new THREE.MeshStandardMaterial({ color: 0x6f5232, roughness: 0.85 });
     const lootCycle = ["battery", "ammo", "note", "ammo"];
     // v0.65: drawers instanced (54 meshes -> 1 draw); searched state
@@ -1522,7 +1522,7 @@ export class Engine {
       new THREE.BoxGeometry(1.3, 0.03, 1.3),
       new THREE.MeshStandardMaterial({ color: 0x0a0806, roughness: 1 }),
     );
-    hole.position.set(hxToWorld(126.5), 0.02, hzToWorld(17.5));
+    hole.position.set(hxToWorld(47), 0.02, hzToWorld(21));
     this.scene.add(hole);
   }
 
@@ -2972,9 +2972,13 @@ export class Engine {
       if (p.kind === "battery") {
         this.player.battery = 1;
         this.toast("电池换上——手电回满");
+      } else if (p.kind === "tool" && p.item === "book") {
+        this.books++; this.toast(`旧书 ${this.books}/8`);
+      } else if (p.kind === "tool" && p.item === "map") {
+        this.hasMap = true; this.toast("拿到地窖地图——按 M 打开"); this.toggleMap(true);
       } else if (p.kind === "tool") {
         this.holdTool(p.item);
-        this.toast((Engine.CAR_PARTS as readonly string[]).includes(p.item) ? `拿到${TOOL_NAMES[p.item]}——带去地下车库装到旧车上` : `拿到${TOOL_NAMES[p.item]}——去大门开锁`);
+        this.toast((Engine.CAR_PARTS as readonly string[]).includes(p.item) ? `拿到${TOOL_NAMES[p.item]}——带去地下车库装到旧车上` : `拿到${TOOL_NAMES[p.item]}——去出口开锁`);
       } else if (p.kind === "weapon") {
         const id = p.item as WeaponId;
         this.weapons.give(id);
@@ -2986,6 +2990,7 @@ export class Engine {
       }
       this.pushHud(true);
     } else if (hit.type === "door") {
+      if (this.books < 8) { this.toast(`出口封着——旧书 ${this.books}/8`); return; }
       if (!this.items.exitUnlocked) {
         const before = this.items.locksLeft.length;
         const msg = this.items.tryUnlock(this.tools);
@@ -3654,6 +3659,28 @@ export class Engine {
 
   /* ------------------------------- HUD ------------------------------- */
 
+  /** v0.74 in-game plane map item: own layout drawn from ROOMS rects */
+  private toggleMap(forceOpen = false) {
+    if (!this.hasMap && !forceOpen) { this.toast("还没有地图"); return; }
+    if (this.mapEl && !forceOpen) { this.mapEl.remove(); this.mapEl = null; return; }
+    if (this.mapEl) this.mapEl.remove();
+    const el = document.createElement("div");
+    el.style.cssText = "position:fixed;inset:4% 6%;z-index:60;background:rgba(18,14,8,.96);border:2px solid #8a6f3a;border-radius:12px;padding:10px;color:#e8d9b0;font:14px sans-serif";
+    el.innerHTML = "<b>地窖平面图</b>（点任意处关闭）<br>";
+    const cv = document.createElement("canvas"); cv.width = 720; cv.height = 500; cv.style.cssText = "width:100%;height:calc(100% - 24px)";
+    const g = cv.getContext("2d")!;
+    for (const r of ROOMS) {
+      g.fillStyle = r.id === "exit-hall" ? "#5a3a1a" : r.id === "entry" ? "#2a4a2a" : "#3a3428";
+      g.fillRect(r.rect.x0 * 10, r.rect.z0 * 10, (r.rect.x1 - r.rect.x0 + 1) * 10, (r.rect.z1 - r.rect.z0 + 1) * 10);
+      g.strokeStyle = "#c9b078"; g.strokeRect(r.rect.x0 * 10, r.rect.z0 * 10, (r.rect.x1 - r.rect.x0 + 1) * 10, (r.rect.z1 - r.rect.z0 + 1) * 10);
+      g.fillStyle = "#e8d9b0"; g.font = "11px sans-serif"; g.fillText(r.name, r.rect.x0 * 10 + 3, r.rect.z0 * 10 + 14);
+    }
+    const px = (this.player.pos.x - hxToWorld(0)) * 10, pz = (this.player.pos.z - hzToWorld(0)) * 10;
+    g.fillStyle = "#ff4444"; g.beginPath(); g.arc(px, pz, 6, 0, 7); g.fill();
+    el.appendChild(cv);
+    el.onclick = () => { el.remove(); this.mapEl = null; };
+    document.body.appendChild(el); this.mapEl = el;
+  }
   private pushHud(force = false) {
     void force;
     const active: string[] = [];
@@ -3666,13 +3693,7 @@ export class Engine {
     // The objective line walks the player through the run: arm yourself,
     // survive the chain, then run for the door. GameShell re-banners it
     // whenever the phase (text before the dash) changes.
-    const objective = this.exitUnlocked
-      ? "门开了，快跑"
-      : this.items.locksLeft.length < 3
-        ? `还剩 ${this.items.locksLeft.length} 道锁`
-        : this.tools.size > 0
-          ? "去大门开锁"
-          : this.mode.id === "practice" ? "练习路线——她不在家" : "找开锁工具——她在家";
+    const objective = this.exitUnlocked ? "门开了，快跑" : `旧书 ${this.books}/8 · 出口锁 ${3-this.items.locksLeft.length}/3`;
     const heldTools = [...this.tools].map((t) => TOOL_NAMES[t]).join("、");
     this.callbacks.onHud({
       kills: this.kills,
