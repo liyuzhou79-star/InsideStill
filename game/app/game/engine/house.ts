@@ -133,8 +133,14 @@ export const ROOMS: RoomDef[] = [
   { id: "c17", name: "金库西厅", rect: { x0: 0, z0: 80, x1: 31, z1: 91 }, floor: "concrete", wall: "plaster", lamps: [{ x: 15, z: 85, state: "flicker" }] },
   { id: "c18", name: "金库东厅", rect: { x0: 40, z0: 80, x1: 71, z1: 91 }, floor: "concrete", wall: "plaster", lamps: [{ x: 55, z: 85, state: "flicker" }] },
   { id: "v-vault", name: "金库纵廊", rect: { x0: 32, z0: 80, x1: 39, z1: 91 }, floor: "concrete", wall: "concrete", lamps: [{ x: 35, z: 85, state: "flicker" }] },
+  // v0.120 east wing: flooded archives wing, own layout
+  { id: "v-east2", name: "东翼纵廊", rect: { x0: 72, z0: 0, x1: 75, z1: 91 }, floor: "concrete", wall: "concrete", lamps: [{ x: 73, z: 20, state: "flicker" }, { x: 73, z: 60, state: "off" }] },
+  { id: "c19", name: "东翼档案室", rect: { x0: 76, z0: 0, x1: 91, z1: 15 }, floor: "concrete", wall: "plaster", lamps: [{ x: 83, z: 7, state: "flicker" }] },
+  { id: "c20", name: "东翼酒窖", rect: { x0: 76, z0: 20, x1: 91, z1: 35 }, floor: "concrete", wall: "plaster", lamps: [{ x: 83, z: 27, state: "flicker" }] },
+  { id: "c21", name: "东翼锁藏室", rect: { x0: 76, z0: 40, x1: 91, z1: 55 }, floor: "concrete", wall: "plaster", lamps: [{ x: 83, z: 47, state: "off" }] },
+  { id: "c22", name: "东翼深窖", rect: { x0: 76, z0: 60, x1: 91, z1: 91 }, floor: "concrete", wall: "plaster", lamps: [{ x: 83, z: 75, state: "flicker" }] },
 ];
-export const LOCKED_ROOMS = ["c3", "c7", "c10", "c13", "c16", "c18"];
+export const LOCKED_ROOMS = ["c3", "c7", "c10", "c13", "c16", "c18", "c21"];
 export const DOORWAYS: DoorwayDef[] = [
   { kind: "H", x: 6, z: 12, between: ["c1", "hn1"] },
   { kind: "V", x: 16, z: 5, between: ["c1", "v-west"] },
@@ -205,6 +211,15 @@ export const DOORWAYS: DoorwayDef[] = [
   { kind: "H", x: 55, z: 80, between: ["hs5", "c18"] },
   { kind: "V", x: 32, z: 85, between: ["c17", "v-vault"] },
   { kind: "V", x: 40, z: 85, between: ["v-vault", "c18"] },
+  { kind: "V", x: 72, z: 5, between: ["c4", "v-east2"] },
+  { kind: "V", x: 72, z: 21, between: ["c8", "v-east2"] },
+  { kind: "V", x: 72, z: 41, between: ["exit-hall", "v-east2"] },
+  { kind: "V", x: 72, z: 57, between: ["c14", "v-east2"] },
+  { kind: "V", x: 72, z: 85, between: ["c18", "v-east2"] },
+  { kind: "V", x: 76, z: 7, between: ["v-east2", "c19"] },
+  { kind: "V", x: 76, z: 27, between: ["v-east2", "c20"] },
+  { kind: "V", x: 76, z: 47, between: ["v-east2", "c21"] },
+  { kind: "V", x: 76, z: 75, between: ["v-east2", "c22"] },
 ];
 export const FRONT_DOOR = { cell: { x: 65, z: 47 }, facing: { x: 0, z: 1 } };
 export const PLAYER_SPAWN = { x: 2.2, z: 40.5 }; // v0.83 entrance: face east door, map table in view
@@ -270,6 +285,18 @@ export const FURNITURE: FurnitureDef[] = [
   { id: "shelf-c18", name: "Bookshelf", room: "c18", x: 40.3, z: 82, w: 0.6, d: 3.6, h: 2.1, blocking: true },
   { id: "barrel-c18", name: "Barrel", room: "c18", x: 69.8, z: 89.8, w: 0.9, d: 0.9, h: 1.1, blocking: true },
   { id: "table-c18", name: "Table", room: "c18", x: 55, z: 80.4, w: 2.2, d: 0.8, h: 0.8, blocking: true },
+  { id: "shelf-c19", name: "Bookshelf", room: "c19", x: 76.3, z: 1, w: 0.6, d: 3.6, h: 2.1, blocking: true },
+  { id: "barrel-c19", name: "Barrel", room: "c19", x: 89.8, z: 13.8, w: 0.9, d: 0.9, h: 1.1, blocking: true },
+  { id: "table-c19", name: "Table", room: "c19", x: 83, z: 0.4, w: 2.2, d: 0.8, h: 0.8, blocking: true },
+  { id: "shelf-c20", name: "Bookshelf", room: "c20", x: 76.3, z: 21, w: 0.6, d: 3.6, h: 2.1, blocking: true },
+  { id: "barrel-c20", name: "Barrel", room: "c20", x: 89.8, z: 33.8, w: 0.9, d: 0.9, h: 1.1, blocking: true },
+  { id: "table-c20", name: "Table", room: "c20", x: 83, z: 20.4, w: 2.2, d: 0.8, h: 0.8, blocking: true },
+  { id: "shelf-c21", name: "Bookshelf", room: "c21", x: 76.3, z: 41, w: 0.6, d: 3.6, h: 2.1, blocking: true },
+  { id: "barrel-c21", name: "Barrel", room: "c21", x: 89.8, z: 53.8, w: 0.9, d: 0.9, h: 1.1, blocking: true },
+  { id: "table-c21", name: "Table", room: "c21", x: 83, z: 40.4, w: 2.2, d: 0.8, h: 0.8, blocking: true },
+  { id: "shelf-c22", name: "Bookshelf", room: "c22", x: 76.3, z: 61, w: 0.6, d: 3.6, h: 2.1, blocking: true },
+  { id: "barrel-c22", name: "Barrel", room: "c22", x: 89.8, z: 89.8, w: 0.9, d: 0.9, h: 1.1, blocking: true },
+  { id: "table-c22", name: "Table", room: "c22", x: 83, z: 60.4, w: 2.2, d: 0.8, h: 0.8, blocking: true },
 ];
 export const ITEM_SPAWNS: ItemSpawnDef[] = [
   { id: "spawn-axe", type: "weapon", item: "axe", room: "c5", pos: { x: 7, y: 0.9, z: 21 } },
@@ -284,6 +311,7 @@ export const HIDING_SPOTS: HidingSpotDef[] = [
   { id: "hide-c10", kind: "wardrobe", room: "c10", pos: { x: 36.9, y: 0, z: 40 }, yaw: Math.PI / 2 },
   { id: "hide-c12", kind: "wardrobe", room: "c12", pos: { x: 20.9, y: 0, z: 55 }, yaw: Math.PI / 2 },
   { id: "hide-c15", kind: "wardrobe", room: "c15", pos: { x: 0.9, y: 0, z: 71 }, yaw: Math.PI / 2 },
+  { id: "hide-c20", kind: "wardrobe", room: "c20", pos: { x: 76.9, y: 0, z: 27 }, yaw: Math.PI / 2 },
   { id: "hide-c17", kind: "wardrobe", room: "c17", pos: { x: 0.9, y: 0, z: 88 }, yaw: Math.PI / 2 },
 ];
 export interface PortalDef { id: string; label: string; a: { x: number; z: number }; b: { x: number; z: number }; oneWay?: boolean; enemyUsable?: boolean; lockedTool?: string }

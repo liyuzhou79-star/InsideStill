@@ -2372,7 +2372,7 @@ export class Engine {
     const el = document.createElement("div");
     el.style.cssText = "position:fixed;inset:4% 6%;z-index:60;background:rgba(18,14,8,.96);border:2px solid #8a6f3a;border-radius:12px;padding:10px;color:#e8d9b0;font:14px sans-serif";
     el.innerHTML = "<b>地窖平面图</b>（点任意处关闭）<br>";
-    const cv = document.createElement("canvas"); cv.width = 720; cv.height = 780; const MS=8.3; // v0.117 fit vault wing cv.style.cssText = "width:100%;height:calc(100% - 24px)";
+    const cv = document.createElement("canvas"); cv.width = 720; cv.height = 780; const MS=7.6; // v0.120 fit east wing cv.style.cssText = "width:100%;height:calc(100% - 24px)";
     const g = cv.getContext("2d")!;
     for (const r of ROOMS) {
       g.fillStyle = !this.visitedRooms.has(r.id) ? "#171410" : r.id === "exit-hall" ? "#5a3a1a" : r.id === "entry" ? "#2a4a2a" : LOCKED_ROOMS.includes(r.id) ? "#5a1f1f" : "#4a4232"; // v0.99 visited brighter
