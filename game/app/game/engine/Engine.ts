@@ -1396,7 +1396,7 @@ export class Engine {
     }
     // v0.8 searchable drawers: 2-4 per main room, all wall-hugging
     // (axis-aligned, centre walkway clear), loot cycles battery/ammo/note.
-    const drawerDefs: [number, number][] = [[2,0.55],[22,0.55],[42,0.55],[62,0.55],[2,16.55],[22,16.55],[42,16.55],[62,16.55],[18,36.55],[38,36.55]];
+    const drawerDefs: [number, number][] = ROOMS.filter((r) => /^c\d+$/.test(r.id)).flatMap((r) => [[r.rect.x0 + 2, r.rect.z0 + 0.55], [r.rect.x1 - 2, r.rect.z0 + 0.55]] as [number, number][]); // v0.115 drawers in every cellar room incl south wing
     const wood = new THREE.MeshStandardMaterial({ color: 0x6f5232, roughness: 0.85 });
     const lootCycle = ["battery", "ammo", "note", "ammo"];
     // v0.65: drawers instanced (54 meshes -> 1 draw); searched state

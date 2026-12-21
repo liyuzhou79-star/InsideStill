@@ -259,6 +259,8 @@ export const ITEM_SPAWNS: ItemSpawnDef[] = [
   { id: "spawn-axe", type: "weapon", item: "axe", room: "c5", pos: { x: 7, y: 0.9, z: 21 } },
   { id: "spawn-handgun", type: "weapon", item: "handgun", room: "c7", pos: { x: 47, y: 0.9, z: 21 } },
   { id: "spawn-ammo", type: "ammo", item: "ammo-9mm", room: "c10", pos: { x: 45, y: 0.9, z: 41 } },
+  { id: "spawn-crossbow", type: "weapon", item: "crossbow", room: "c15", pos: { x: 15, y: 0.9, z: 71 } },
+  { id: "spawn-shotgun", type: "weapon", item: "shotgun", room: "c14", pos: { x: 65, y: 0.9, z: 57 } },
 ];
 export const HIDING_SPOTS: HidingSpotDef[] = [
   { id: "hide-c2", kind: "wardrobe", room: "c2", pos: { x: 20.9, y: 0, z: 3 }, yaw: Math.PI / 2 },
