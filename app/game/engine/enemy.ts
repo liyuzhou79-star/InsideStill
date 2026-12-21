@@ -1082,6 +1082,15 @@ export class Enemy {
         }
         // v0.61 patrol coverage: least-recently-visited rooms first
         rooms = [...rooms].sort((a, b) => (this.visitedRooms.get(a.id) ?? 0) - (this.visitedRooms.get(b.id) ?? 0));
+        // v0.68 ground loop patrol: foyer->kitchen->dining->living->study in
+        // sequence (reference ground ring), so she walks the loop instead of
+        // ping-ponging; LRU order kept for other zones / cross-zone.
+        if (zone === "ground" && !crossZone) {
+          const loop = ["foyer", "kitchen", "dining", "living", "study", "hallway"];
+          const inLoop = rooms.filter((r) => loop.includes(r.id))
+            .sort((a, b) => loop.indexOf(a.id) - loop.indexOf(b.id));
+          if (inLoop.length > 0) rooms = inLoop;
+        }
         let picked: { x: number; z: number } | null = null;
         for (let i = 0; i < rooms.length; i++) {
           const r = rooms[(this.patrolIdx + i) % rooms.length];

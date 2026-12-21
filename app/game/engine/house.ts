@@ -128,7 +128,7 @@ export const ROOMS: RoomDef[] = [
   { id: "dining", name: "餐厅", rect: { x0: 14, z0: 8, x1: 26, z1: 18 }, floor: "wood", wall: "wp-sage", lamps: [{ x: 20, z: 13, state: "on" }] },
   { id: "study", name: "书房", rect: { x0: 27, z0: 0, x1: 38, z1: 18 }, floor: "wood", wall: "wp-cream", lamps: [{ x: 32.5, z: 5, state: "on" }] },
   { id: "hallway", name: "门厅走廊", rect: { x0: 14, z0: 19, x1: 39, z1: 21 }, floor: "wood", wall: "wp-cream", lamps: [{ x: 20, z: 20, state: "on" }, { x: 52, z: 20, state: "on" }] },
-  { id: "living", name: "客厅", rect: { x0: 0, z0: 19, x1: 13, z1: 43 }, floor: "wood", wall: "wp-blue", lamps: [{ x: 6.5, z: 32, state: "on" }] },
+  { id: "living", name: "客厅", rect: { x0: 0, z0: 8, x1: 13, z1: 43 }, floor: "wood", wall: "wp-blue", lamps: [{ x: 6.5, z: 32, state: "on" }] },
   { id: "foyer", name: "门厅", rect: { x0: 20, z0: 22, x1: 33, z1: 43 }, floor: "wood", wall: "wp-cream", lamps: [{ x: 26.5, z: 33, state: "on" }] },
   { id: "cloakroom", name: "楼梯下储物间", rect: { x0: 34, z0: 22, x1: 39, z1: 29 }, floor: "wood", wall: "wp-cream", lamps: [{ x: 36.5, z: 25, state: "off" }] },
   { id: "foyer-south", name: "门厅", rect: { x0: 34, z0: 30, x1: 39, z1: 43 }, floor: "wood", wall: "wp-cream", lamps: [{ x: 36.5, z: 37, state: "on" }] },
@@ -136,8 +136,8 @@ export const ROOMS: RoomDef[] = [
   { id: "start-bedroom", name: "起始卧室", zone: "upper", rect: { x0: 70, z0: 0, x1: 81, z1: 11 }, floor: "wood", wall: "wp-rose", lamps: [{ x: 75, z: 5, state: "on" }] },
   { id: "upper-bathroom", name: "浴室", zone: "upper", rect: { x0: 82, z0: 0, x1: 89, z1: 11 }, floor: "tile", wall: "tile", lamps: [{ x: 85, z: 5, state: "flicker" }] },
   { id: "upper-bedroom-a", name: "卧室1", zone: "upper", rect: { x0: 90, z0: 0, x1: 99, z1: 11 }, floor: "wood", wall: "wp-cream", lamps: [{ x: 94, z: 5, state: "off" }] },
-  { id: "walkin-closet", name: "步入式衣柜", zone: "upper", rect: { x0: 100, z0: 0, x1: 109, z1: 7 }, floor: "wood", wall: "wp-cream", lamps: [{ x: 104, z: 3, state: "off" }] },
-  { id: "bookshelf-room", name: "书架房", zone: "upper", rect: { x0: 100, z0: 8, x1: 109, z1: 20 }, floor: "wood", wall: "wp-cream", lamps: [{ x: 104, z: 11, state: "flicker" }] },
+  { id: "walkin-closet", name: "短走廊北段", zone: "upper", rect: { x0: 100, z0: 0, x1: 106, z1: 7 }, floor: "wood", wall: "wp-cream", lamps: [{ x: 104, z: 3, state: "off" }] },
+  { id: "bookshelf-room", name: "短走廊转弯段", zone: "upper", rect: { x0: 100, z0: 8, x1: 106, z1: 20 }, floor: "wood", wall: "wp-cream", lamps: [{ x: 104, z: 11, state: "flicker" }] },
   { id: "upper-landing", name: "上层平台", zone: "upper", rect: { x0: 70, z0: 12, x1: 99, z1: 15 }, floor: "wood", wall: "wp-cream", lamps: [{ x: 80, z: 13, state: "on" }, { x: 94, z: 13, state: "off" }] },
   { id: "upper-bedroom-b", name: "卧室2", zone: "upper", rect: { x0: 70, z0: 16, x1: 99, z1: 27 }, floor: "wood", wall: "wp-green", lamps: [{ x: 76, z: 21, state: "on" }] },
   // ---- v0.4 attic (x+120) ----
@@ -179,7 +179,7 @@ export const ROOMS: RoomDef[] = [
 
 export const DOORWAYS: DoorwayDef[] = [
   // north wing — entrances at varied positions, loops everywhere
-  { kind: "V", x: 27, z: 5, between: ["kitchen", "study"] },
+  { kind: "V", x: 14, z: 12, between: ["living", "dining"] }, // v0.68 dining-living wide opening; kitchen/study opposite across foyer, no direct door
   { kind: "V", x: 27, z: 14, between: ["dining", "study"] },
   { kind: "H", x: 17, z: 8, between: ["kitchen", "dining"] },
   { kind: "H", x: 21, z: 19, between: ["dining", "hallway"] },
@@ -288,6 +288,8 @@ export const FURNITURE: FurnitureDef[] = [
   { id: "tv-stand", name: "TV Stand", room: "living", x: 3, z: 22.4, w: 3, d: 0.6, h: 0.6, blocking: true },
   { id: "living-armchair", name: "扶手椅", room: "living", x: 12.5, z: 22.4, w: 1.1, d: 1.1, h: 0.9, blocking: true },
   { id: "fireplace", name: "Fireplace", room: "living", x: 0.2, z: 33, w: 0.8, d: 3, h: 1.3, blocking: true },
+  { id: "living-bookshelf-n", name: "Bookshelf", room: "living", x: 0.3, z: 9, w: 0.6, d: 3, h: 2.1, blocking: true }, // v0.68
+  { id: "living-armchair-n", name: "Armchair", room: "living", x: 12.5, z: 9, w: 1.1, d: 1.1, h: 0.9, blocking: true },
   // hallway
   // foyer
   { id: "foyer-bench", name: "Bench", room: "foyer", x: 20.4, z: 34, w: 0.8, d: 2.6, h: 0.5, blocking: true },
@@ -301,7 +303,7 @@ export const FURNITURE: FurnitureDef[] = [
   { id: "upper-bath-toilet", name: "马桶", room: "upper-bathroom", x: 82.3, z: 3.2, w: 0.7, d: 0.9, h: 0.75, blocking: true },
   { id: "upper-bath-sink", name: "洗手台", room: "upper-bathroom", x: 82.3, z: 6.8, w: 0.8, d: 1.1, h: 0.9, blocking: true },
   { id: "upper-a-bed", name: "床", room: "upper-bedroom-a", x: 90.3, z: 0.4, w: 2.2, d: 3.2, h: 0.6, blocking: true },
-  { id: "walkin-rack", name: "衣架", room: "walkin-closet", x: 107.6, z: 0.4, w: 1.4, d: 2.2, h: 2.2, blocking: true },
+  { id: "walkin-rack", name: "衣架", room: "walkin-closet", x: 105.2, z: 0.4, w: 1.4, d: 2.2, h: 2.2, blocking: true },
   { id: "bookshelf-big", name: "大书架", room: "bookshelf-room", x: 100.3, z: 9, w: 0.6, d: 4, h: 2.2, blocking: true },
   { id: "upper-b-bed", name: "床", room: "upper-bedroom-b", x: 90, z: 23, w: 2.2, d: 3.2, h: 0.6, blocking: true },
   { id: "upper-b-wardrobe", name: "衣柜", room: "upper-bedroom-b", x: 81.6, z: 17, w: 1.4, d: 2.2, h: 2.2, blocking: true },
@@ -378,7 +380,7 @@ export const HIDING_SPOTS: HidingSpotDef[] = [
   { id: "hide-start-wardrobe", kind: "wardrobe", room: "start-bedroom", pos: { x: 70.9, y: 0, z: 5.8 }, yaw: Math.PI / 2 },
   { id: "hide-start-underbed", kind: "under-bed", room: "start-bedroom", pos: { x: 79.5, y: 0, z: 8.9 }, yaw: 0 },
   { id: "hide-upper-b-wardrobe", kind: "wardrobe", room: "upper-bedroom-b", pos: { x: 82.3, y: 0, z: 18.1 }, yaw: -Math.PI / 2 },
-  { id: "hide-walkin", kind: "wardrobe", room: "walkin-closet", pos: { x: 108.3, y: 0, z: 1.5 }, yaw: -Math.PI / 2 },
+  { id: "hide-walkin", kind: "wardrobe", room: "walkin-closet", pos: { x: 105.9, y: 0, z: 1.5 }, yaw: -Math.PI / 2 },
   { id: "hide-attic-chest", kind: "wardrobe", room: "attic-mannequin", pos: { x: 133.8, y: 0, z: 1 }, yaw: Math.PI },
   { id: "hide-basement-wardrobe", kind: "wardrobe", room: "basement-hall", pos: { x: 71, y: 0, z: 61.1 }, yaw: Math.PI / 2 },
   { id: "hide-secret-wardrobe", kind: "wardrobe", room: "secret-closet", pos: { x: 142.3, y: 0, z: 47.5 }, yaw: -Math.PI / 2 },
@@ -457,7 +459,7 @@ export interface PortalDef {
 }
 export const PORTALS: PortalDef[] = [
   { id: "stairs-ground-upper", label: "上楼", a: { x: 30, z: 20 }, b: { x: 90, z: 13 } },
-  { id: "stairs-upper-attic", label: "上阁楼", a: { x: 107, z: 13 }, b: { x: 122, z: 5 } },
+  { id: "stairs-upper-attic", label: "上阁楼", a: { x: 104, z: 13 }, b: { x: 122, z: 5 } },
   { id: "stairs-ground-basement", label: "下地下室", a: { x: 21, z: 24 }, b: { x: 75, z: 55 } },
   { id: "secret-entrance", label: "推开书架进秘密区", a: { x: 104, z: 11 }, b: { x: 125, z: 40 }, lockedTool: "crowbar" },
   { id: "secret-basement", label: "秘密区下行梯", a: { x: 125, z: 55 }, b: { x: 75, z: 44 } },

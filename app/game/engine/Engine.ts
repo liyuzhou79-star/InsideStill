@@ -589,8 +589,8 @@ export class Engine {
     for (const m of this.shadowCasters) {
       m.getWorldPosition(this.vA);
       const d = Math.hypot(this.vA.x - this.player.pos.x, this.vA.z - this.player.pos.z);
-      if (d > 20 && m.castShadow) { m.castShadow = false; m.userData.laowuShadowCulled = true; }
-      else if (d < 17 && m.userData.laowuShadowCulled) { m.castShadow = true; m.userData.laowuShadowCulled = false; }
+      if (d > 16 && m.castShadow) { m.castShadow = false; m.userData.laowuShadowCulled = true; } // v0.68 tighter shadow cull
+      else if (d < 13 && m.userData.laowuShadowCulled) { m.castShadow = true; m.userData.laowuShadowCulled = false; }
     }
   }
   /** v0.61 facing compass for HUD (north=-z, east=+x) */
@@ -1482,7 +1482,7 @@ export class Engine {
     // (axis-aligned, centre walkway clear), loot cycles battery/ammo/note.
     const drawerDefs: [number, number][] = [
       [74, 0.55], [78, 0.55], [84, 0.55], [88, 0.55], [92, 0.55], [98, 10.45],
-      [102, 0.55], [108, 14.45], [74, 16.55], [80, 26.45], [86, 16.55], [93, 26.45],
+      [102, 0.55], [105, 14.45], [74, 16.55], [80, 26.45], [86, 16.55], [93, 26.45],
       [122, 0.55], [134, 10.45], [138, 0.55], [150, 10.45], [122, 12.55],
       [136, 12.55], [142, 22.45], [72, 36.55], [80, 46.45], [84, 36.55],
       [94, 50.45], [98, 36.55], [98, 48.55], [108, 62.45], [122, 36.55],
