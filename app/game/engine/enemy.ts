@@ -430,7 +430,9 @@ export class Enemy {
     if (this.dying || this.dead || this.downedT > 0 || this.state === "dormant") return;
     // v0.4: cross-floor noise is muffled — only loud sounds carry between floors
     const sameZone = this.level.zoneOfWorld(this.pos.x, this.pos.z) === this.level.zoneOfWorld(pos.x, pos.z);
-    const effDist = sameZone ? this.pos.distanceTo(pos) : 14;
+    let effDist = sameZone ? this.pos.distanceTo(pos) : 14;
+    // v0.71 walls muffle: same-zone noise without line of sight carries less
+    if (sameZone && kind !== "decoy" && !this.hasLOS(pos)) effDist *= 1.35;
     if (effDist > radius * this.hearMult) return;
     this.lastKnownPlayer.copy(pos);
     // v0.7: repeated decoy (alarm/radio) at same spot -> she learns, searches shorter

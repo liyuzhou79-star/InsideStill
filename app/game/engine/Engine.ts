@@ -583,7 +583,7 @@ export class Engine {
     if (this.shadowScanN % 8 === 1 || this.shadowCasters.size === 0) {
       this.scene.traverse((o) => {
         const m = o as THREE.Mesh;
-        if (m.isMesh && (m.castShadow || m.userData.laowuShadowCulled)) this.shadowCasters.add(m);
+        if (m.isMesh && (m.castShadow || m.userData.laowuShadowCulled || m.userData.laowuFarHidden)) this.shadowCasters.add(m);
       });
     }
     for (const m of this.shadowCasters) {
@@ -591,6 +591,9 @@ export class Engine {
       const d = Math.hypot(this.vA.x - this.player.pos.x, this.vA.z - this.player.pos.z);
       if (d > 14 && m.castShadow) { m.castShadow = false; m.userData.laowuShadowCulled = true; } // v0.69 tighter shadow cull
       else if (d < 11 && m.userData.laowuShadowCulled) { m.castShadow = true; m.userData.laowuShadowCulled = false; }
+      // v0.71 far-mesh hide beyond quality far plane (hysteresis, no pop in view)
+      if (d > this.quality.far + 5 && m.visible) { m.visible = false; m.userData.laowuFarHidden = true; }
+      else if (d < this.quality.far && m.userData.laowuFarHidden) { m.visible = true; m.userData.laowuFarHidden = false; }
     }
   }
   /** v0.61 facing compass for HUD (north=-z, east=+x) */
@@ -1125,7 +1128,7 @@ export class Engine {
 
     // Creaky floorboards (visual: darker plank patch).
     const creakSpots: [number, number][] = [
-      [20, 4], [20, 13], [6, 32], [32, 9], [26, 20], [36, 37], [10, 27], [36, 25], [85.5, 5.5], [97, 13.5], // v0.70 ground creaks kitchen/dining/living/study + v0.67 bathroom/landing
+      [20, 4], [20, 13], [6, 32], [32, 9], [26, 20], [36, 37], [10, 27], [36, 25], [85.5, 5.5], [97, 13.5], [127, 5], [143, 5], [88, 43], [75, 55], [131, 40], // v0.71 attic/basement/secret creaks
     ];
     const plankMat = new THREE.MeshStandardMaterial({ color: 0x4a3826, roughness: 0.95 });
     for (const [hx, hz] of creakSpots) {
