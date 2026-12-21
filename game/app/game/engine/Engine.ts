@@ -153,7 +153,7 @@ export class Engine {
   /** seconds until she (re)activates after wake-up */
   private wakeDelayT = Engine.FIRST_SPAWN_DELAY;
   private secondSpawnT = -1; // v0.87 stagger second hunter
-  private dripT = 4; // v0.88 ambient drips
+  private dripT = 4; private promptT = 0; // v0.92 prompt scan throttle // v0.88 ambient drips
   /** v0.2 held door tools */
   private tools = new Set<string>();
   private items: Items;
@@ -1943,7 +1943,7 @@ export class Engine {
       this.updateEnemyDoors(dt);
       this.updateBarricadeLights(dt);
       this.weapons.update(dt, t, this.enemies);
-      this.updateInteractionPrompt(camDir);
+      this.promptT -= dt; if (this.promptT <= 0) { this.promptT = 0.066; this.updateInteractionPrompt(camDir); } // v0.92 15Hz, imperceptible
       this.updateAtmosphere(dt);
       this.updateBreath(dt);
 
