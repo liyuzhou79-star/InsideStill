@@ -2343,18 +2343,18 @@ export class Engine {
     const el = document.createElement("div");
     el.style.cssText = "position:fixed;inset:4% 6%;z-index:60;background:rgba(18,14,8,.96);border:2px solid #8a6f3a;border-radius:12px;padding:10px;color:#e8d9b0;font:14px sans-serif";
     el.innerHTML = "<b>地窖平面图</b>（点任意处关闭）<br>";
-    const cv = document.createElement("canvas"); cv.width = 720; cv.height = 780; cv.style.cssText = "width:100%;height:calc(100% - 24px)";
+    const cv = document.createElement("canvas"); cv.width = 720; cv.height = 780; const MS=8.3; // v0.117 fit vault wing cv.style.cssText = "width:100%;height:calc(100% - 24px)";
     const g = cv.getContext("2d")!;
     for (const r of ROOMS) {
       g.fillStyle = !this.visitedRooms.has(r.id) ? "#171410" : r.id === "exit-hall" ? "#5a3a1a" : r.id === "entry" ? "#2a4a2a" : LOCKED_ROOMS.includes(r.id) ? "#5a1f1f" : "#4a4232"; // v0.99 visited brighter
-      g.fillRect(r.rect.x0 * 9.5, r.rect.z0 * 9.5, (r.rect.x1 - r.rect.x0 + 1) * 9.5, (r.rect.z1 - r.rect.z0 + 1) * 9.5);
-      g.strokeStyle = "#c9b078"; g.strokeRect(r.rect.x0 * 9.5, r.rect.z0 * 9.5, (r.rect.x1 - r.rect.x0 + 1) * 9.5, (r.rect.z1 - r.rect.z0 + 1) * 9.5);
-      g.fillStyle = this.visitedRooms.has(r.id) ? "#e8d9b0" : "#6a604c"; g.font = "11px sans-serif"; g.fillText(r.name, r.rect.x0 * 10 + 3, r.rect.z0 * 10 + 14);
-      if (LOCKED_ROOMS.includes(r.id)) { g.fillStyle = "#ff8888"; g.fillText("锁", r.rect.x0 * 10 + 3, r.rect.z0 * 10 + 28); }
-      if (r.id === "exit-hall") { g.fillStyle = "#ffd977"; g.font = "bold 13px sans-serif"; g.fillText("EXIT", r.rect.x0 * 10 + 3, r.rect.z0 * 10 + 30); }
+      g.fillRect(r.rect.x0 * MS, r.rect.z0 * MS, (r.rect.x1 - r.rect.x0 + 1) * MS, (r.rect.z1 - r.rect.z0 + 1) * MS);
+      g.strokeStyle = "#c9b078"; g.strokeRect(r.rect.x0 * MS, r.rect.z0 * MS, (r.rect.x1 - r.rect.x0 + 1) * MS, (r.rect.z1 - r.rect.z0 + 1) * MS);
+      g.fillStyle = this.visitedRooms.has(r.id) ? "#e8d9b0" : "#6a604c"; g.font = "11px sans-serif"; g.fillText(r.name, r.rect.x0 * MS + 3, r.rect.z0 * MS + 14);
+      if (LOCKED_ROOMS.includes(r.id)) { g.fillStyle = "#ff8888"; g.fillText("锁", r.rect.x0 * MS + 3, r.rect.z0 * MS + 28); }
+      if (r.id === "exit-hall") { g.fillStyle = "#ffd977"; g.font = "bold 13px sans-serif"; g.fillText("EXIT", r.rect.x0 * MS + 3, r.rect.z0 * MS + 30); }
     }
-    g.strokeStyle="rgba(255,217,119,.75)"; g.lineWidth=2; g.beginPath(); this.trail.forEach((t,i)=>{const x=t.x*9.5,z=t.z*9.5; if(i===0)g.moveTo(x,z); else g.lineTo(x,z);}); g.stroke(); // v0.105 trail
-    const px = (this.player.pos.x - hxToWorld(0)) * 9.5, pz = (this.player.pos.z - hzToWorld(0)) * 10;
+    g.strokeStyle="rgba(255,217,119,.75)"; g.lineWidth=2; g.beginPath(); this.trail.forEach((t,i)=>{const x=t.x*MS,z=t.z*MS; if(i===0)g.moveTo(x,z); else g.lineTo(x,z);}); g.stroke(); // v0.105 trail
+    const px = (this.player.pos.x - hxToWorld(0)) * MS, pz = (this.player.pos.z - hzToWorld(0)) * MS;
     g.fillStyle = "#ff4444"; g.beginPath(); g.arc(px, pz, 6, 0, 7); g.fill();
     const fx = Math.sin(this.player.yaw), fz = Math.cos(this.player.yaw);
     g.strokeStyle = "#ff4444"; g.lineWidth = 3; g.beginPath(); g.moveTo(px, pz); g.lineTo(px - fx * 16, pz - fz * 16); g.stroke();

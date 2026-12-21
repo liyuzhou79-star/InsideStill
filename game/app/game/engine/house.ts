@@ -1,6 +1,6 @@
 /** Original single-floor cellar maze. Own geometry/materials/names. Find 8 books + 3 keys, open exit. */
 
-export const GRID = 84; // v0.74 clean cellar: single floor, no stacked zones
+export const GRID = 96; // v0.117 vault wing south // v0.74 clean cellar: single floor, no stacked zones
 export const HOUSE_OX = 4; // footprint offset inside the grid (cells)
 export const HOUSE_OZ = 4;
 
@@ -129,8 +129,12 @@ export const ROOMS: RoomDef[] = [
   { id: "c15", name: "深处西大厅", rect: { x0: 0, z0: 68, x1: 31, z1: 75 }, floor: "concrete", wall: "plaster", lamps: [{ x: 15, z: 71, state: "flicker" }] },
   { id: "c16", name: "深处东大厅", rect: { x0: 40, z0: 68, x1: 71, z1: 75 }, floor: "concrete", wall: "plaster", lamps: [{ x: 55, z: 71, state: "flicker" }] },
   { id: "v-deep", name: "深处纵廊", rect: { x0: 32, z0: 68, x1: 39, z1: 75 }, floor: "concrete", wall: "concrete", lamps: [{ x: 35, z: 71, state: "flicker" }] },
+  { id: "hs5", name: "金库横廊", rect: { x0: 0, z0: 76, x1: 71, z1: 79 }, floor: "concrete", wall: "concrete", lamps: [{ x: 17, z: 77, state: "flicker" }, { x: 53, z: 77, state: "off" }] },
+  { id: "c17", name: "金库西厅", rect: { x0: 0, z0: 80, x1: 31, z1: 91 }, floor: "concrete", wall: "plaster", lamps: [{ x: 15, z: 85, state: "flicker" }] },
+  { id: "c18", name: "金库东厅", rect: { x0: 40, z0: 80, x1: 71, z1: 91 }, floor: "concrete", wall: "plaster", lamps: [{ x: 55, z: 85, state: "flicker" }] },
+  { id: "v-vault", name: "金库纵廊", rect: { x0: 32, z0: 80, x1: 39, z1: 91 }, floor: "concrete", wall: "concrete", lamps: [{ x: 35, z: 85, state: "flicker" }] },
 ];
-export const LOCKED_ROOMS = ["c3", "c7", "c10", "c13", "c16"];
+export const LOCKED_ROOMS = ["c3", "c7", "c10", "c13", "c16", "c18"];
 export const DOORWAYS: DoorwayDef[] = [
   { kind: "H", x: 6, z: 12, between: ["c1", "hn1"] },
   { kind: "V", x: 16, z: 5, between: ["c1", "v-west"] },
@@ -195,6 +199,12 @@ export const DOORWAYS: DoorwayDef[] = [
   { kind: "H", x: 55, z: 68, between: ["hs4", "c16"] },
   { kind: "V", x: 32, z: 71, between: ["c15", "v-deep"] },
   { kind: "V", x: 40, z: 71, between: ["v-deep", "c16"] },
+  { kind: "H", x: 15, z: 76, between: ["c15", "hs5"] },
+  { kind: "H", x: 55, z: 76, between: ["c16", "hs5"] },
+  { kind: "H", x: 15, z: 80, between: ["hs5", "c17"] },
+  { kind: "H", x: 55, z: 80, between: ["hs5", "c18"] },
+  { kind: "V", x: 32, z: 85, between: ["c17", "v-vault"] },
+  { kind: "V", x: 40, z: 85, between: ["v-vault", "c18"] },
 ];
 export const FRONT_DOOR = { cell: { x: 65, z: 47 }, facing: { x: 0, z: 1 } };
 export const PLAYER_SPAWN = { x: 2.2, z: 40.5 }; // v0.83 entrance: face east door, map table in view
@@ -254,6 +264,12 @@ export const FURNITURE: FurnitureDef[] = [
   { id: "shelf-c16", name: "Bookshelf", room: "c16", x: 40.3, z: 69, w: 0.6, d: 3.6, h: 2.1, blocking: true },
   { id: "barrel-c16", name: "Barrel", room: "c16", x: 49.8, z: 73.8, w: 0.9, d: 0.9, h: 1.1, blocking: true },
   { id: "table-c16", name: "Table", room: "c16", x: 47, z: 68.4, w: 2.2, d: 0.8, h: 0.8, blocking: true },
+  { id: "shelf-c17", name: "Bookshelf", room: "c17", x: 0.3, z: 82, w: 0.6, d: 3.6, h: 2.1, blocking: true },
+  { id: "barrel-c17", name: "Barrel", room: "c17", x: 29.8, z: 89.8, w: 0.9, d: 0.9, h: 1.1, blocking: true },
+  { id: "table-c17", name: "Table", room: "c17", x: 15, z: 80.4, w: 2.2, d: 0.8, h: 0.8, blocking: true },
+  { id: "shelf-c18", name: "Bookshelf", room: "c18", x: 40.3, z: 82, w: 0.6, d: 3.6, h: 2.1, blocking: true },
+  { id: "barrel-c18", name: "Barrel", room: "c18", x: 69.8, z: 89.8, w: 0.9, d: 0.9, h: 1.1, blocking: true },
+  { id: "table-c18", name: "Table", room: "c18", x: 55, z: 80.4, w: 2.2, d: 0.8, h: 0.8, blocking: true },
 ];
 export const ITEM_SPAWNS: ItemSpawnDef[] = [
   { id: "spawn-axe", type: "weapon", item: "axe", room: "c5", pos: { x: 7, y: 0.9, z: 21 } },
@@ -268,6 +284,7 @@ export const HIDING_SPOTS: HidingSpotDef[] = [
   { id: "hide-c10", kind: "wardrobe", room: "c10", pos: { x: 36.9, y: 0, z: 40 }, yaw: Math.PI / 2 },
   { id: "hide-c12", kind: "wardrobe", room: "c12", pos: { x: 20.9, y: 0, z: 55 }, yaw: Math.PI / 2 },
   { id: "hide-c15", kind: "wardrobe", room: "c15", pos: { x: 0.9, y: 0, z: 71 }, yaw: Math.PI / 2 },
+  { id: "hide-c17", kind: "wardrobe", room: "c17", pos: { x: 0.9, y: 0, z: 88 }, yaw: Math.PI / 2 },
 ];
 export interface PortalDef { id: string; label: string; a: { x: number; z: number }; b: { x: number; z: number }; oneWay?: boolean; enemyUsable?: boolean; lockedTool?: string }
 export const PORTALS: PortalDef[] = [];
