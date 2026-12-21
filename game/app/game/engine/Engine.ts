@@ -2278,7 +2278,7 @@ export class Engine {
     if (this.player.exhausted && Math.random() < dt * 0.5) this.enemies.forEach((en) => en.hearNoise(this.player.pos, 7)); // v0.108 exhausted panting gives you away
     // Hidden: the heart never quite settles while you're stuffed in a box.
     const target = Math.min(1, dark * 0.35 + entityFear + this.fearSpike * 0.5 +
-      (this.hiding.active ? 0.25 : 0));
+      (this.hiding.active ? (this.player.flashlightOn ? 0.25 : 0.1) : 0));
     const rate = target > this.fear ? 1.6 : 0.13;
     this.fear += (target - this.fear) * Math.min(1, dt * rate);
 
