@@ -60,7 +60,7 @@ function loadSound(): SoundSettings {
   return DEFAULT_SOUND;
 }
 
-export const APP_VERSION = "0.125-test";
+export const APP_VERSION = "0.126-test";
 const SAVE_KEYS_PREFIX = "laowu-";
 function collectSave(): string {
   const data: Record<string, string> = {};

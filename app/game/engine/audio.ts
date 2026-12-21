@@ -656,7 +656,7 @@ export class GameAudio {
     if (!this.ctx || dist > 30) return;
     const ctx = this.ctx;
     const t = ctx.currentTime;
-    const vol = Math.min(0.5, 6 / (dist + 2));
+    const vol = Math.min(0.3, 3.6 / (dist + 2)); // v0.126 enemy steps quieter
 
     const panner = ctx.createStereoPanner();
     panner.pan.value = Math.max(-1, Math.min(1, pan));
@@ -690,7 +690,7 @@ export class GameAudio {
     const baseRate = slug === "devil" ? 0.72 : slug === "hunter2" ? 0.88 : 1.02;
     const tierGain = slug === "devil" ? 1.0 : slug === "hunter2" ? 0.7 : 0.55;
     this.play(key, {
-      vol: Math.min(0.5, vol * 1.5 * tierGain),
+      vol: Math.min(0.3, vol * 1.5 * tierGain),
       rate: baseRate * (0.96 + Math.random() * 0.08),
       pan,
     });
@@ -742,7 +742,7 @@ export class GameAudio {
     if (!this.ctx) return;
     const baseRate = slug === "hunter" ? 1.1 : slug === "hunter2" ? 0.9 : 0.85;
     const growled = this.play("growl", {
-      vol: 0.85,
+      vol: 0.55, // v0.126 screech quieter
       rate: baseRate * (0.95 + Math.random() * 0.1),
     });
     if (growled && slug !== "devil") return;
@@ -1149,7 +1149,7 @@ export class GameAudio {
     if (!this.ctx) return;
     const ctx = this.ctx;
     const t = ctx.currentTime;
-    const vol = Math.min(0.22, 3.2 / (dist + 3)) * (muffled ? 0.55 : 1);
+    const vol = Math.min(0.13, 1.9 / (dist + 3)) * (muffled ? 0.55 : 1); // v0.126 humming quieter
     const scale = [220, 261.6, 293.7, 329.6, 392, 349.2, 293.7, 261.6];
     const notes = 3 + Math.floor(Math.random() * 3);
     const panner = ctx.createStereoPanner();

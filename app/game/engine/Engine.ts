@@ -100,9 +100,9 @@ export const MODES = [
 
 /** v0.3 difficulty tiers — hardest keeps the user's fly-fast chase ratio. */
 export const DIFFICULTIES = [
-  { id: "easy", name: "简单", chaseMult: 0.78, hearMult: 0.75, noticeMult: 0.8, downedSeconds: 60 },
-  { id: "normal", name: "正常", chaseMult: 0.92, hearMult: 1, noticeMult: 1, downedSeconds: 50 },
-  { id: "fast", name: "飞快", chaseMult: 1.05, hearMult: 1.18, noticeMult: 1.15, downedSeconds: 30 },
+  { id: "easy", name: "简单", chaseMult: 0.72, hearMult: 0.65, noticeMult: 0.8, downedSeconds: 60 },
+  { id: "normal", name: "正常", chaseMult: 0.85, hearMult: 0.85, noticeMult: 1, downedSeconds: 50 }, // v0.126 normal chase 3.91m/s, hearing -15%
+  { id: "fast", name: "飞快", chaseMult: 1.0, hearMult: 1.05, noticeMult: 1.15, downedSeconds: 30 }, // v0.126 fast 4.6m/s
 ] as const;
 
 export interface EngineCallbacks {
@@ -970,7 +970,7 @@ export class Engine {
     e.onStairs = () => { this.toast("楼梯有脚步声——她换层了"); if (this.settings.subtitles) this.showSubtitle("楼梯有脚步声——她换层了"); this.audio.creak("wardrobe"); };
     e.onTeleport = () => { /* v0.63 no puff: stairs are walked, not teleported */ };
     // v0.78: she starts centre-east, small one starts north-west corner
-    e.activate(tier === 0 ? this.level.entitySpawnCell : tier === 1 ? { x: 11, z: 9 } : { x: 19, z: 75 }); if (tier === 2) { e.hearMult *= 1.35; e.noticeMult *= 0.85; }
+    e.activate(tier === 0 ? this.level.entitySpawnCell : tier === 1 ? { x: 21, z: 9 } : { x: 27, z: 69 }); if (tier === 2) { e.hearMult *= 1.35; e.noticeMult *= 0.85; }
     this.enemies.push(e);
     if (tier === 0) this.activeEnemy = e;
     this.audio.stinger(0.55);
@@ -1068,7 +1068,7 @@ export class Engine {
     this.knockdownsToday = 0;
     this.searchChannel = null;
     this.enemies.forEach((en, i) => {
-      en.resetForDay(i === 0 ? this.level.entitySpawnCell : { x: 11, z: 9 });
+      en.resetForDay(i === 0 ? this.level.entitySpawnCell : { x: 21, z: 9 });
       this.applyDayEscalation(en);
     });
     if (this.activeEnemy) {
