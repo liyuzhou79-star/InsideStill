@@ -4,7 +4,7 @@ import { loadGLTF } from "./gltf";
 import { mulberry32, shuffle } from "./rng";
 import { AMMO_PER_BOX, WEAPONS, WeaponId } from "./weapons";
 import { HideSpotState } from "./hiding";
-import { ITEM_PRESETS, hxToWorld, hzToWorld } from "./house";
+import { hxToWorld, hzToWorld, ROOMS } from "./house";
 
 /** v0.2 door locks: three locks, three tools (own design). */
 export const DOOR_LOCKS = [
@@ -78,10 +78,23 @@ export class Items {
     private hideSpots: HideSpotState[] = [],
     presetIndex = 0,
   ) {
-    // v0.2: five own fixed presets rotate per run — memorisable routes.
-    this.presetIndex = ((presetIndex % ITEM_PRESETS.length) + ITEM_PRESETS.length) % ITEM_PRESETS.length;
+    // v0.77 cellar: books/keys random rooms every run (seeded), map at entry
+    this.presetIndex = presetIndex;
     const rng = mulberry32(seed ^ 0x9e3779b9);
-    const preset = ITEM_PRESETS[this.presetIndex];
+    const cellarRooms = ROOMS.filter((r) => /^c\d+$/.test(r.id));
+    const shuffled = shuffle(rng, [...cellarRooms]);
+    const spot = (r: (typeof cellarRooms)[number]) => ({
+      x: (r.rect.x0 + r.rect.x1) / 2 + (rng() * 6 - 3),
+      y: 0.9,
+      z: (r.rect.z0 + r.rect.z1) / 2 + (rng() * 4 - 2),
+    });
+    const preset = [
+      ...shuffled.slice(0, 8).map((r) => ({ item: "book", room: r.id, pos: spot(r) })),
+      ...shuffle(rng, [...cellarRooms]).slice(0, 3).map((r, i) => ({
+        item: ["brass-key", "bolt-cutters", "crowbar"][i], room: r.id, pos: spot(r),
+      })),
+      { item: "map", room: "entry", pos: { x: 5, y: 0.9, z: 40 } },
+    ];
     // preset items + the remaining fixed weapons so every run is armed-able
     const presetItems = new Set(preset.map((i) => i.item));
     const extraWeapons = this.level.itemSpawns.filter(
@@ -89,7 +102,7 @@ export class Items {
     );
     const spawns: { id: string; kind: Pickup["kind"]; item: string; pos: THREE.Vector3 }[] = [
       ...preset.map((i, n) => ({
-        id: `preset${this.presetIndex}-${n}`,
+        id: `cellar-${n}`,
         kind: (TOOL_NAMES[i.item] ? "tool" : i.item === "ammo-9mm" ? "ammo" : "weapon") as Pickup["kind"],
         item: i.item,
         pos: new THREE.Vector3(hxToWorld(i.pos.x), i.pos.y, hzToWorld(i.pos.z)),

@@ -60,7 +60,7 @@ function loadSound(): SoundSettings {
   return DEFAULT_SOUND;
 }
 
-export const APP_VERSION = "0.76-test";
+export const APP_VERSION = "0.77-test";
 const SAVE_KEYS_PREFIX = "laowu-";
 function collectSave(): string {
   const data: Record<string, string> = {};
@@ -363,22 +363,6 @@ export default function GameShell() {
               <circle cx={hud.esp2.x} cy={hud.esp2.y} r={1.1} fill="none" stroke="#2a7fff" strokeWidth={0.35} />
             </svg>
           )}
-          {hud.safePad !== null && (
-            <div className="absolute left-1/2 top-1/2 z-20 -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-amber-100/30 bg-black/85 p-5 text-center">
-              <div className="font-elite text-sm tracking-[0.4em] text-amber-100/80">保险箱密码</div>
-              <div className="font-elite my-3 text-3xl tracking-[0.6em] text-amber-50">{hud.safePad}</div>
-              <div className="grid grid-cols-3 gap-2">
-                {["1","2","3","4","5","6","7","8","9","","0","✕"].map((d, i) => (
-                  <button key={i} disabled={!d}
-                    className="font-elite rounded-lg border border-amber-100/30 bg-white/5 px-5 py-3 text-lg text-amber-100 disabled:opacity-0"
-                    onPointerDown={() => d === "✕" ? engineRef.current?.safeClose() : engineRef.current?.safeDigit(d)}>
-                    {d}
-                  </button>
-                ))}
-              </div>
-              <div className="font-elite mt-3 text-[11px] tracking-[0.25em] text-amber-100/40">线索在上层书房纸条上</div>
-            </div>
-          )}
 
           {hud.trappedLeft > 0 && (
             <div className="font-elite absolute bottom-[24%] left-1/2 -translate-x-1/2 animate-pulse text-lg tracking-[0.3em] text-red-300 [text-shadow:0_0_16px_rgba(255,40,40,0.7)]">
@@ -581,7 +565,7 @@ export default function GameShell() {
                 <button className="flex w-full items-center justify-between px-5 py-3 text-left hover:bg-white/5"
                   onClick={() => {
                     const sm = saveSummary();
-                    const text = `老屋惊魂 v${APP_VERSION} 日志\n总局 ${sm.runs} 逃脱 ${sm.escapes} 收藏 ${sm.col}/8\n难度 ${difficulty} 模式 ${mode} 形象 ${enemyLook} 画质 ${quality}\n`;
+                    const text = `老屋惊魂 v${APP_VERSION} 日志\n总局 ${sm.runs} 逃脱 ${sm.escapes} \n难度 ${difficulty} 模式 ${mode} 形象 ${enemyLook} 画质 ${quality}\n`;
                     const a = document.createElement("a");
                     a.href = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
                     a.download = "laowu-log.txt"; a.click(); URL.revokeObjectURL(a.href);
@@ -647,28 +631,6 @@ export default function GameShell() {
                 ))}
               </div>
 
-              <div className="mt-4 w-full max-w-md rounded-xl border border-amber-100/15 bg-black/40 px-5 py-4">
-                <div className="font-elite mb-3 text-center text-[12px] tracking-[0.4em] text-amber-100/60">模式</div>
-                <div className="grid grid-cols-3 gap-2">
-                  {[
-                    { id: "normal", name: "普通" },
-                    { id: "practice", name: "练习" },
-                    { id: "nightmare", name: "噩梦" },
-                    { id: "timed", name: "计时" },
-                    { id: "daily", name: "每日挑战" },
-                    { id: "extra", name: "额外锁" },
-                  ].map((m) => (
-                    <button key={m.id} onClick={() => pickMode(m.id)}
-                      className={`font-elite whitespace-normal break-keep border px-2 py-2 text-[13px] leading-5 transition-all ${
-                        mode === m.id ? "border-amber-100 bg-amber-100/90 text-black" : "border-amber-100/35 text-amber-100/60"}`}>
-                      {m.name}
-                    </button>
-                  ))}
-                </div>
-                <div className="font-elite mt-2 text-center text-[10px] leading-4 tracking-[0.12em] text-amber-100/35">
-                  练习她不在家 · 噩梦更暗更快多一道电锁 · 计时12分钟 · 每日固定预设 · 额外锁找螺丝刀开电锁
-                </div>
-              </div>
 
               {/* v0.6 enemy appearance picker + real 3D drag preview */}
               <div className="mt-4 w-full max-w-md rounded-xl border border-amber-100/15 bg-black/40 px-5 py-4">
@@ -874,7 +836,7 @@ export default function GameShell() {
             她还在里面。她不会暂停。
           </p>
           <p className="font-elite mt-3 max-w-md text-center text-[12px] leading-6 tracking-[0.15em] text-amber-100/45">
-            第{hud.day}天 · {hud.floor} · {hud.objective} · {hud.locks || "空手"} · 手电{Math.round(hud.battery * 100)}% · {hud.fps}帧
+            命 {4 - hud.day} · {hud.floor} · {hud.objective} · {hud.locks || "空手"} · 手电{Math.round(hud.battery * 100)}% · {hud.fps}帧
           </p>
           <ArmedButton
             onClick={resume}
@@ -906,7 +868,7 @@ export default function GameShell() {
             {DEATH_TITLES[stats.enemy ?? "devil"] ?? "她抓到你了"}
           </h2>
           <p className="font-elite mt-6 text-sm tracking-[0.25em] text-red-200/40">
-            五天用完 · 存活 {mmss} · 放倒她 {stats.kills} 次
+            命用完 · 存活 {mmss} · 放倒她 {stats.kills} 次
           </p>
           <p className="font-elite mt-2 text-xs tracking-[0.2em] text-red-200/30">
             老屋留下了它抓住的东西。
@@ -1293,40 +1255,16 @@ function LookPreview({ look, variant }: { look: string; variant?: "menu" }) {
   );
 }
 
-const COLLECTIONS: [string, string][] = [
-  ["porcelain-cat", "瓷猫"], ["brass-keyring", "铜钥匙扣"], ["old-watch", "旧怀表"],
-  ["wooden-horse", "木马"], ["glass-marble", "玻璃弹珠"], ["silver-spoon", "银勺子"],
-  ["tin-soldier", "锡兵"], ["safe-gem", "保险箱绿宝石"],
-];
 function GalleryBlock() {
-  let found: string[] = [];
   let st: Record<string, number> = {};
-  const best: string[] = [];
   try {
-    found = JSON.parse(localStorage.getItem("laowu-collections") ?? "[]") as string[];
     st = JSON.parse(localStorage.getItem("laowu-stats") ?? "{}") as Record<string, number>;
-    for (let i = 1; i <= 5; i++) {
-      const v = Number(localStorage.getItem(`laowu-best-${i}`) ?? 0);
-      best.push(v ? `${Math.floor(v / 60)}:${String(v % 60).padStart(2, "0")}` : "—");
-    }
   } catch { /* fresh */ }
   return (
     <div className="w-full max-w-md text-left">
-      <p className="text-center text-amber-100/70">收藏品图鉴 {found.length}/8</p>
-      <div className="mt-2 grid grid-cols-2 gap-1.5">
-        {COLLECTIONS.map(([id, name]) => (
-          <div key={id} className={`rounded border px-3 py-1.5 text-[12px] ${found.includes(id) ? "border-amber-100/50 text-amber-50" : "border-white/10 text-amber-100/30"}`}>
-            {found.includes(id) ? "◆" : "◇"} {found.includes(id) ? name : "？？？"}
-          </div>
-        ))}
-      </div>
-      <p className="mt-3 text-center text-amber-100/50">
-        预设最佳逃脱：{best.map((b, i) => `预设${i + 1} ${b}`).join(" · ")}
-      </p>
       <p className="mt-3 text-center leading-6 text-amber-100/50">
         统计：总局 {st.runs ?? 0} · 逃脱 {st.escapes ?? 0} · 失败 {st.failures ?? 0} · 被抓 {st.catches ?? 0} 次
         {st.fastest ? ` · 最快 ${Math.floor(st.fastest / 60)}:${String(st.fastest % 60).padStart(2, "0")}` : ""}
-        <br />路线：大门 {st["route-front"] ?? 0} · 管道 {st["route-pipe"] ?? 0} · 棚屋 {st["route-shed"] ?? 0} · 修车 {st["route-car"] ?? 0} · 下水道 {st["route-sewer"] ?? 0} · 信号 {st["route-signal"] ?? 0}
       </p>
     </div>
   );

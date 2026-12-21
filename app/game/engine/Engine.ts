@@ -361,7 +361,7 @@ export class Engine {
       const d = localStorage.getItem("laowu-difficulty");
       this.difficulty = DIFFICULTIES.find((x) => x.id === d) ?? DIFFICULTIES[1];
       const m = localStorage.getItem("laowu-mode");
-      this.mode = MODES.find((x) => x.id === m) ?? MODES[0];
+      this.mode = MODES[0]; void m; // v0.77 modes removed, always normal
     } catch { /* default normal */ }
     if (this.mode.id === "nightmare") {
       // darker: thicker fog, lower exposure (own values)
@@ -1065,14 +1065,13 @@ export class Engine {
       this.applyDayEscalation(this.activeEnemy);
     }
     this.wakeDelayT = Engine.FIRST_SPAWN_DELAY;
-    for (const t of this.traps) { t.armed = true; t.group.visible = true; }
     for (const v of this.vases) { v.fallen = false; v.mesh.rotation.z = 0; v.mesh.position.y = 0; }
     this.signalT = -1;
     this.gramBroken=false; this.gramT=0; this.gasUsed=false; this.gasT=0; this.wellT=-1;
     this.player.trappedT = 0;
     this.player.battery = Math.max(this.player.battery, 0.5);
     this.setState("playing");
-    this.toast(`第 ${this.day} 天——你又醒来了，锁、暂存箱和物品都还在。她比昨天更快、听得更远了`);
+    this.toast(`她抓到你了——还剩 ${3 - this.day + 1} 命`);
     this.pushHud(true);
   }
 
@@ -1080,41 +1079,6 @@ export class Engine {
   /* ---------------- v0.3 traps / creaks / notes / stone ---------------- */
 
   private buildTrapsCreaksNotes() {
-    // Bear traps near doorways (house-local coords, own placement).
-    const trapSpots: [number, number][] = [
-      [21, 20], [16, 20], [36, 20], [36, 31], [24, 9], [32, 13], [10, 60], [18, 64], [24, 61],
-    ];
-    const steel = new THREE.MeshStandardMaterial({ color: 0x555a60, roughness: 0.45, metalness: 0.8 });
-    const rust = new THREE.MeshStandardMaterial({ color: 0x6e4a30, roughness: 0.8, metalness: 0.4 });
-    for (const [hx, hz] of trapSpots) {
-      const group = new THREE.Group();
-      const pos = new THREE.Vector3(hxToWorld(hx), 0, hzToWorld(hz));
-      group.position.copy(pos);
-      const plate = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.34, 0.05, 14), rust);
-      plate.position.y = 0.03;
-      group.add(plate);
-      for (const side of [-1, 1]) {
-        const jaw = new THREE.Mesh(new THREE.TorusGeometry(0.3, 0.028, 8, 18, Math.PI), steel);
-        jaw.rotation.set(0, 0, side > 0 ? 0 : Math.PI);
-        jaw.rotation.x = side * 0.5;
-        jaw.position.y = 0.06;
-        group.add(jaw);
-        for (let i = 0; i < 7; i++) {
-          const a = (i / 6) * Math.PI;
-          const tooth = new THREE.Mesh(new THREE.ConeGeometry(0.022, 0.09, 6), steel);
-          tooth.position.set(Math.cos(a) * 0.3, 0.1 + Math.sin(a) * 0.12, side * 0.05);
-          group.add(tooth);
-        }
-      }
-      const pedal = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.03, 12), steel);
-      pedal.position.y = 0.07;
-      group.add(pedal);
-      group.traverse((o) => { if ((o as THREE.Mesh).isMesh) (o as THREE.Mesh).castShadow = true; });
-      this.scene.add(group);
-      this.traps.push({ pos, armed: true, group });
-    }
-
-    // Creaky floorboards (visual: darker plank patch).
     const creakSpots: [number, number][] = [[17,20],[37,20],[57,20],[26,13],[46,29],[26,33],[57,40],[7,41]];
     const plankMat = new THREE.MeshStandardMaterial({ color: 0x4a3826, roughness: 0.95 });
     // v0.74 FPS: all creak patches in one instanced draw
@@ -1130,67 +1094,12 @@ export class Engine {
     patches.instanceMatrix.needsUpdate = true;
     this.scene.add(patches);
 
-    // Story notes — own text fragments.
-    const noteDefs: { x: number; y: number; z: number; text: string }[] = [
-      { x: 12.5, y: 0.7, z: 27, text: "纸条：「醒了就别喊。她听得见，也数得清天数。」" },
-      { x: 32, y: 0.85, z: 3.6, text: "纸条：「大门三道锁，工具散在屋里。别想一次拿完。」" },
-      { x: 20, y: 0.85, z: 13.9, text: "纸条：「她踩自己的夹子也会倒。门关上，她要推一会儿。」" },
-      { x: 32, y: 0.9, z: 6.9, text: "纸条：「她哼歌时不在找你。听见歌声，先躲好。」" },
-      { x: 88, y: 1.0, z: 44, text: "纸条：「地下车库的车缺汽油、火花塞和车钥匙。装一件响一声，发动更响。」" },
-      { x: 143.5, y: 0.95, z: 2.2, text: "纸条：「婴儿房没有婴儿。摇椅自己动的时候，躲好。」" },
-    ];
-    const paperMat = new THREE.MeshStandardMaterial({
-      color: 0xe8e0c8, roughness: 0.9, emissive: new THREE.Color(0x554a30), emissiveIntensity: 0.35,
-      side: THREE.DoubleSide,
-    });
-    for (const n of noteDefs) {
-      const pos = new THREE.Vector3(hxToWorld(n.x), n.y, hzToWorld(n.z));
-      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(0.3, 0.4), paperMat);
-      mesh.position.copy(pos);
-      mesh.rotation.set(-0.5, Math.random() * Math.PI, 0);
-      this.scene.add(mesh);
-      this.notes.push({ pos, text: n.text, read: false, mesh });
-    }
   }
 
-  private noteInReach(camDir: THREE.Vector3) {
-    for (const n of this.notes) {
-      const to = this.vA.subVectors(n.pos, this.player.camera.position);
-      const d = to.length();
-      if (d < 2.1 && to.normalize().dot(camDir) > 0.8) return n;
-    }
-    return null;
-  }
 
   private updateTrapsCreaksStone(dt: number) {
     // stone flight + landing noise
     const pp = this.player.pos;
-    // traps vs player (sneaking avoids) and vs her (long knockdown)
-    for (const t of this.traps) {
-      if (!t.armed) continue;
-      if (!this.hiding.active && !this.player.sneaking && this.player.trappedT <= 0 &&
-          Math.hypot(pp.x - t.pos.x, pp.z - t.pos.z) < 0.45) {
-        t.armed = false;
-        t.group.visible = false;
-        this.player.trappedT = 3;
-        /* v0.61 no bandage item: trap slows briefly via trapped state only */
-        this.player.shake = 1;
-        this.vibrate(140);
-        this.audio.stinger(0.7);
-        this.activeEnemy?.hearNoise(pp.clone(), 32);
-        this.toast("捕兽夹！挣脱中，响声引她来了");
-        this.pushHud(true);
-        continue;
-      }
-      const e = this.activeEnemy;
-      if (e && !e.downed && e.state !== "dormant" &&
-          Math.hypot(e.pos.x - t.pos.x, e.pos.z - t.pos.z) < 0.45) {
-        t.armed = false;
-        t.group.visible = false;
-        this.toast("她踩中自己的捕兽夹了！"); e.raiseAnger(1);
-        e.knockDown(this.difficulty.downedSeconds + 20);
-      }
-    }
     // creaky floors
     for (const c of this.creaks) {
       c.cd = Math.max(0, c.cd - dt);
@@ -1270,7 +1179,7 @@ export class Engine {
     this.pushHud(true);
   }
   cheatSkipDay() {
-    if (this.day >= 5) { this.toast("已经是第 5 天了"); return; }
+    if (this.day >= 3) { this.toast("只剩最后一命了"); return; }
     this.nextDay();
   }
   cheatKnockDown() {
@@ -1609,7 +1518,7 @@ export class Engine {
     const pre = quiet ? "安静搜到：" : "";
     if (drawer.loot === "battery") { this.player.battery = 1; this.toast(`${pre}抽屉里有电池——手电回满`); }
     else if (drawer.loot === "ammo") { const r = Math.random(); if (r < 0.55) { this.weapons.addAmmo(AMMO_PER_BOX); this.toast(`${pre}抽屉里有子弹`); } else if (r < 0.8) { this.weapons.addPool("darts", 1); this.toast(`${pre}抽屉里有麻醉镖`); } else { this.weapons.addPool("shells", 1); this.toast(`${pre}抽屉里有霰弹`); } }
-    else { this.notesFound++; this.toast(`${pre}抽屉里有纸条：「楼梯响的时候，她在换层。」`); }
+    else { this.player.battery = 1; this.toast(`${pre}抽屉里有电池`); }
     this.pushHud(true);
   }
 
@@ -1692,14 +1601,6 @@ export class Engine {
     }
     const camDir = this.player.camera.getWorldDirection(this.vCamDir);
     // v0.3 story note first (small target), then doors, then items/hiding.
-    const note = this.noteInReach(camDir);
-    if (note) {
-      if (!note.read) { note.read = true; this.notesFound++; }
-      this.toast(note.text);
-      this.audio.pickup();
-      this.pushHud(true);
-      return;
-    }
     const esc = this.escapeInReach();
     if (esc) {
       if (esc.ok) { for (const t of ["crowbar", "bolt-cutters"]) if (this.tools.has(t)) this.wearTool(t); this.winEscape("你逃出去了——" + esc.label); }
@@ -2120,7 +2021,7 @@ export class Engine {
     this.player.shake = 0.7;
 
     if (this.deathT >= 1) {
-      if (this.day < 5) {
+      if (this.day < 3) { // v0.77 three lives
         this.nextDay(); // v0.2 five-day system
         return;
       }
@@ -2151,7 +2052,6 @@ export class Engine {
       if (escP) prompt = escP.ok ? escP.label : escP.need;
       else if (portalP) prompt = portalP.label;
       else if (this.drawerInReach()) prompt = this.player.sneaking ? "安静搜抽屉（慢但无声）" : "搜抽屉（有声·潜行可安静搜）";
-      else if (this.noteInReach(camDir)) prompt = "看纸条";
       else if (door && (!hit || hit.type !== "door")) prompt = door.open ? "关门" : "开门";
       else prompt = hit ? hit.label : null;
     }
