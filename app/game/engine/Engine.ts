@@ -188,7 +188,6 @@ export class Engine {
   private carCrankT = 0;
   private inGrass = false;
   /** v0.13 sewer second enemy prototype */
-  private spider: { group: THREE.Group; legs: THREE.Object3D[]; pos: THREE.Vector3; wp: number; chase: boolean; t: number } | null = null;
   private sewerHintShown = false;
   private grassHintShown = false;
   /** v0.15 mechanisms */
@@ -1530,22 +1529,6 @@ export class Engine {
 
   /* ---------------- v0.18 mechanisms (own geometry/names) ---------------- */
 
-  private portalInReach(): { label: string; to: { x: number; z: number }; lockedTool?: string } | null {
-    for (const p of PORTALS) {
-      const ends: [{ x: number; z: number }, { x: number; z: number }][] = [
-        [p.a, p.b],
-        ...(p.oneWay ? [] : [[p.b, p.a] as [{ x: number; z: number }, { x: number; z: number }]]),
-      ];
-      for (const [from, to] of ends) {
-        const wx = hxToWorld(from.x + 0.5), wz = hzToWorld(from.z + 0.5);
-        if (Math.hypot(wx - this.player.pos.x, wz - this.player.pos.z) < 1.7) {
-          return { label: p.label, to, lockedTool: p.lockedTool };
-        }
-      }
-    }
-    return null;
-  }
-
   private drawerInReach() {
     for (const d of this.drawers) {
       if (!d.searched && Math.hypot(d.pos.x - this.player.pos.x, d.pos.z - this.player.pos.z) < 1.7) return d;
@@ -1555,11 +1538,7 @@ export class Engine {
 
   /** v0.4 second escapes: cellar pipe (crowbar+brass key), shed side door (cutters) */
   private escapeInReach(): { label: string; ok: boolean; need: string } | null {
-    const spots = [
-      { x: 102, z: 61, label: "钻管道逃出", tools: ["crowbar", "brass-key"], need: "需要撬棍+黄铜钥匙" },
-      { x: 28, z: 57, label: "剪开棚屋侧门逃出", tools: ["bolt-cutters"], need: "需要断线钳" },
-      { x: 141, z: 69, label: "钻下水道管道逃出", tools: ["crowbar", "bolt-cutters", "brass-key"], need: "管道门需要撬棍+断线钳+黄铜钥匙" },
-    ];
+    const spots: { x: number; z: number; label: string; tools: string[]; need: string }[] = [];
     for (const sp of spots) {
       const wx = hxToWorld(sp.x + 0.5), wz = hzToWorld(sp.z + 0.5);
       if (Math.hypot(wx - this.player.pos.x, wz - this.player.pos.z) < 1.9) {
@@ -1609,23 +1588,6 @@ export class Engine {
     if (esc) {
       if (esc.ok) { for (const t of ["crowbar", "bolt-cutters"]) if (this.tools.has(t)) this.wearTool(t); this.winEscape("你逃出去了——" + esc.label); }
       else { this.toast(esc.need); this.audio.click(); }
-      this.pushHud(true);
-      return;
-    }
-    const portal = this.portalInReach();
-    if (portal) {
-      if (portal.lockedTool && !this.toolUsable(portal.lockedTool)) {
-        this.toast(portal.lockedTool === "brass-key" ? "活板门锁着——需要黄铜钥匙" : this.tools.has(portal.lockedTool) ? "撬棍弯了——去工作台修" : "书架推不动——需要撬棍撬开");
-        this.audio.click();
-        return;
-      }
-      if (portal.lockedTool) this.wearTool(portal.lockedTool);
-      this.player.pos.set(hxToWorld(portal.to.x + 0.5), 0, hzToWorld(portal.to.z + 0.5));
-      this.player.vel.set(0, 0, 0);
-      this.audio.creak("wardrobe");
-      this.enemies.forEach((en) => en.hearNoise(this.player.pos, 9));
-      const zone = this.level.zoneOfWorld(this.player.pos.x, this.player.pos.z);
-      this.toast(`到了${ZONE_NAMES[zone] ?? zone}——楼梯声可能引她来`);
       this.pushHud(true);
       return;
     }
@@ -2045,9 +2007,7 @@ export class Engine {
       const hit = this.items.findInteractable(this.player.camera.position, camDir);
       const door = this.level.doorInReach(this.player.camera.position, camDir);
       const escP = this.escapeInReach();
-      const portalP = this.portalInReach();
       if (escP) prompt = escP.ok ? escP.label : escP.need;
-      else if (portalP) prompt = portalP.label;
       else if (this.drawerInReach()) prompt = this.player.sneaking ? "安静搜抽屉（慢但无声）" : "搜抽屉（有声·潜行可安静搜）";
       else if (door && (!hit || hit.type !== "door")) prompt = door.locked ? "锁着的门" : door.open ? "关门" : "开门";
       else prompt = hit ? hit.label : null;

@@ -739,6 +739,7 @@ export class Level {
     this.buildFixtures();
     this.buildFurniture();
     this.buildDoors();
+    this.buildStains();
     this.buildExit();
 
     scene.add(this.group);
@@ -879,9 +880,34 @@ export class Level {
 
   /* --------------------------- v0.3 doors --------------------------- */
 
+  /** v0.80 CC0 stain decals on room walls (Screaming Brain) */
+  private buildStains() {
+    const mat = new THREE.MeshStandardMaterial({
+      map: loadHorrorTexture("horror-stain.jpg"), transparent: true, opacity: 0.85,
+      roughness: 1, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1,
+    });
+    const rng = mulberry32(this.seed ^ 0x57a1);
+    for (const r of ROOMS) {
+      if (r.id.startsWith("h") || r.id.startsWith("v-")) continue;
+      for (let i = 0; i < 2; i++) {
+        const w = 1.6 + rng() * 1.8;
+        const plane = new THREE.Mesh(new THREE.PlaneGeometry(w, w * 0.8), mat);
+        const north = rng() > 0.5;
+        const hx = r.rect.x0 + 2 + rng() * Math.max(1, r.rect.x1 - r.rect.x0 - 4);
+        plane.position.set(hxToWorld(hx), 1.15, hzToWorld(north ? r.rect.z0 + 0.07 : r.rect.z1 - 0.07));
+        if (!north) plane.rotation.y = Math.PI;
+        plane.userData.zone = "ground";
+        this.group.add(plane);
+      }
+    }
+  }
+
   private buildDoors() {
     const doorMat = new THREE.MeshStandardMaterial({
       map: makeDoorTexture(this.seed + 31), roughness: 0.8,
+    });
+    const lockedDoorMat = new THREE.MeshStandardMaterial({
+      map: loadHorrorTexture("horror-metal.jpg"), roughness: 0.55, metalness: 0.45,
     });
     const knobMat = new THREE.MeshStandardMaterial({ color: 0x8a7a4a, roughness: 0.4, metalness: 0.7 });
     DOORWAYS.forEach((d, index) => {
@@ -898,7 +924,7 @@ export class Level {
         pos = new THREE.Vector3(hxToWorld(d.x + 1), 1.1, hzToWorld(d.z));
         baseAngle = 0; // panel extends +x when closed
       }
-      const panel = new THREE.Mesh(new THREE.BoxGeometry(1.9, 2.16, 0.07), doorMat);
+      const panel = new THREE.Mesh(new THREE.BoxGeometry(1.9, 2.16, 0.07), d.between.some((r) => LOCKED_ROOMS.includes(r)) ? lockedDoorMat : doorMat);
       panel.position.set(0.95, 1.08, 0);
       panel.castShadow = true;
       panel.receiveShadow = true;
