@@ -128,6 +128,10 @@ export const ACHIEVEMENTS = [
   { id: "car-horn", name: "汽车喇叭", desc: "按地下车库汽车喇叭引开她" },
   { id: "microwave-ding", name: "微波炉叮", desc: "微波炉定时叮声引她去厨房" },
   { id: "pepper-sneeze", name: "胡椒喷嚏", desc: "撒胡椒粉让她打喷嚏停下" },
+  { id: "toaster-pop", name: "烤面包弹起", desc: "烤面包机弹起声引她去厨房" },
+  { id: "ice-slip", name: "冰面滑倒", desc: "撒冰块让她滑倒" },
+  { id: "tv-static", name: "电视雪花", desc: "电视雪花噪音把她引到客厅" },
+  { id: "dust-fall", name: "阁楼落灰", desc: "摇阁楼横梁落灰遮住她的眼" },
 ] as const;
 
 /** v0.3 difficulty tiers — hardest keeps the user's fly-fast chase ratio. */
@@ -281,6 +285,15 @@ export class Engine {
   private swingT=0; private swingPulse=0; private swingMesh:THREE.Mesh|null=null;
   private lampSwayT=0; private lampSwayCd=0; private lampMesh:THREE.Mesh|null=null;
   private pickups22: { kind:string; name:string; pos:THREE.Vector3; mesh:THREE.Object3D; taken:boolean }[]=[];
+  /** v0.23 mechanisms: toaster/ice/oil/tv/curtain/pump/dust */
+  private toastT=-1; private toastCd=0;
+  private ice=0; private icePile:{pos:THREE.Vector3;mesh:THREE.Mesh;t:number}|null=null;
+  private oil=0; private oilPile:{pos:THREE.Vector3;mesh:THREE.Mesh}|null=null;
+  private tvT=0; private tvCd=0; private tvPulse=0; private tvMesh:THREE.Mesh|null=null;
+  private curtainT=0;
+  private pumpT=0; private pumpCd=0; private pumpPulse=0;
+  private dustT=0; private dustCd=0; private beamMesh:THREE.Mesh|null=null;
+  private pickups23: { kind:string; name:string; pos:THREE.Vector3; mesh:THREE.Object3D; taken:boolean }[]=[];
   private knockdownsToday = 0;
   private dropCd = 0;
   private searchChannel: { drawer: { pos: THREE.Vector3; loot: string; searched: boolean; mesh: THREE.Mesh }; t: number; total: number } | null = null;
@@ -480,6 +493,7 @@ export class Engine {
     this.build20();
     this.build21();
     this.build22();
+    this.build23();
 
     this.weapons = new Weapons(this.level, this.player);
     this.weapons.addTo(this.scene);
@@ -1367,7 +1381,7 @@ export class Engine {
   cheatGiveAll() {
     for (const t of ["brass-key", "bolt-cutters", "crowbar", ...Engine.CAR_PARTS]) this.tools.add(t);
     for (const id of WEAPON_SLOTS) this.weapons.give(id);
-    this.weapons.addAmmo(99); this.weapons.addPool("darts", 9); this.weapons.addPool("shells", 9); this.hasRope=true; this.hasCrank=true; this.hasLamp=true; this.lampOil=300; this.skeletonKeys+=1; this.adrenaline+=2; this.sprays += 3; this.freezeTraps += 3; this.cans += 3; this.signalBattery = true; this.matches+=3; this.hasTrip=true; this.hasRecorder=true; this.salt+=3; this.flour+=2; this.coal+=3; this.candles+=2; this.hasCheese=true; this.pepper+=2; this.hasTowel=true;
+    this.weapons.addAmmo(99); this.weapons.addPool("darts", 9); this.weapons.addPool("shells", 9); this.hasRope=true; this.hasCrank=true; this.hasLamp=true; this.lampOil=300; this.skeletonKeys+=1; this.adrenaline+=2; this.sprays += 3; this.freezeTraps += 3; this.cans += 3; this.signalBattery = true; this.matches+=3; this.hasTrip=true; this.hasRecorder=true; this.salt+=3; this.flour+=2; this.coal+=3; this.candles+=2; this.hasCheese=true; this.pepper+=2; this.hasTowel=true; this.ice+=2; this.oil+=1;
     this.player.battery = 1;
     this.toast("作弊：全部工具+武器+子弹到手");
     this.pushHud(true);
@@ -3550,6 +3564,153 @@ export class Engine {
       if(this.lampSwayT<=0){this.lampSwayCd=70;if(this.lampMesh)this.lampMesh.rotation.z=0;
         this.toast("吊灯停稳了——冷却70秒");this.pushHud(true);} }
   }
+
+  /* ---------------- v0.23 mechanisms (own geometry/names) ---------------- */
+  private build23(){
+    const mk=(hx:number,y:number,hz:number,geo:THREE.BufferGeometry,color:number,em=0.16)=>{
+      const m=new THREE.Mesh(geo,new THREE.MeshStandardMaterial({color,roughness:0.65,emissive:color,emissiveIntensity:em}));
+      m.position.set(hxToWorld(hx),y,hzToWorld(hz)); m.castShadow=true; this.scene.add(m); return m; };
+    const defs:{kind:string;name:string;x:number;y:number;z:number;color:number;geo:THREE.BufferGeometry}[]=[
+      {kind:"ice",name:"冰块",x:13.5,y:0.85,z:9.5,color:0xbfe6f2,geo:new THREE.BoxGeometry(0.42,0.3,0.42)},
+      {kind:"ice",name:"冰块",x:57.5,y:0.85,z:13.5,color:0xbfe6f2,geo:new THREE.BoxGeometry(0.42,0.3,0.42)},
+      {kind:"oil",name:"机油",x:84.5,y:0.85,z:37.5,color:0x2a2a30,geo:new THREE.CylinderGeometry(0.16,0.18,0.5,12)},
+    ];
+    for(const d of defs){ const mesh=mk(d.x,d.y,d.z,d.geo,d.color,0.22);
+      this.pickups23.push({kind:d.kind,name:d.name,pos:mesh.position.clone(),mesh,taken:false}); }
+    mk(12.5,1.05,1.2,new THREE.BoxGeometry(0.55,0.4,0.4),0xc8ccd0,0.12); // kitchen toaster
+    this.tvMesh=mk(9.5,1.15,43.5,new THREE.BoxGeometry(1.5,0.95,0.18),0x9fb6c4,0.3); // living TV
+    mk(44.5,1.35,19.5,new THREE.BoxGeometry(1.9,2.5,0.22),0x5a3a4a,0.08); // curtain
+    mk(71.5,0.7,44.5,new THREE.CylinderGeometry(0.45,0.55,1.3,14),0x3a5a6a,0.1); // basement pump
+    this.beamMesh=mk(144.5,2.5,12.5,new THREE.BoxGeometry(3.2,0.28,0.35),0x6e5638,0.07); // attic beam
+  }
+  private line23():string{ const b:string[]=[];
+    if(this.toastT>=0)b.push(`🍞烤面包${Math.ceil(this.toastT)}秒后弹起`);
+    if(this.ice)b.push(`🧊冰块${this.ice}[潜行互动撒]`);
+    if(this.oil)b.push(`🛢机油${this.oil}[潜行互动泼]`);
+    if(this.tvT>0)b.push(`📺电视雪花${Math.ceil(this.tvT)}秒`);
+    if(this.curtainT>0)b.push(`🪟窗帘躲藏${Math.ceil(this.curtainT)}秒`);
+    if(this.pumpT>0)b.push(`🚰水泵运转${Math.ceil(this.pumpT)}秒`);
+    if(this.dustT>0)b.push(`🌫阁楼落灰${Math.ceil(this.dustT)}秒`);
+    return b.length?" · "+b.join(" "):""; }
+  private near23Spot(){ return this.near17(12.5,1.2,2.2)||this.near17(9.5,43.5,2.4)||this.near17(44.5,19.5,2.3)||this.near17(71.5,44.5,2.4)||this.near17(144.5,12.5,2.4); }
+  private prompt23():string|null{
+    for(const p of this.pickups23) if(!p.taken&&p.pos.distanceTo(this.player.pos)<1.8) return `捡${p.name}`;
+    if(this.near17(12.5,1.2,2.2)) return this.toastT>=0?`烤面包机加热中——${Math.ceil(this.toastT)}秒后弹起`:this.toastCd>0?`烤面包机冷却 ${Math.ceil(this.toastCd)} 秒`:"给烤面包机定时——12秒后弹起声引她来厨房";
+    if(this.near17(9.5,43.5,2.4)) return this.tvT>0?"电视雪花噪音响着——她会来客厅查":this.tvCd>0?`电视冷却 ${Math.ceil(this.tvCd)} 秒`:"开客厅电视——雪花噪音把她引来客厅";
+    if(this.near17(44.5,19.5,2.3)) return this.curtainT>0?"躲在窗帘后面——再按互动出来（最多16秒）":"钻到窗帘后面躲藏（她很难察觉，最多16秒）";
+    if(this.near17(71.5,44.5,2.4)) return this.pumpT>0?"水泵运转中——水声把她引向地下":this.pumpCd>0?`水泵冷却 ${Math.ceil(this.pumpCd)} 秒`:"开地下水泵——水声把她引来地下";
+    if(this.near17(144.5,12.5,2.4)) return this.dustT>0?`阁楼落灰中 ${Math.ceil(this.dustT)} 秒——她更难察觉`:this.dustCd>0?`横梁冷却 ${Math.ceil(this.dustCd)} 秒`:"摇阁楼横梁——落灰遮眼，她更难察觉你";
+    if(this.player.sneaking&&!this.near23Spot()){
+      if(this.ice>0) return "撒冰块——她踩中滑倒8秒（40秒融化）";
+      if(this.oil>0) return "泼机油——她踩中滑倒12秒"; }
+    return null;
+  }
+  private interact23():boolean{
+    for(const p of this.pickups23){ if(!p.taken&&p.pos.distanceTo(this.player.pos)<1.8){
+      p.taken=true;p.mesh.visible=false;this.audio.pickup();
+      if(p.kind==="ice"){this.ice++;this.toast(`拿到冰块（${this.ice}）——潜行时按互动撒脚下，她踩中滑倒8秒`);}
+      else {this.oil++;this.toast(`拿到机油（${this.oil}）——潜行时按互动泼脚下，她踩中滑倒12秒`);}
+      this.pushHud(true);return true; } }
+    if(this.near17(12.5,1.2,2.2)){
+      if(this.toastT>=0){this.toast("烤面包机已经定时了");return true;}
+      if(this.toastCd>0){this.toast(`烤面包机冷却 ${Math.ceil(this.toastCd)} 秒`);return true;}
+      this.toastT=12;this.audio.click();
+      this.toast("烤面包机定时12秒——弹起声会引她来厨房，先去别处搜");
+      this.pushHud(true);return true; }
+    if(this.near17(9.5,43.5,2.4)){
+      if(this.tvT>0){this.toast("电视正响着");return true;}
+      if(this.tvCd>0){this.toast(`电视冷却 ${Math.ceil(this.tvCd)} 秒`);return true;}
+      this.tvT=16;this.tvPulse=0;this.audio.click();
+      this.toast("电视雪花噪音响起来——她会来客厅查，快绕开");
+      if(this.settings.subtitles)this.showSubtitle("客厅电视雪花噪音");
+      this.pushHud(true);return true; }
+    if(this.near17(44.5,19.5,2.3)){
+      if(this.curtainT>0){this.curtainT=0;this.toast("从窗帘后面钻出来了");this.pushHud(true);return true;}
+      const e=this.activeEnemy;
+      if(e&&e.state==="chase"&&e.pos.distanceTo(this.player.pos)<6){this.toast("她正盯着你——钻窗帘后会被拖出来，先甩开视线");return true;}
+      this.curtainT=16;this.audio.creak("wardrobe");
+      this.toast("躲到窗帘后面——她很难察觉你，最多16秒，再按互动出来");
+      this.pushHud(true);return true; }
+    if(this.near17(71.5,44.5,2.4)){
+      if(this.pumpT>0){this.toast("水泵正转着");return true;}
+      if(this.pumpCd>0){this.toast(`水泵冷却 ${Math.ceil(this.pumpCd)} 秒`);return true;}
+      this.pumpT=14;this.pumpPulse=0;this.audio.click();
+      this.toast("水泵轰隆隆转起来——水声把她引向地下，快上楼");
+      if(this.settings.subtitles)this.showSubtitle("地下水泵声");
+      this.pushHud(true);return true; }
+    if(this.near17(144.5,12.5,2.4)){
+      if(this.dustT>0){this.toast("灰正落着");return true;}
+      if(this.dustCd>0){this.toast(`横梁冷却 ${Math.ceil(this.dustCd)} 秒`);return true;}
+      this.dustT=25;this.audio.creak("wardrobe");
+      this.unlockAchievement("dust-fall");
+      this.toast("横梁一摇灰扑扑落下来——25秒内在阁楼她更难察觉你");
+      this.pushHud(true);return true; }
+    if(this.player.sneaking&&!this.near23Spot()&&(this.ice>0||this.oil>0)){
+      const useIce=this.ice>0;
+      if(useIce)this.ice--; else this.oil--;
+      this.audio.click();
+      const mesh=new THREE.Mesh(new THREE.CircleGeometry(0.7,16),
+        new THREE.MeshStandardMaterial({color:useIce?0xbfe6f2:0x1c1c22,roughness:0.3,emissive:useIce?0xbfe6f2:0x1c1c22,emissiveIntensity:0.3}));
+      mesh.rotation.x=-Math.PI/2;mesh.position.set(this.player.pos.x,0.03,this.player.pos.z);
+      this.scene.add(mesh);
+      if(useIce){ if(this.icePile)this.scene.remove(this.icePile.mesh);
+        this.icePile={pos:this.player.pos.clone(),mesh,t:40};
+        this.toast("冰块撒下了——她踩中滑倒8秒，40秒后融化"); }
+      else { if(this.oilPile)this.scene.remove(this.oilPile.mesh);
+        this.oilPile={pos:this.player.pos.clone(),mesh};
+        this.toast("机油泼下了——她踩中滑倒12秒"); }
+      this.pushHud(true);return true; }
+    return false;
+  }
+  private update23(dt:number){
+    this.toastCd=Math.max(0,this.toastCd-dt); this.tvCd=Math.max(0,this.tvCd-dt);
+    this.pumpCd=Math.max(0,this.pumpCd-dt); this.dustCd=Math.max(0,this.dustCd-dt);
+    const e=this.activeEnemy; const t=performance.now()/1000;
+    if(this.toastT>=0){ this.toastT-=dt;
+      if(this.toastT<0){ this.toastCd=60;
+        const tp=new THREE.Vector3(hxToWorld(12.5),0,hzToWorld(1.2));
+        e?.hearNoise(tp,42,"decoy");this.audio.stinger(0.55);
+        this.unlockAchievement("toaster-pop");
+        if(this.settings.subtitles)this.showSubtitle("厨房烤面包弹起声");
+        this.toast("烤面包弹起来了——她正往厨房去");this.pushHud(true);} }
+    if(this.icePile){ this.icePile.t-=dt;
+      if(this.icePile.t<=0){this.scene.remove(this.icePile.mesh);this.icePile=null;this.toast("冰块融化了");this.pushHud(true);}
+      else if(e&&!e.downed&&e.state!=="dormant"&&e.pos.distanceTo(this.icePile.pos)<1.6){
+        this.scene.remove(this.icePile.mesh);this.icePile=null;
+        e.knockDown(8);e.raiseAnger(1);this.audio.stinger(0.5);this.vibrate(60);
+        this.unlockAchievement("ice-slip");
+        this.toast("她踩中冰块滑倒了——8秒，快跑！");
+        if(this.settings.subtitles)this.showSubtitle("她滑倒的声音");this.pushHud(true); } }
+    if(this.oilPile&&e&&!e.downed&&e.state!=="dormant"&&e.pos.distanceTo(this.oilPile.pos)<1.6){
+      this.scene.remove(this.oilPile.mesh);this.oilPile=null;
+      e.knockDown(12);e.raiseAnger(1);this.audio.stinger(0.55);this.vibrate(70);
+      this.toast("她踩中机油滑倒了——12秒，快跑！");
+      if(this.settings.subtitles)this.showSubtitle("她滑倒的声音");this.pushHud(true); }
+    if(this.tvT>0){ this.tvT-=dt; this.tvPulse-=dt;
+      if(this.tvMesh)(this.tvMesh.material as THREE.MeshStandardMaterial).emissiveIntensity=0.25+Math.abs(Math.sin(t*17))*0.75;
+      const vp=new THREE.Vector3(hxToWorld(9.5),0,hzToWorld(43.5));
+      if(this.tvPulse<=0){this.tvPulse=3;e?.hearNoise(vp,40,"decoy");}
+      if(e&&!e.downed&&e.state!=="dormant"&&e.pos.distanceTo(vp)<3){
+        this.tvT=0;this.tvCd=75;e.raiseAnger(1);this.audio.stinger(0.55);this.vibrate(60);
+        this.unlockAchievement("tv-static");
+        this.toast("她把电视砸坏了——更生气了，冷却75秒");this.pushHud(true);
+      } else if(this.tvT<=0){this.tvCd=75;this.toast("电视雪花停了——冷却75秒");this.pushHud(true);} }
+    if(this.curtainT>0){ this.curtainT-=dt;
+      if(e)e.noticeMult*=0.15;
+      if(this.curtainT<=0){this.toast("窗帘晃动太明显——躲不住了，快走");this.pushHud(true);} }
+    if(this.pumpT>0){ this.pumpT-=dt; this.pumpPulse-=dt;
+      const pp=new THREE.Vector3(hxToWorld(71.5),0,hzToWorld(44.5));
+      if(this.pumpPulse<=0){this.pumpPulse=3;e?.hearNoise(pp,42,"decoy");}
+      if(e&&!e.downed&&e.state!=="dormant"&&e.pos.distanceTo(pp)<3){
+        this.pumpT=0;this.pumpCd=70;e.raiseAnger(1);this.audio.stinger(0.5);this.vibrate(50);
+        this.toast("她把水泵关掉了——更生气了，冷却70秒");this.pushHud(true);
+      } else if(this.pumpT<=0){this.pumpCd=70;this.toast("水泵停了——冷却70秒");this.pushHud(true);} }
+    if(this.dustT>0){ this.dustT-=dt;
+      if(this.beamMesh)this.beamMesh.rotation.z=Math.sin(t*2.4)*0.04;
+      if(e&&this.near17(144.5,12.5,6))e.noticeMult*=0.45;
+      if(this.dustT<=0){this.dustCd=70;if(this.beamMesh)this.beamMesh.rotation.z=0;
+        this.toast("灰落完了——冷却70秒");this.pushHud(true);} }
+  }
   private portalInReach(): { label: string; to: { x: number; z: number }; lockedTool?: string } | null {
     for (const p of PORTALS) {
       const ends: [{ x: number; z: number }, { x: number; z: number }][] = [
@@ -3624,6 +3785,7 @@ export class Engine {
       return;
     }
     const camDir = this.player.camera.getWorldDirection(this.vCamDir);
+    if (this.interact23()) return;
     if (this.interact22()) return;
     if (this.interact21()) return;
     if (this.interact20()) return;
@@ -3988,6 +4150,7 @@ export class Engine {
       this.update20(dt);
       this.update21(dt);
       this.update22(dt);
+      this.update23(dt);
       // v0.4 broken attic floor: fall to foyer, loud
       this.brokenFloorCd = Math.max(0, this.brokenFloorCd - dt);
       if (this.brokenFloorCd <= 0 && !this.hiding.active) {
@@ -4088,7 +4251,8 @@ export class Engine {
       const door = this.level.doorInReach(this.player.camera.position, camDir);
       const escP = this.escapeInReach();
       const portalP = this.portalInReach();
-      if (this.prompt22()) prompt = this.prompt22();
+      if (this.prompt23()) prompt = this.prompt23();
+      else if (this.prompt22()) prompt = this.prompt22();
       else if (this.prompt21()) prompt = this.prompt21();
       else if (this.prompt20()) prompt = this.prompt20();
       else if (this.prompt19()) prompt = this.prompt19();
@@ -4439,7 +4603,7 @@ export class Engine {
         (this.signalBattery ? " · 🔋信号电池" : "") +
         (this.signalT >= 0 ? ` · 📡信号${Math.ceil(this.signalT)}秒` : "") +
         this.compassHint() +
-        this.line17() + this.line18() + this.line19() + this.line20() + this.line21() + this.line22() +
+        this.line17() + this.line18() + this.line19() + this.line20() + this.line21() + this.line22() + this.line23() +
         this.stagingLine() + this.routeChecklist() +
         (this.day > 1 ? ` · 📈第${this.day}天她更快听更远` : "") +
         (this.droppedTools.length ? ` · 🧲地上:${this.droppedTools.map((d) => TOOL_NAMES[d.tool]).join("、")}` : "") +
