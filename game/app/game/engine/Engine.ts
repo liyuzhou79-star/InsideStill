@@ -153,7 +153,7 @@ export class Engine {
   /** seconds until she (re)activates after wake-up */
   private wakeDelayT = Engine.FIRST_SPAWN_DELAY;
   private secondSpawnT = -1; // v0.87 stagger second hunter
-  private dripT = 4; private promptT = 0; private hudT = 0; // v0.92 prompt scan throttle // v0.88 ambient drips
+  private dripT = 4; private promptT = 0; // v0.92 prompt scan throttle // v0.88 ambient drips
   /** v0.2 held door tools */
   private tools = new Set<string>();
   private items: Items;
@@ -568,9 +568,8 @@ export class Engine {
       // origin is meaningless — far-hiding them deleted every wall when the
       // player was in upper/attic zones (layers visible stacked). Exempt
       // large-bounds and instanced meshes, and restore any already hidden.
-      const geo = m.geometry as THREE.BufferGeometry;
-      if (!geo.boundingSphere) geo.computeBoundingSphere();
-      if ((m as THREE.InstancedMesh).isInstancedMesh || (geo.boundingSphere?.radius ?? 0) > 8) {
+      if (m.userData.laowuExempt === undefined) { const geo = m.geometry as THREE.BufferGeometry; if (!geo.boundingSphere) geo.computeBoundingSphere(); m.userData.laowuExempt = (m as THREE.InstancedMesh).isInstancedMesh || (geo.boundingSphere?.radius ?? 0) > 8; } // v0.97 cache exempt check
+      if (m.userData.laowuExempt) {
         if (m.userData.laowuFarHidden) { m.visible = true; m.userData.laowuFarHidden = false; }
         if (m.userData.laowuShadowCulled) { m.castShadow = true; m.userData.laowuShadowCulled = false; }
         continue;
@@ -1980,7 +1979,7 @@ export class Engine {
     this.hudTimer -= dt;
     if (this.hudTimer <= 0 && (this.state === "playing" || this.state === "dying")) {
       this.hudTimer = this.cheatCfg.espLine ? 0.03 : 0.12;
-      this.hudT -= dt; if (this.hudT <= 0) { this.hudT = 0.1; this.pushHud(); } // v0.96 HUD 10Hz, less React churn
+      this.pushHud();
     }
   };
 
