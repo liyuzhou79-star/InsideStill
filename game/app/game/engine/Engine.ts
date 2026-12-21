@@ -253,6 +253,7 @@ export class Engine {
   private nextAmbientEvent = 18;
   /** v0.5 atmosphere: blackout seconds left, radio event timer, lightning */
   private blackoutT = 0;
+  private apparition: THREE.Group | null = null; private apparitionT = 0; private nextApparition = 40; // v0.116 corridor apparition
   private nextRadioEvent = 55;
   private lightningT = 0;
   private lightningLight: THREE.AmbientLight | null = null;
@@ -352,6 +353,11 @@ export class Engine {
     const moon = new THREE.DirectionalLight(0x8fb4e8, 0.35);
     moon.position.set(18, 30, -12);
     this.scene.add(moon);
+    { const g = new THREE.Group(); const dark = new THREE.MeshBasicMaterial({ color: 0x050505 }); const pale = new THREE.MeshBasicMaterial({ color: 0xd8d2c4 });
+      const body = new THREE.Mesh(new THREE.ConeGeometry(0.42, 1.7, 10), dark); body.position.y = 0.85; g.add(body);
+      const head = new THREE.Mesh(new THREE.SphereGeometry(0.21, 12, 10), pale); head.position.y = 1.78; head.scale.y = 1.35; g.add(head);
+      for (const dx of [-0.08, 0.08]) { const eye = new THREE.Mesh(new THREE.SphereGeometry(0.035, 8, 8), dark); eye.position.set(dx, 1.84, 0.18); g.add(eye); }
+      g.visible = false; this.scene.add(g); this.apparition = g; }
     this.audio.onEvent = (text) => { if (this.settings.subtitles) this.showSubtitle(text); };
     this.audio.onLightning = () => { this.lightningT = 0.55; this.vibrate(35); };
 
@@ -2105,6 +2111,17 @@ export class Engine {
     //  - flare: a DEAD light down some corridor sputters alive, then dies
     //    again (lure — something to walk toward)
     this.nextAmbientEvent -= dt;
+    // v0.116 apparition: brief figure ahead in corridor, gone when approached
+    if (this.apparitionT > 0) { this.apparitionT -= dt; if (this.apparitionT <= 0 && this.apparition) this.apparition.visible = false; }
+    this.nextApparition -= dt;
+    if (this.nextApparition <= 0 && this.state === "playing" && this.activeEnemy?.state !== "chase" && this.apparition) {
+      this.nextApparition = 45 + Math.random() * 35;
+      const fx = -Math.sin(this.player.yaw), fz = -Math.cos(this.player.yaw);
+      this.apparition.position.set(this.player.pos.x + fx * 9, 0, this.player.pos.z + fz * 9);
+      this.apparition.lookAt(this.player.pos.x, 0, this.player.pos.z);
+      this.apparition.visible = true; this.apparitionT = 0.8;
+      this.audio.stinger(0.4); this.fearSpike = Math.min(1, this.fearSpike + 0.35); this.vibrate(40);
+    }
     if (this.nextAmbientEvent <= 0 && this.state === "playing") {
       this.nextAmbientEvent = randRange(Math.random, 16, 38);
       if (this.activeEnemy?.state !== "chase") {
