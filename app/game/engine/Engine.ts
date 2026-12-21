@@ -919,7 +919,7 @@ export class Engine {
   // breaks the house's hold on the front door.
 
   /** How long after wake-up she starts moving. */
-  private static readonly FIRST_SPAWN_DELAY = 15;
+  private static readonly FIRST_SPAWN_DELAY = 8;
 
   private spawnTier(tier: number) {
     if (this.spawning || tier >= ENEMIES.length) return;
@@ -1893,7 +1893,7 @@ export class Engine {
       if (this.mode.id !== "practice" && this.wakeDelayT > 0) {
         this.wakeDelayT -= dt;
         if (this.wakeDelayT <= 0) {
-          if (!this.activeEnemy && !this.spawning) { this.spawnTier(0); this.spawnTier(1); }
+          if (!this.activeEnemy && !this.spawning) { this.spawnTier(0); if (this.difficulty.id !== "easy") this.spawnTier(1); }
           else if (this.activeEnemy && this.activeEnemy.state === "dormant") {
             this.activeEnemy.activate(this.level.entitySpawnCell);
             this.audio.stinger(0.55);
