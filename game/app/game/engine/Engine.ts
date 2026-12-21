@@ -1048,6 +1048,7 @@ export class Engine {
     this.pushHud(true);
   }
 
+  private maxLives() { return this.difficulty.id === "easy" ? 4 : this.difficulty.id === "fast" ? 2 : 3; }
   /** v0.2: caught before day 5 = wake up next day, progress kept. */
   private nextDay() {
     this.catches++;
@@ -1075,7 +1076,7 @@ export class Engine {
     this.player.trappedT = 0;
     this.player.battery = Math.max(this.player.battery, 0.5);
     this.setState("playing");
-    this.toast(`她抓到你了——还剩 ${3 - this.day + 1} 命`);
+    this.toast(`她抓到你了——还剩 ${this.maxLives() - this.day + 1} 命`); // v0.91 lives by difficulty
     this.pushHud(true);
   }
 
@@ -1191,7 +1192,7 @@ export class Engine {
     this.pushHud(true);
   }
   cheatSkipDay() {
-    if (this.day >= 3) { this.toast("只剩最后一命了"); return; }
+    if (this.day >= this.maxLives()) { this.toast("只剩最后一命了"); return; }
     this.nextDay();
   }
   cheatKnockDown() {
@@ -1997,7 +1998,7 @@ export class Engine {
     this.player.shake = 0.7;
 
     if (this.deathT >= 1) {
-      if (this.day < 3) { // v0.77 three lives
+      if (this.day < this.maxLives()) { // v0.91 lives: easy 4 / normal 3 / fast 2
         this.nextDay(); // v0.2 five-day system
         return;
       }
