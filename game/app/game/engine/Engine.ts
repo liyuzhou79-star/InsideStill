@@ -2272,7 +2272,7 @@ export class Engine {
     }
     if (eDist < 8) entityFear = Math.max(entityFear, 0.8);
 
-    this.fearSpike = Math.max(0, this.fearSpike - dt * 0.25);
+    this.fearSpike = Math.max(0, this.fearSpike - dt * (this.player.sneaking ? 0.45 : 0.25)); // v0.110 crouching calms fear faster
     // v0.106 research: staring at her face drains stamina; look away to recover
     if (hunter && eDist < 18) { const cd=this.player.camera.getWorldDirection(this.vCamDir); const tx=hunter.pos.x-playerPos.x, tz=hunter.pos.z-playerPos.z; const tl=Math.hypot(tx,tz)||1; const facing=(cd.x*tx+cd.z*tz)/tl; if (facing > 0.9) { this.player.stamina=Math.max(0,this.player.stamina-dt*0.12); this.fearSpike=Math.min(1,this.fearSpike+dt*0.35); } else if (facing < 0) { this.fearSpike=Math.max(0,this.fearSpike-dt*0.5); } } // v0.109 research: turning away calms fear faster
     if (this.player.exhausted && Math.random() < dt * 0.5) this.enemies.forEach((en) => en.hearNoise(this.player.pos, 7)); // v0.108 exhausted panting gives you away
