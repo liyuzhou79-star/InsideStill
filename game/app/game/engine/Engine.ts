@@ -153,6 +153,7 @@ export class Engine {
   /** seconds until she (re)activates after wake-up */
   private wakeDelayT = Engine.FIRST_SPAWN_DELAY;
   private secondSpawnT = -1; // v0.87 stagger second hunter
+  private dripT = 4; // v0.88 ambient drips
   /** v0.2 held door tools */
   private tools = new Set<string>();
   private items: Items;
@@ -550,7 +551,7 @@ export class Engine {
   private cullFarShadows(dt: number) {
     this.shadowCullT -= dt;
     if (this.shadowCullT > 0) return;
-    this.shadowCullT = 0.5;
+    this.shadowCullT = 0.8; // v0.88 less cull scan
     this.level.setVisibleZone(this.level.zoneOfWorld(this.player.pos.x, this.player.pos.z)); // v0.74 only current floor renders
     // v0.63 full-scene traverse only every ~4s (new casters are rare after
     // build); the distance check itself runs on the cached set.
@@ -1847,6 +1848,10 @@ export class Engine {
           this.fx.setSize(w, h, this.renderer.getPixelRatio());
         }
       }
+    }
+    if (this.state === "playing") {
+      this.dripT -= dt;
+      if (this.dripT <= 0) { this.dripT = 3 + Math.random() * 7; this.audio.drip(Math.random() * 2 - 1, 0.015 + Math.random() * 0.03); }
     }
     if (this.dust && this.dust.visible) {
       this.dust.position.set(this.player.pos.x, 0.2 + Math.sin(t * 0.13) * 0.15, this.player.pos.z);

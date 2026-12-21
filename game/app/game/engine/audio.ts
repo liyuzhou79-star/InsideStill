@@ -849,6 +849,21 @@ export class GameAudio {
     this.play("doorOpen", { vol: 0.8 });
   }
 
+  /** v0.88 cellar drip, positional synth plink */
+  drip(pan: number, vol: number) {
+    if (!this.ctx) return;
+    const ctx = this.ctx, t = ctx.currentTime;
+    const o = ctx.createOscillator(); o.type = "sine";
+    o.frequency.setValueAtTime(1400 + Math.random() * 500, t);
+    o.frequency.exponentialRampToValueAtTime(700, t + 0.09);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(vol, t);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.16);
+    const pn = ctx.createStereoPanner(); pn.pan.value = Math.max(-1, Math.min(1, pan));
+    o.connect(g); g.connect(pn); pn.connect(this.sfx);
+    o.start(t); o.stop(t + 0.2);
+  }
+
   /** v0.86 positional door: volume/pan by distance, locked rattle lower. */
   doorAt(dist: number, pan: number, kind: "open" | "close" | "locked" | "forced") {
     if (!this.ctx || dist > 34) return;
