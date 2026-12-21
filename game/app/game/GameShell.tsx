@@ -1,0 +1,1373 @@
+"use client";
+
+import dynamic from "next/dynamic";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import type { Engine, EngineCallbacks, GameState, HudState } from "./engine/Engine";
+
+const GameCanvas = dynamic(() => import("./GameCanvas"), { ssr: false });
+
+const INITIAL_HUD: HudState = {
+  kills: 0,
+  day: 1,
+  preset: 1,
+  locks: "大门锁 0/3",
+  downedLeft: 0,
+  stamina: 1,
+  prompt: null,
+  objective: "找开锁工具——她在家",
+  flashlight: true,
+  sneaking: false,
+  cheats: null,
+  enemy: null,
+  weapon: null,
+  slots: null,
+  hitFlash: false,
+  hidden: null,
+  battery: 1,
+  difficulty: "正常",
+  notes: "0/6",
+  trappedLeft: 0,
+  esp: null,
+  esp2: null,
+  floor: "上层",
+  subtitle: null,
+  breath: 1,
+  breathHold: false,
+  pack: "",
+  timer: "0:00",
+  safePad: null, mood: "屋里安静", mode: "普通", fps: 60, quality: "自动", hasMap: false,
+};
+
+interface SoundSettings {
+  master: number; music: number; sfx: number;
+  subtitles: boolean; vibration: boolean;
+}
+const DEFAULT_SOUND: SoundSettings = {
+  master: 1, music: 1, sfx: 1, subtitles: true, vibration: true,
+};
+function loadSound(): SoundSettings {
+  try {
+    const raw = localStorage.getItem("laowu-sound");
+    if (raw) return { ...DEFAULT_SOUND, ...JSON.parse(raw) };
+  } catch { /* default */ }
+  return DEFAULT_SOUND;
+}
+
+export const APP_VERSION = "0.83-test";
+const SAVE_KEYS_PREFIX = "laowu-";
+function collectSave(): string {
+  const data: Record<string, string> = {};
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith(SAVE_KEYS_PREFIX) && k !== "laowu-save-v1") data[k] = localStorage.getItem(k) ?? "";
+    }
+  } catch { /* ignore */ }
+  return btoa(unescape(encodeURIComponent(JSON.stringify({ v: 1, app: "laowu", data }))));
+}
+function applySaveCode(code: string): boolean {
+  try {
+    const obj = JSON.parse(decodeURIComponent(escape(atob(code.trim())))) as { app?: string; data?: Record<string, string> };
+    if (obj.app !== "laowu" || !obj.data) return false;
+    for (const [k, v] of Object.entries(obj.data)) if (k.startsWith(SAVE_KEYS_PREFIX)) localStorage.setItem(k, v);
+    return true;
+  } catch { return false; }
+}
+function saveSummary() {
+  let st: Record<string, number> = {}; let col = 0;
+  try {
+    st = JSON.parse(localStorage.getItem("laowu-stats") ?? "{}");
+    col = (JSON.parse(localStorage.getItem("laowu-collections") ?? "[]") as string[]).length;
+  } catch { /* fresh */ }
+  return { runs: st.runs ?? 0, escapes: st.escapes ?? 0, fastest: st.fastest ?? 0, col };
+}
+
+/** banner subtitle per objective phase (objective text before the dash) */
+const OBJECTIVE_HINTS: Record<string, string> = {
+  "找开锁工具": "黄铜钥匙、断线钳、撬棍——开大门三道锁",
+  "去大门开锁": "玄关南墙就是大门",
+  "门开了，快跑": "冲出去，别回头",
+};
+
+/** per-killer death screen titles */
+const DEATH_TITLES: Record<string, string> = {
+  devil: "她抓到你了",
+  "old-lady": "她抓到你了",
+};
+
+export default function GameShell() {
+  const engineRef = useRef<Engine | null>(null);
+  const autoStartRef = useRef(false);
+  const [runId, setRunId] = useState(0);
+  const [state, setState] = useState<GameState>("idle");
+  const [booted, setBooted] = useState(false);
+  const [hud, setHud] = useState<HudState>(INITIAL_HUD);
+  const [stats, setStats] = useState<{ seconds: number; kills: number; enemy: string | null }>({
+    seconds: 0,
+    kills: 0,
+    enemy: null,
+  });
+  const [toast, setToast] = useState<string | null>(null);
+  const [resuming, setResuming] = useState(false);
+  const [banner, setBanner] = useState<{ title: string; hint: string } | null>(null);
+  const [showCredits, setShowCredits] = useState(false);
+  const [showSettings, setShowSettings] = useState(false);
+  const [saveCode, setSaveCode] = useState("");
+  const [saveMsg, setSaveMsg] = useState("");
+  const [logOn, setLogOn] = useState<boolean>(() => { try { return localStorage.getItem("laowu-log") === "1"; } catch { return false; } });
+  const [sensitivity, setSensitivity] = useState<number>(() => { try { return Number(localStorage.getItem("laowu-sensitivity") ?? 1) || 1; } catch { return 1; } });
+  // v0.60 display feel: FOV/bob/brightness/grain/subtitle size/touch opacity
+  const [display, setDisplay] = useState<{fov:number;bob:number;brightness:number;grain:number;subSize:number;touchOpacity:number}>(() => {
+    const def = { fov: 72, bob: 1, brightness: 1, grain: 1, subSize: 13, touchOpacity: 1 };
+    try { return { ...def, ...JSON.parse(localStorage.getItem("laowu-display") ?? "{}") }; } catch { return def; }
+  });
+  const applyDisplay = (patch: Partial<typeof display>) => {
+    const next = { ...display, ...patch };
+    setDisplay(next);
+    try { localStorage.setItem("laowu-display", JSON.stringify(next)); } catch { /* ignore */ }
+    engineRef.current?.applyDisplaySettings(next);
+  };
+  const [showCheats, setShowCheats] = useState(false);
+  const [cheat, setCheat] = useState({
+    playerSpeed: 1, enemySpeed: 1, invincible: false,
+    deaf: false, blind: false, frozen: false, noclip: false, fly: false,
+    espOutline: false, espFill: false, espLine: false,
+  });
+  // floating cheat button position (top-center default, draggable)
+  const [cheatPos, setCheatPos] = useState<{ x: number; y: number } | null>(null);
+  const cheatDragRef = useRef<{ dx: number; dy: number; sx: number; sy: number; moved: boolean } | null>(null);
+  const titlePressRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const applyCheat = (patch: Partial<typeof cheat>) => {
+    const next = { ...cheat, ...patch };
+    setCheat(next);
+    const eng = engineRef.current;
+    if (eng) { Object.assign(eng.cheatCfg, next); eng.cheatApply(); }
+  };
+  const [sound, setSound] = useState<SoundSettings>(loadSound);
+  const applySound = (patch: Partial<SoundSettings>) => {
+    const next = { ...sound, ...patch };
+    setSound(next);
+    try { localStorage.setItem("laowu-sound", JSON.stringify(next)); } catch { /* ignore */ }
+    engineRef.current?.applyAudioSettings(next);
+  };
+  const [difficulty, setDifficulty] = useState<string>(() => {
+    try { return localStorage.getItem("laowu-difficulty") ?? "normal"; } catch { return "normal"; }
+  });
+  const pickDifficulty = (id: string) => {
+    setDifficulty(id);
+    try { localStorage.setItem("laowu-difficulty", id); } catch { /* ignore */ }
+    resetRun(false); // engine reads difficulty at construction
+  };
+  const [mode, setMode] = useState<string>(() => {
+    try { return localStorage.getItem("laowu-mode") ?? "normal"; } catch { return "normal"; }
+  });
+  const pickMode = (id: string) => {
+    setMode(id);
+    try { localStorage.setItem("laowu-mode", id); } catch { /* ignore */ }
+    resetRun(false);
+  };
+  const [enemyLook, setEnemyLook] = useState<string>(() => {
+    try { return localStorage.getItem("laowu-enemy-look") ?? "witch"; } catch { return "witch"; }
+  });
+  const pickLook = (id: string) => {
+    setEnemyLook(id);
+    try { localStorage.setItem("laowu-enemy-look", id); } catch { /* ignore */ }
+    resetRun(false);
+  };
+  const [quality, setQuality] = useState<string>(() => {
+    try { return localStorage.getItem("laowu-quality") ?? "auto"; } catch { return "auto"; }
+  });
+  const pickQuality = (id: string) => {
+    setQuality(id);
+    try { localStorage.setItem("laowu-quality", id); } catch { /* ignore */ }
+    engineRef.current?.applyQuality(id);
+  };
+  const isTouch = useMediaQuery("(pointer: coarse)");
+  const portrait = useMediaQuery("(orientation: portrait)");
+
+  const bannerKindRef = useRef("");
+  const bannerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const isTouchRef = useRef(false);
+  useEffect(() => {
+    isTouchRef.current = isTouch;
+  }, [isTouch]);
+
+  const callbacksRef = useRef<EngineCallbacks>({
+    onState: (s) => {
+      setState(s);
+      if (s !== "paused") setResuming(false); // clears "RESUMING…" feedback
+    },
+    onHud: (h) => {
+      setHud(h);
+      // Big objective banner whenever the objective *phase* changes (run
+      // start, armed, tier transitions, door open) — not on every HUD tick.
+      // New players were missing the tiny corner text entirely.
+      const kind = h.objective.split("—")[0].trim();
+      if (kind !== bannerKindRef.current) {
+        bannerKindRef.current = kind;
+        setBanner({ title: h.objective, hint: OBJECTIVE_HINTS[kind] ?? "" });
+        if (bannerTimerRef.current) clearTimeout(bannerTimerRef.current);
+        bannerTimerRef.current = setTimeout(() => setBanner(null), 5200);
+      }
+    },
+    onStats: (s) => setStats(s),
+    onToast: (m) => setToast(m),
+  });
+
+  const handleReady = useCallback((engine: Engine) => {
+    engineRef.current = engine;
+    engine.applyAudioSettings(loadSound());
+    setBooted(true);
+    if (autoStartRef.current) {
+      autoStartRef.current = false;
+      engine.start();
+    }
+  }, []);
+
+  // Toasts fade out on their own.
+  useEffect(() => {
+    if (!toast) return;
+    const id = setTimeout(() => setToast(null), toast.length > 18 ? 6500 : 3200);
+    return () => clearTimeout(id);
+  }, [toast]);
+
+  // Rotating to portrait mid-run pauses the game (phones play landscape).
+  useEffect(() => {
+    if (isTouch && portrait) engineRef.current?.pause();
+  }, [isTouch, portrait]);
+
+  const begin = () => { engineRef.current?.start(); };
+  const resume = () => {
+    setResuming(true);
+    engineRef.current?.resume();
+  };
+  /** Tear down the current run and remount a fresh engine. */
+  const resetRun = (autoStart: boolean) => {
+    autoStartRef.current = autoStart;
+    setBooted(false);
+    setState("idle");
+    setHud(INITIAL_HUD);
+    setBanner(null);
+    setShowCredits(false);
+    bannerKindRef.current = ""; // next run re-announces the objective
+    if (bannerTimerRef.current) clearTimeout(bannerTimerRef.current);
+    engineRef.current = null;
+    setRunId((r) => r + 1);
+  };
+  const retry = () => resetRun(true);
+  const exitToMenu = () => resetRun(false);
+
+  const mmss = useMemo(() => {
+    const m = Math.floor(stats.seconds / 60);
+    const s = stats.seconds % 60;
+    return `${m}:${s.toString().padStart(2, "0")}`;
+  }, [stats.seconds]);
+
+  return (
+    <div className="fixed inset-0 select-none overflow-hidden bg-black">
+      <style>{`@font-face{font-family:"Creepster";src:url("./assets/fonts/Creepster-Regular.ttf") format("truetype");font-display:swap}@font-face{font-family:"XiangcuiHorror";src:url("./assets/fonts/xiangcui-subset.woff2") format("woff2");font-display:swap}`}</style>
+      <GameCanvas key={runId} callbacksRef={callbacksRef} onReady={handleReady} />
+
+      {/* dev/cheat toast — sits above everything */}
+      {toast && (
+        <div className="font-elite pointer-events-none absolute left-1/2 top-[8%] z-20 -translate-x-1/2 border border-emerald-200/20 bg-black/80 px-5 py-2 text-[12px] tracking-[0.25em] text-emerald-100/90 shadow-[0_0_30px_rgba(0,0,0,0.8)]">
+          {toast}
+        </div>
+      )}
+
+      {/* phones must play in landscape */}
+      {isTouch && portrait && (
+        <div className="absolute inset-0 z-30 flex flex-col items-center justify-center gap-6 bg-[#0a0905]/97">
+          <div className="phone-spin h-16 w-10 rounded-md border-2 border-amber-100/60" />
+
+          <div className="font-elite text-lg tracking-[0.35em] text-amber-100/80">
+            ROTATE YOUR DEVICE
+          </div>
+          <p className="font-elite max-w-xs text-center text-xs leading-5 tracking-[0.15em] text-amber-100/40">
+            the house only exists in landscape
+          </p>
+        </div>
+      )}
+
+      {/* touch controls */}
+      {isTouch && !portrait && state === "playing" && (
+        <TouchControls
+          engineRef={engineRef}
+          prompt={hud.prompt}
+          flashlight={hud.flashlight}
+          sneaking={hud.sneaking}
+          weapon={hud.weapon}
+            held={hud.locks}
+          hasMap={hud.hasMap}
+          opacity={display.touchOpacity}
+        />
+      )}
+
+      {/* ------------------------------ HUD ------------------------------ */}
+      {(state === "playing" || state === "dying") && (
+        <div className="pointer-events-none absolute inset-0 cursor-none">
+          {/* P5 occlusion: peering out of a hiding spot. The wardrobe is
+              near-black with a thin door-crack slit; under the bed the
+              frame and shadow swallow the top and bottom of the view. */}
+          {hud.hidden === "wardrobe" && (
+            <div
+              className="absolute inset-0"
+              style={{
+                background:
+                  "linear-gradient(90deg, rgba(2,1,0,0.985) 0%, rgba(2,1,0,0.985) 40%, rgba(2,1,0,0.72) 46%, rgba(2,1,0,0.38) 50%, rgba(2,1,0,0.72) 54%, rgba(2,1,0,0.985) 60%, rgba(2,1,0,0.985) 100%)",
+              }}
+            />
+          )}
+          {hud.hidden === "under-bed" && (
+            <div
+              className="absolute inset-0"
+              style={{
+                background:
+                  "linear-gradient(180deg, rgba(2,1,0,0.94) 0%, rgba(2,1,0,0.62) 30%, rgba(2,1,0,0.14) 60%, rgba(2,1,0,0.6) 100%)",
+              }}
+            />
+          )}
+
+          {/* v0.3 ESP antenna line: top-center -> her head (red; grandpa=blue reserved) */}
+          {hud.esp && (
+            <svg className="absolute inset-0 h-full w-full" viewBox="0 0 100 100" preserveAspectRatio="none">
+              <line x1={50} y1={0} x2={hud.esp.x} y2={hud.esp.y} stroke="#ff2a2a" strokeWidth={0.35} />
+              <circle cx={hud.esp.x} cy={hud.esp.y} r={1.1} fill="none" stroke="#ff2a2a" strokeWidth={0.35} />
+            </svg>
+          )}
+
+          {/* crosshair (dims while hidden — nothing to aim at in here) */}
+          <div
+            className={`absolute left-1/2 top-1/2 h-1 w-1 -translate-x-1/2 -translate-y-1/2 rounded-full ${
+              hud.hidden ? "bg-amber-100/15" : "bg-amber-100/40"
+            }`}
+          />
+
+          {/* hit marker — brief red × when an attack connects */}
+          {hud.hitFlash && (
+            <div className="font-elite absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 text-xl leading-none text-red-400/90 [text-shadow:0_0_10px_rgba(255,60,60,0.7)]">
+              ×
+            </div>
+          )}
+
+          {hud.esp2 && (
+            <svg className="pointer-events-none absolute inset-0 z-20 h-full w-full" viewBox="0 0 100 100" preserveAspectRatio="none">
+              <line x1={50} y1={0} x2={hud.esp2.x} y2={hud.esp2.y} stroke="#2a7fff" strokeWidth={0.35} />
+              <circle cx={hud.esp2.x} cy={hud.esp2.y} r={1.1} fill="none" stroke="#2a7fff" strokeWidth={0.35} />
+            </svg>
+          )}
+
+          {hud.trappedLeft > 0 && (
+            <div className="font-elite absolute bottom-[24%] left-1/2 -translate-x-1/2 animate-pulse text-lg tracking-[0.3em] text-red-300 [text-shadow:0_0_16px_rgba(255,40,40,0.7)]">
+              被夹住了！挣脱中… {hud.trappedLeft}
+            </div>
+          )}
+
+          {/* equipped weapon + ammo, slot hints (not while hidden) */}
+          {hud.weapon && !hud.hidden && (
+            <div className="font-elite absolute bottom-10 right-5 text-right">
+              <div className="text-sm tracking-[0.3em] text-amber-100/85 [text-shadow:0_0_12px_rgba(255,220,150,0.35)]">
+                {hud.weapon.name}
+                {hud.weapon.ammo !== null && (
+                  <span className={hud.weapon.ammo === 0 ? "text-red-300/90" : ""}>
+                    {" "}• {hud.weapon.ammo}
+                  </span>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* stamina */}
+          {hud.stamina < 0.995 && (
+            <div className="absolute bottom-9 left-1/2 h-[3px] w-44 -translate-x-1/2 overflow-hidden rounded bg-white/10">
+              <div
+                className={`h-full transition-[width] duration-150 ${
+                  hud.stamina < 0.25 ? "bg-red-400/80" : "bg-amber-100/70"
+                }`}
+                style={{ width: `${hud.stamina * 100}%` }}
+              />
+            </div>
+          )}
+
+          {/* v0.5 sound subtitles */}
+          {hud.subtitle && (
+            <div className="font-elite absolute bottom-[11%] left-1/2 -translate-x-1/2 whitespace-nowrap rounded bg-black/65 px-4 py-1.5 tracking-[0.2em] text-amber-50/95" style={{ fontSize: display.subSize }}>
+              {hud.subtitle}
+            </div>
+          )}
+
+          {/* v0.5 breath meter while hidden */}
+          {hud.hidden && (
+            <div className="absolute bottom-[21%] left-1/2 w-44 -translate-x-1/2 text-center">
+              <div className="font-elite mb-1 text-[11px] tracking-[0.3em] text-sky-100/80">
+                {hud.breathHold ? "屏息中…" : "按潜行键屏息"}
+              </div>
+              <div className="h-[4px] overflow-hidden rounded bg-white/10">
+                <div
+                  className={`h-full transition-[width] duration-150 ${hud.breath < 0.3 ? "bg-red-400/90" : "bg-sky-200/80"}`}
+                  style={{ width: `${hud.breath * 100}%` }}
+                />
+              </div>
+            </div>
+          )}
+
+          {/* interaction prompt */}
+          {hud.prompt && !isTouch && (
+            <div className="font-elite absolute bottom-[18%] left-1/2 -translate-x-1/2 animate-pulse text-base tracking-[0.3em] text-amber-100/90 [text-shadow:0_0_12px_rgba(255,220,150,0.5)]">
+              {hud.prompt}
+            </div>
+          )}
+        </div>
+      )}
+
+
+
+      {/* v0.3 cheat menu: floating circular button (top-center, draggable) */}
+      <div
+        className="absolute z-40"
+        style={
+          cheatPos
+            ? { left: cheatPos.x, top: cheatPos.y }
+            : { left: "50%", top: 10, transform: "translateX(-50%)" }
+        }
+      >
+        <button
+          aria-label="作弊菜单"
+          aria-expanded={showCheats}
+          className={`flex h-14 w-14 touch-none select-none items-center justify-center rounded-full border-2 text-[12px] font-bold tracking-widest shadow-[0_4px_18px_rgba(0,0,0,0.65)] backdrop-blur ${showCheats ? "border-red-300 bg-red-600/90 text-white" : "border-red-500/80 bg-[#14161c]/90 text-red-100"}`}
+          onPointerDown={(e) => {
+            const r = e.currentTarget.getBoundingClientRect();
+            cheatDragRef.current = { dx: e.clientX - r.left, dy: e.clientY - r.top, sx: e.clientX, sy: e.clientY, moved: false };
+            try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* WebView quirk */ }
+          }}
+          onPointerMove={(e) => {
+            const d = cheatDragRef.current;
+            if (!d) return;
+            // v0.4 fix: tap vs drag by 12px threshold. v0.3 marked any
+            // pointermove jitter as a drag, so taps never toggled.
+            if (!d.moved && Math.hypot(e.clientX - d.sx, e.clientY - d.sy) < 12) return;
+            d.moved = true;
+            setCheatPos({
+              x: Math.max(0, Math.min(window.innerWidth - 56, e.clientX - d.dx)),
+              y: Math.max(0, Math.min(window.innerHeight - 56, e.clientY - d.dy)),
+            });
+          }}
+          onPointerUp={() => {
+            if (cheatDragRef.current && !cheatDragRef.current.moved) setShowCheats((v) => !v);
+            cheatDragRef.current = null;
+          }}
+          onPointerCancel={() => { cheatDragRef.current = null; }}
+        >
+          {showCheats ? "关闭" : "作弊"}
+        </button>
+        {showCheats && (
+          <div className="absolute left-1/2 top-14 max-h-[78vh] w-72 -translate-x-1/2 overflow-y-auto rounded-2xl border border-white/10 bg-[#14161c]/95 p-4 shadow-[0_12px_40px_rgba(0,0,0,0.8)] backdrop-blur">
+            <div className="mb-3 text-center text-sm font-bold tracking-[0.3em] text-red-100">作弊菜单</div>
+            <div className="mb-3 text-center text-[11px] text-zinc-400">ESP 与全部作弊默认关闭，点开关才开</div>
+            <div className="flex flex-col gap-3 text-[13px] text-zinc-200">
+              <label className="block">
+                <span className="mb-1 flex justify-between"><span>玩家速度</span><span className="text-red-300">×{cheat.playerSpeed.toFixed(1)}</span></span>
+                <input type="range" min={0.5} max={3} step={0.1} value={cheat.playerSpeed}
+                  onChange={(e) => applyCheat({ playerSpeed: Number(e.target.value) })} className="w-full accent-red-500" />
+              </label>
+              <label className="block">
+                <span className="mb-1 flex justify-between"><span>她速度</span><span className="text-red-300">×{cheat.enemySpeed.toFixed(1)}</span></span>
+                <input type="range" min={0} max={2} step={0.1} value={cheat.enemySpeed}
+                  onChange={(e) => applyCheat({ enemySpeed: Number(e.target.value) })} className="w-full accent-red-500" />
+              </label>
+              {([
+                ["invincible", "无敌（抓不到）"],
+                ["deaf", "她耳聋"],
+                ["blind", "她眼瞎"],
+                ["frozen", "她冻结"],
+                ["noclip", "穿墙"],
+                ["fly", "飞行（空格升/Z降）"],
+                ["espOutline", "ESP 描边"],
+                ["espFill", "ESP 隔墙填充"],
+                ["espLine", "ESP 天线线"],
+              ] as const).map(([key, label]) => (
+                <button key={key} onClick={() => applyCheat({ [key]: !cheat[key] })}
+                  className="flex items-center justify-between rounded-lg bg-white/5 px-3 py-2">
+                  <span>{label}</span>
+                  <span className={`relative h-6 w-11 rounded-full transition-colors ${cheat[key] ? "bg-red-500" : "bg-zinc-600"}`}>
+                    <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-white transition-all ${cheat[key] ? "left-[22px]" : "left-0.5"}`} />
+                  </span>
+                </button>
+              ))}
+              <div className="grid grid-cols-2 gap-2">
+                <button className="rounded-lg bg-white/8 px-2 py-2.5" onClick={() => engineRef.current?.cheatUnlockAll()}>解锁全部锁</button>
+                <button className="rounded-lg bg-white/8 px-2 py-2.5" onClick={() => engineRef.current?.cheatGiveAll()}>给工具武器</button>
+                <button className="rounded-lg bg-white/8 px-2 py-2.5" onClick={() => engineRef.current?.cheatSkipDay()}>跳到下一天</button>
+                <button className="rounded-lg bg-white/8 px-2 py-2.5" onClick={() => engineRef.current?.cheatKnockDown()}>立刻放倒她</button>
+                <button className="rounded-lg bg-white/8 px-2 py-2.5" onClick={() => engineRef.current?.cheatFullBattery()}>手电回满</button>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <span className="text-zinc-400">预设</span>
+                {[1, 2, 3, 4, 5].map((n) => (
+                  <button key={n} className="flex-1 rounded-lg bg-white/8 py-2"
+                    onClick={() => {
+                      try { localStorage.setItem("laowu-preset", String(n - 1)); } catch { /* ignore */ }
+                      setShowCheats(false);
+                      resetRun(false);
+                    }}>{n}</button>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* --------------------------- START MENU --------------------------- */}
+      {state === "idle" && (
+        <div onPointerDown={() => engineRef.current?.unlockAudio()}>
+        <Overlay vhs>
+          {showCredits ? (
+            <>
+              <h2 className="vhs-title font-elite text-3xl tracking-[0.35em] text-amber-50/90">
+                关于
+              </h2>
+              <div className="mt-5 flex w-full max-w-md items-center gap-4 rounded-3xl border border-amber-100/20 bg-black/50 px-6 py-5">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src="./icon.png" alt="" className="h-16 w-16 rounded-2xl" />
+                <div className="text-left">
+                  <div className="font-elite text-xl tracking-[0.25em] text-amber-50">老屋惊魂</div>
+                  <div className="font-elite mt-1 text-[12px] tracking-[0.2em] text-amber-100/50">版本 v{APP_VERSION} · AGPLv3 开源</div>
+                </div>
+              </div>
+              <div className="mt-4 w-full max-w-md overflow-hidden rounded-2xl border border-amber-100/15 bg-black/40 text-left">
+                <div className="font-elite px-5 pt-3 text-[11px] tracking-[0.4em] text-amber-100/40">关于</div>
+                {[
+                  ["查看源码", "github.com/liyuzhou79-star/TuxunLaowu", "https://github.com/liyuzhou79-star/TuxunLaowu"],
+                  ["开源许可", "本作改动 AGPLv3，上游代码 MIT", "https://github.com/liyuzhou79-star/TuxunLaowu/blob/main/LICENSE"],
+                  ["取得更新", "发布页下载最新测试版", "https://github.com/liyuzhou79-star/TuxunLaowu/releases"],
+                ].map(([t, sub, href]) => (
+                  <a key={t} href={href} target="_blank" rel="noopener noreferrer" className="flex items-center justify-between gap-3 px-5 py-3 hover:bg-white/5">
+                    <span><span className="font-elite block text-[14px] text-amber-50/90">{t}</span>
+                    <span className="font-elite block text-[11px] text-amber-100/40">{sub}</span></span>
+                    <span className="text-amber-100/40">›</span>
+                  </a>
+                ))}
+                <div className="font-elite px-5 pt-2 text-[11px] tracking-[0.4em] text-amber-100/40">侦错</div>
+                <button className="flex w-full items-center justify-between px-5 py-3 text-left hover:bg-white/5"
+                  onClick={() => { const n = !logOn; setLogOn(n); try { localStorage.setItem("laowu-log", n ? "1" : "0"); } catch { /* ignore */ } }}>
+                  <span><span className="font-elite block text-[14px] text-amber-50/90">保存日志</span>
+                  <span className="font-elite block text-[11px] text-amber-100/40">记录版本与存档摘要，方便反馈问题</span></span>
+                  <span className={`relative h-6 w-11 shrink-0 rounded-full ${logOn ? "bg-amber-200" : "bg-zinc-600"}`}>
+                    <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-white transition-all ${logOn ? "left-[22px]" : "left-0.5"}`} /></span>
+                </button>
+                <button className="flex w-full items-center justify-between px-5 py-3 text-left hover:bg-white/5"
+                  onClick={() => {
+                    const sm = saveSummary();
+                    const text = `老屋惊魂 v${APP_VERSION} 日志\n总局 ${sm.runs} 逃脱 ${sm.escapes} \n难度 ${difficulty} 模式 ${mode} 形象 ${enemyLook} 画质 ${quality}\n`;
+                    const a = document.createElement("a");
+                    a.href = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
+                    a.download = "laowu-log.txt"; a.click(); URL.revokeObjectURL(a.href);
+                  }}>
+                  <span><span className="font-elite block text-[14px] text-amber-50/90">导出日志</span>
+                  <span className="font-elite block text-[11px] text-amber-100/40">下载 laowu-log.txt</span></span>
+                  <span className="text-amber-100/40">›</span>
+                </button>
+              </div>
+              <div className="font-elite mt-8 flex max-h-[62vh] max-w-md flex-col items-center gap-3 overflow-y-auto text-center text-[13px] leading-6 tracking-[0.12em] text-amber-100/55">
+                <p>关于 / 致谢</p>
+                <p>感谢上游开源游戏作者 Profexor（jennofrie/Horror-Granny，代码 MIT 许可证），本作在其基础上二次修改，上游版权声明保留于 LICENSE。</p>
+                <p className="text-amber-100/35">
+                  感谢 CC0 / CC-BY 素材作者：Kenney、Kevin MacLeod、TinyWorlds、Bob Smaude、Ko'asuna、ExileGL，以及 Sketchfab 模型作者 Vlasov Daniil、Slayer4Demons、Oliver Triplett、SuperMopsek、Kuutti Siitonen、donnichols、glezova、Coozy、MaX3Dd、Matthew Collings、sergeilihandristov、FordVFX、MAR.COS.、Marsy、Meerschaum Digital 等；完整署名与来源见 public/assets/ATTRIBUTION.md。
+                </p>
+                <p className="text-amber-100/35">
+                  感谢 Three.js、Next.js、React、WebAudio 等开源项目。敌人形象模型：女巫、白裙女鬼与拄拐老太太来自 Mint（mint.gg）CC0 1.0 静态模型，游戏内程序化动画。钢琴采样：Salamander Grand Piano（雅马哈 C5 真钢琴录音），Alexander Holm，CC BY 3.0，经 Tone.js 分发。
+                </p>
+                <p className="text-amber-100/35">
+                  感谢 Granny Wiki 贡献者的参考文档，帮助我们理解恐怖逃脱玩法的房间功能与连接逻辑；我们只学习机制与结构原则，户型、角色、素材与文本均为自有。
+                </p>
+                <p className="text-amber-100/35">
+                  本作受经典恐怖逃脱游戏启发，与 DVloper 无任何隶属、合作或背书关系；未使用其模型、贴图、声音、名字或代码。
+                </p>
+                <p className="text-amber-100/35">
+                  本作改动以 AGPLv3 开源；作弊菜单与 ESP 默认关闭，在面板里手动开启。
+                </p>
+                <GalleryBlock />
+              </div>
+              <div className="mt-7 flex items-center gap-8">
+                <GitHubBadge />
+                
+              </div>
+              <ArmedButton
+                onClick={() => setShowCredits(false)}
+                className="font-elite mt-10 border border-amber-100/30 px-10 py-2.5 text-sm tracking-[0.4em] text-amber-100/70 transition-all hover:border-amber-100/80 hover:bg-amber-100/5"
+              >
+                返回
+              </ArmedButton>
+            </>
+) : showSettings ? (
+            <>
+              <h2 className="vhs-title font-elite text-3xl tracking-[0.35em] text-amber-50/90">设置</h2>
+              <div className="mt-2 flex w-full max-w-md flex-col items-center pb-2">
+              <div className="mt-7 flex items-center gap-3">
+                <span className="font-elite text-[12px] tracking-[0.3em] text-amber-100/40">难度</span>
+                {[
+                  { id: "easy", name: "简单" },
+                  { id: "normal", name: "正常" },
+                  { id: "fast", name: "飞快" },
+                ].map((d) => (
+                  <button
+                    key={d.id}
+                    onClick={() => pickDifficulty(d.id)}
+                    className={`font-elite border px-5 py-2 text-sm tracking-[0.3em] transition-all ${
+                      difficulty === d.id
+                        ? "border-amber-100 bg-amber-100/90 text-black"
+                        : "border-amber-100/35 text-amber-100/65 hover:border-amber-100/80"
+                    }`}
+                  >
+                    {d.name}
+                  </button>
+                ))}
+              </div>
+
+
+              {/* v0.6 enemy appearance picker + real 3D drag preview */}
+              <div className="mt-4 w-full max-w-md rounded-xl border border-amber-100/15 bg-black/40 px-5 py-4">
+                <div className="font-elite mb-3 text-center text-[12px] tracking-[0.4em] text-amber-100/60">
+                  敌人形象（拖动预览可旋转，全身）
+                </div>
+                <LookPreview look={enemyLook} />
+                <div className="mt-3 grid grid-cols-3 gap-2">
+                  {[
+                    { id: "witch", name: "女巫" },
+                    { id: "witch-red", name: "血裙女巫" },
+                    { id: "ghost", name: "白裙女鬼" },
+                    { id: "ghost-pale", name: "苍白女鬼" },
+                    { id: "cane", name: "拄拐老太太" },
+                    { id: "procedural", name: "程序化老太太" },
+                  ].map((o) => (
+                    <button key={o.id} onClick={() => pickLook(o.id)}
+                      className={`font-elite whitespace-normal break-keep border px-2 py-2 text-[13px] leading-5 tracking-normal transition-all ${
+                        enemyLook === o.id
+                          ? "border-amber-100 bg-amber-100/90 text-black"
+                          : "border-amber-100/35 text-amber-100/60"}`}>
+                      {o.name}
+                    </button>
+                  ))}
+                </div>
+                <div className="font-elite mt-2 text-center text-[10px] tracking-[0.15em] text-amber-100/35">
+                  女巫/白裙女鬼/拄拐为 CC0 静态模型，游戏内程序化摆动动画；默认女巫
+                </div>
+              </div>
+
+              {/* v0.10 quality tiers */}
+              <div className="mt-4 w-full max-w-md rounded-xl border border-amber-100/15 bg-black/40 px-5 py-4">
+                <div className="font-elite mb-3 text-center text-[12px] tracking-[0.4em] text-amber-100/60">画质</div>
+                <div className="grid grid-cols-4 gap-2">
+                  {[
+                    { id: "auto", name: "自动" },
+                    { id: "smooth", name: "流畅" },
+                    { id: "balanced", name: "均衡" },
+                    { id: "pretty", name: "精美" },
+                  ].map((q) => (
+                    <button key={q.id} onClick={() => pickQuality(q.id)}
+                      className={`font-elite whitespace-normal break-keep border px-2 py-2 text-[13px] leading-5 transition-all ${
+                        quality === q.id ? "border-amber-100 bg-amber-100/90 text-black" : "border-amber-100/35 text-amber-100/60"}`}>
+                      {q.name}
+                    </button>
+                  ))}
+                </div>
+                <div className="font-elite mt-2 text-center text-[10px] leading-4 tracking-[0.12em] text-amber-100/35">
+                  自动按帧率调分辨率 · 流畅关泛光降阴影保帧 · 精美全开 · 点选立刻生效
+                </div>
+              </div>
+
+              {/* v0.5 sound settings */}
+              <div className="mt-4 w-full max-w-md rounded-xl border border-amber-100/15 bg-black/40 px-5 py-4">
+                <div className="font-elite mb-3 text-center text-[12px] tracking-[0.4em] text-amber-100/60">
+                  声音设置
+                </div>
+                {([
+                  ["master", "主音量"],
+                  ["music", "音乐"],
+                  ["sfx", "音效"],
+                ] as const).map(([key, label]) => (
+                  <label key={key} className="font-elite mb-2 flex items-center gap-3 text-[12px] tracking-[0.2em] text-amber-100/70">
+                    <span className="w-14">{label}</span>
+                    <input
+                      type="range" min={0} max={1} step={0.05} value={sound[key]}
+                      onChange={(e) => applySound({ [key]: Number(e.target.value) })}
+                      className="flex-1 accent-amber-200"
+                    />
+                    <span className="w-10 text-right">{Math.round(sound[key] * 100)}%</span>
+                  </label>
+                ))}
+                <div className="mt-3 flex justify-center gap-3">
+                  {([
+                    ["subtitles", "声音字幕"],
+                    ["vibration", "振动反馈"],
+                  ] as const).map(([key, label]) => (
+                    <button
+                      key={key}
+                      onClick={() => applySound({ [key]: !sound[key] })}
+                      className={`font-elite border px-4 py-1.5 text-[12px] tracking-[0.25em] transition-all ${
+                        sound[key]
+                          ? "border-amber-100 bg-amber-100/90 text-black"
+                          : "border-amber-100/35 text-amber-100/60"
+                      }`}
+                    >
+                      {label}{sound[key] ? " 开" : " 关"}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="mt-4 w-full max-w-md rounded-xl border border-amber-100/15 bg-black/40 px-5 py-4">
+                <div className="font-elite mb-3 text-center text-[12px] tracking-[0.4em] text-amber-100/60">手感与画面</div>
+                <label className="font-elite flex items-center gap-3 text-[12px] tracking-[0.2em] text-amber-100/70">
+                  <span className="w-14">看向</span>
+                  <input type="range" min={0.4} max={2} step={0.1} value={sensitivity}
+                    onChange={(e) => { const v = Number(e.target.value); setSensitivity(v); try { localStorage.setItem("laowu-sensitivity", String(v)); } catch { /* ignore */ } }}
+                    className="flex-1 accent-amber-200" />
+                  <span className="w-10 text-right">×{sensitivity.toFixed(1)}</span>
+                </label>
+                {([
+                  ["视野", display.fov, 60, 90, 1, (v:number)=>applyDisplay({fov:v}), `${Math.round(display.fov)}°`],
+                  ["头晃", display.bob*100, 0, 100, 5, (v:number)=>applyDisplay({bob:v/100}), `${Math.round(display.bob*100)}%`],
+                  ["亮度", display.brightness*100, 70, 140, 5, (v:number)=>applyDisplay({brightness:v/100}), `${Math.round(display.brightness*100)}%`],
+                  ["噪点", display.grain*100, 0, 100, 5, (v:number)=>applyDisplay({grain:v/100}), `${Math.round(display.grain*100)}%`],
+                  ["字幕", display.subSize, 11, 20, 1, (v:number)=>applyDisplay({subSize:v}), `${Math.round(display.subSize)}px`],
+                  ["按钮", display.touchOpacity*100, 30, 100, 5, (v:number)=>applyDisplay({touchOpacity:v/100}), `${Math.round(display.touchOpacity*100)}%`],
+                ] as [string,number,number,number,number,(v:number)=>void,string][]).map(([label,val,min,max,step,onChange,show]) => (
+                  <label key={label} className="font-elite mt-2 flex items-center gap-3 text-[12px] tracking-[0.2em] text-amber-100/70">
+                    <span className="w-14">{label}</span>
+                    <input type="range" min={min} max={max} step={step} value={val}
+                      onChange={(e) => onChange(Number(e.target.value))}
+                      className="flex-1 accent-amber-200" />
+                    <span className="w-10 text-right">{show}</span>
+                  </label>
+                ))}
+              </div>
+
+              <div className="mt-4 w-full max-w-md rounded-xl border border-amber-100/15 bg-black/40 px-5 py-4">
+                <div className="font-elite mb-3 text-center text-[12px] tracking-[0.4em] text-amber-100/60">存档管理</div>
+                <div className="grid grid-cols-2 gap-2">
+                  <button className="font-elite border border-amber-100/35 px-2 py-2 text-[13px] text-amber-100/75"
+                    onClick={() => { const c = collectSave(); setSaveCode(c); try { localStorage.setItem("laowu-save-v1", c); } catch { /* ignore */ }
+                      void navigator.clipboard?.writeText(c).catch(() => {}); setSaveMsg("存档码已生成并复制，粘贴保存好"); }}>导出存档码</button>
+                  <button className="font-elite border border-amber-100/35 px-2 py-2 text-[13px] text-amber-100/75"
+                    onClick={() => { if (applySaveCode(saveCode)) { setSaveMsg("导入成功，正在重开…"); setTimeout(() => resetRun(false), 600); } else setSaveMsg("存档码不对，检查粘贴内容"); }}>导入存档码</button>
+                </div>
+                <textarea value={saveCode} onChange={(e) => setSaveCode(e.target.value)} rows={3}
+                  placeholder="导出后这里会出现存档码；导入时把存档码粘贴到这里"
+                  className="font-elite mt-2 w-full rounded border border-amber-100/20 bg-black/50 px-3 py-2 text-[11px] text-amber-100/80" />
+                {saveMsg && <div className="font-elite mt-2 text-center text-[11px] text-amber-100/60">{saveMsg}</div>}
+                <div className="mt-3 flex justify-center gap-3">
+                  <button className="font-elite border border-red-300/40 px-4 py-1.5 text-[12px] tracking-[0.25em] text-red-200/80"
+                    onClick={() => { if (saveMsg === "再点一次确认清空") {
+                        try { const ks: string[] = []; for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k?.startsWith("laowu-")) ks.push(k); } ks.forEach((k) => localStorage.removeItem(k)); } catch { /* ignore */ }
+                        setSaveMsg("已清空，正在重开…"); setTimeout(() => resetRun(false), 600);
+                      } else setSaveMsg("再点一次确认清空"); }}>清空存档</button>
+                </div>
+              </div>
+
+              </div>
+              <ArmedButton onClick={() => setShowSettings(false)}
+                className="font-elite mt-5 border border-amber-100/30 px-10 py-2.5 text-sm tracking-[0.4em] text-amber-100/70 transition-all hover:border-amber-100/80 hover:bg-amber-100/5">
+                返回
+              </ArmedButton>
+            </>
+          ) : (
+            <div className="fixed inset-0 z-20 h-[100dvh] w-screen overflow-hidden bg-[#0a0906]" onPointerDown={() => engineRef.current?.unlockAudio()}>
+              {/* v0.63 one-screen menu, no scrolling: PLAY/设置/QUIT left,
+                  title top-right, selected character large in doorway */}
+              <div className="absolute inset-0" style={{ background: "radial-gradient(ellipse at 54% 42%, #3a3226 0%, #1c1811 46%, #070605 100%)" }} />
+              <div className="absolute bottom-0 left-0 right-0 h-[26%]" style={{ background: "linear-gradient(to top,#241a10,#171208)", transform: "perspective(300px) rotateX(38deg)", transformOrigin: "bottom" }} />
+              <div className="absolute left-[54%] top-[3%] h-[94%] w-[34%] -translate-x-1/2 border-[10px] border-[#2e2417] bg-[#050403] shadow-[0_0_90px_rgba(0,0,0,0.95)_inset]" />
+              <div className="absolute right-[2%] top-[36%] hidden w-[20%] sm:block">
+                {[0,1,2,3,4].map((n) => (
+                  <div key={n} className="border-t-4 border-[#332818] bg-[#1a140d]" style={{ height: 22, marginLeft: n * 22 }} />
+                ))}
+              </div>
+              <div className="absolute left-[54%] top-0 h-full w-[46%] -translate-x-1/2">
+                <LookPreview look={enemyLook} variant="menu" />
+              </div>
+              <h1 className="font-horror-cn absolute right-5 top-3 select-none text-[12vh] leading-none tracking-[0.08em] text-amber-50/95 drop-shadow-[0_4px_14px_rgba(0,0,0,0.9)]"
+                onPointerDown={() => { titlePressRef.current = setTimeout(() => setShowCheats(true), 900); }}
+                onPointerUp={() => { if (titlePressRef.current) clearTimeout(titlePressRef.current); }}
+                onPointerLeave={() => { if (titlePressRef.current) clearTimeout(titlePressRef.current); }}>
+                老屋惊魂
+              </h1>
+              <div className="absolute left-7 top-1/2 flex -translate-y-1/2 flex-col items-start gap-[2.5vh]">
+                <button onClick={begin} disabled={!booted}
+                  className="font-horror-en text-[14vh] leading-none tracking-[0.06em] text-amber-50/95 drop-shadow-[0_4px_12px_rgba(0,0,0,0.9)] transition-transform hover:scale-105 disabled:opacity-40">
+                  {booted ? "PLAY" : "..."}
+                </button>
+                <button onClick={() => setShowSettings(true)}
+                  className="font-horror-cn text-[8vh] leading-none tracking-[0.25em] text-amber-100/85 drop-shadow-[0_4px_12px_rgba(0,0,0,0.9)] transition-transform hover:scale-105">
+                  设置
+                </button>
+                <button onClick={() => {
+                    const b = (window as unknown as { LaowuAssets?: { quitApp?: () => void } }).LaowuAssets;
+                    if (b?.quitApp) b.quitApp(); else { try { window.close(); } catch { /* stay */ } }
+                  }}
+                  className="font-horror-en text-[11vh] leading-none tracking-[0.06em] text-amber-100/70 drop-shadow-[0_4px_12px_rgba(0,0,0,0.9)] transition-transform hover:scale-105">
+                  QUIT
+                </button>
+              </div>
+              <div className="absolute bottom-3 right-5 flex items-center gap-5">
+                <button onClick={() => setShowCredits(true)} className="font-horror-cn text-lg tracking-[0.2em] text-amber-100/55 hover:text-amber-50">关于</button>
+                <span className="font-elite text-[11px] tracking-[0.3em] text-amber-100/30">v{APP_VERSION}</span>
+              </div>
+            </div>
+          )}
+        </Overlay>
+      </div>
+      )}
+
+      {/* ----------------------------- 已暂停 ----------------------------- */}
+      {state === "paused" && (
+        <Overlay>
+          <h2 className="font-elite text-4xl tracking-[0.3em] text-amber-100/80">
+            已暂停
+          </h2>
+          <p className="font-elite mt-4 text-sm tracking-[0.2em] text-amber-100/40">
+            她还在里面。她不会暂停。
+          </p>
+          <p className="font-elite mt-3 max-w-md text-center text-[12px] leading-6 tracking-[0.15em] text-amber-100/45">
+            命 {4 - hud.day} · {hud.floor} · {hud.objective} · {hud.locks || "空手"} · 手电{Math.round(hud.battery * 100)}% · {hud.fps}帧
+          </p>
+          <ArmedButton
+            onClick={resume}
+            disabled={resuming}
+            className="font-elite mt-8 border border-amber-100/30 px-10 py-3 tracking-[0.4em] text-amber-100/80 transition-all hover:border-amber-100/80 hover:bg-amber-100/5 disabled:opacity-50"
+          >
+            {resuming ? "恢复中…" : "继续"}
+          </ArmedButton>
+          <ArmedButton
+            onClick={exitToMenu}
+            className="font-elite mt-4 border border-amber-100/15 px-10 py-2.5 text-sm tracking-[0.4em] text-amber-100/45 transition-all hover:border-red-300/50 hover:text-red-200/80 disabled:opacity-50"
+          >
+            回到菜单
+          </ArmedButton>
+          <p className="font-elite mt-3 text-[10px] tracking-[0.25em] text-amber-100/20">
+            这一局没了。老屋留下了它。
+          </p>
+          <div className="mt-8 flex items-center gap-8">
+            <GitHubBadge />
+            
+          </div>
+        </Overlay>
+      )}
+
+      {/* ------------------------------ DEAD ------------------------------ */}
+      {state === "dead" && (
+        <Overlay tint="red">
+          <h2 className="font-elite glitch-text text-5xl tracking-[0.25em] text-red-300/90 [text-shadow:0_0_40px_rgba(255,40,40,0.4)]">
+            {DEATH_TITLES[stats.enemy ?? "devil"] ?? "她抓到你了"}
+          </h2>
+          <p className="font-elite mt-6 text-sm tracking-[0.25em] text-red-200/40">
+            命用完 · 存活 {mmss} · 放倒她 {stats.kills} 次
+          </p>
+          <p className="font-elite mt-2 text-xs tracking-[0.2em] text-red-200/30">
+            老屋留下了它抓住的东西。
+          </p>
+          <ArmedButton
+            onClick={retry}
+            className="font-elite mt-10 border border-red-300/30 px-10 py-3 tracking-[0.4em] text-red-200/80 transition-all hover:border-red-300/80 hover:bg-red-300/5 disabled:opacity-40"
+          >
+            再次醒来
+          </ArmedButton>
+        </Overlay>
+      )}
+
+      {/* ------------------------------ WON ------------------------------ */}
+      {state === "won" && (
+        <Overlay tint="light">
+          <h2 className="font-elite text-5xl tracking-[0.25em] text-amber-50 [text-shadow:0_0_50px_rgba(255,255,220,0.8)]">
+            你逃出来了
+          </h2>
+          <p className="font-elite mt-6 text-sm tracking-[0.25em] text-amber-100/60">
+            用时 {mmss} · 放倒她 {stats.kills} 次
+          </p>
+          <p className="font-elite mt-2 text-xs tracking-[0.2em] text-amber-100/40">
+            ……还是老屋故意放你走的？
+          </p>
+          <ArmedButton
+            onClick={retry}
+            className="font-elite mt-10 border border-amber-100/40 px-10 py-3 tracking-[0.4em] text-amber-100/90 transition-all hover:border-amber-100/90 hover:bg-amber-100/10 disabled:opacity-40"
+          >
+            再进去
+          </ArmedButton>
+          <GitHubBadge className="mt-8" label="上游代码 MIT 许可证" />
+        </Overlay>
+      )}
+    </div>
+  );
+}
+
+/**
+ * A button that ignores input for its first 450ms on screen — soaks up the
+ * second half of an accidental double-click (which used to instantly retry
+ * or quit a run the moment an overlay appeared).
+ */
+function ArmedButton({
+  children,
+  onClick,
+  className,
+  disabled,
+}: {
+  children: React.ReactNode;
+  onClick: () => void;
+  className?: string;
+  disabled?: boolean;
+}) {
+  const [armed, setArmed] = useState(false);
+  useEffect(() => {
+    const id = setTimeout(() => setArmed(true), 450);
+    return () => clearTimeout(id);
+  }, []);
+  return (
+    <button onClick={onClick} disabled={!armed || disabled} className={className}>
+      {children}
+    </button>
+  );
+}
+
+function GitHubBadge({
+  className = "",
+  label = "上游作者 Profexor（MIT）",
+}: {
+  className?: string;
+  label?: string;
+}) {
+  return (
+    <a
+      href="https://github.com/jennofrie"
+      target="_blank"
+      rel="noopener noreferrer"
+      className={`font-elite group flex items-center gap-2 text-[11px] tracking-[0.2em] text-amber-100/30 transition-all hover:text-amber-100/80 hover:[text-shadow:0_0_14px_rgba(255,220,140,0.4)] ${className}`}
+    >
+      <svg
+        viewBox="0 0 16 16"
+        aria-hidden="true"
+        className="h-4 w-4 fill-current opacity-70 transition-opacity group-hover:opacity-100"
+      >
+        <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z" />
+      </svg>
+      {label}
+    </a>
+  );
+}
+
+function XBadge({
+  className = "",
+  label = "@Profexor",
+}: {
+  className?: string;
+  label?: string;
+}) {
+  return (
+    <a
+      href="https://x.com/Profexor"
+      target="_blank"
+      rel="noopener noreferrer"
+      className={`font-elite group flex items-center gap-2 text-[11px] tracking-[0.2em] text-amber-100/30 transition-all hover:text-amber-100/80 hover:[text-shadow:0_0_14px_rgba(255,220,140,0.4)] ${className}`}
+    >
+      <svg
+        viewBox="0 0 24 24"
+        aria-hidden="true"
+        className="h-3.5 w-3.5 fill-current opacity-70 transition-opacity group-hover:opacity-100"
+      >
+        <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231 5.451-6.231Zm-1.161 17.52h1.833L7.084 4.126H5.117l11.966 15.644Z" />
+      </svg>
+      {label}
+    </a>
+  );
+}
+
+/* ------------------------------ touch UI ------------------------------ */
+
+function TouchControls({
+  engineRef,
+  prompt,
+  flashlight,
+  sneaking,
+  weapon,
+  held,
+  hasMap,
+  opacity,
+}: {
+  engineRef: React.RefObject<Engine | null>;
+  prompt: string | null;
+  flashlight: boolean;
+  sneaking: boolean;
+  weapon: HudState["weapon"];
+  held: string;
+  hasMap: boolean;
+  opacity: number;
+}) {
+  // v0.61 touch redo (original-like): floating joystick where thumb lands
+  // in left zone, look-drag anywhere else, per-pointerId tracking so
+  // move+look work with two fingers at once. Buttons are the only other
+  // touch targets; everything else is pointer-events-none.
+  const [stick, setStick] = useState<{ x: number; y: number; dx: number; dy: number } | null>(null);
+  const stickId = useRef<number | null>(null);
+  const stickBase = useRef({ x: 0, y: 0 });
+  const lookId = useRef<number | null>(null);
+  const lookLast = useRef({ x: 0, y: 0 });
+  const R = 52;
+
+  const stickMove = (cx: number, cy: number) => {
+    let dx = cx - stickBase.current.x, dy = cy - stickBase.current.y;
+    const m = Math.hypot(dx, dy);
+    if (m > R) { dx = (dx / m) * R; dy = (dy / m) * R; }
+    setStick({ x: stickBase.current.x, y: stickBase.current.y, dx, dy });
+    const nx = dx / R, ny = dy / R, mag = Math.hypot(nx, ny);
+    if (mag < 0.1) engineRef.current?.setTouchMove(0, 0);
+    else {
+      const scaled = Math.pow((mag - 0.1) / 0.9, 1.25) / mag;
+      engineRef.current?.setTouchMove(nx * scaled, ny * scaled);
+    }
+  };
+  const stickEnd = () => {
+    stickId.current = null; setStick(null);
+    engineRef.current?.setTouchMove(0, 0);
+  };
+  const btn = "font-elite pointer-events-auto flex h-14 w-14 items-center justify-center rounded-full border text-[12px] tracking-[0.1em] backdrop-blur-[2px]";
+  return (
+    <div className="pointer-events-none absolute inset-0 z-10 select-none" style={{ touchAction: "none", opacity }}>
+      {/* look layer: whole screen under buttons/joystick zone */}
+      <div
+        className="pointer-events-auto absolute inset-0"
+        style={{ touchAction: "none" }}
+        onPointerDown={(e) => {
+          if (lookId.current !== null) return;
+          lookId.current = e.pointerId;
+          lookLast.current = { x: e.clientX, y: e.clientY };
+          e.currentTarget.setPointerCapture(e.pointerId);
+        }}
+        onPointerMove={(e) => {
+          if (lookId.current !== e.pointerId) return;
+          let sens = 1;
+          try { sens = Number(localStorage.getItem("laowu-sensitivity") ?? 1) || 1; } catch { /* default */ }
+          engineRef.current?.touchLook((e.clientX - lookLast.current.x) * 2.6 * sens, (e.clientY - lookLast.current.y) * 2.6 * sens);
+          lookLast.current = { x: e.clientX, y: e.clientY };
+        }}
+        onPointerUp={(e) => { if (lookId.current === e.pointerId) lookId.current = null; }}
+        onPointerCancel={(e) => { if (lookId.current === e.pointerId) lookId.current = null; }}
+      />
+      {/* joystick zone: left-bottom 45% x 65%, floating base */}
+      <div
+        className="pointer-events-auto absolute bottom-0 left-0 h-[68%] w-[45%]"
+        style={{ touchAction: "none" }}
+        onPointerDown={(e) => {
+          if (stickId.current !== null) return;
+          stickId.current = e.pointerId;
+          stickBase.current = { x: e.clientX, y: e.clientY };
+          e.currentTarget.setPointerCapture(e.pointerId);
+          stickMove(e.clientX, e.clientY);
+        }}
+        onPointerMove={(e) => { if (stickId.current === e.pointerId) stickMove(e.clientX, e.clientY); }}
+        onPointerUp={(e) => { if (stickId.current === e.pointerId) stickEnd(); }}
+        onPointerCancel={(e) => { if (stickId.current === e.pointerId) stickEnd(); }}
+      />
+      {stick ? (
+        <div className="pointer-events-none absolute h-28 w-28 -translate-x-1/2 -translate-y-1/2 rounded-full border border-amber-100/30 bg-black/25"
+          style={{ left: stick.x, top: stick.y }}>
+          <div className="absolute left-1/2 top-1/2 h-12 w-12 rounded-full border border-amber-100/50 bg-amber-100/25"
+            style={{ transform: `translate(calc(-50% + ${stick.dx}px), calc(-50% + ${stick.dy}px))` }} />
+        </div>
+      ) : (
+        <div className="pointer-events-none absolute bottom-8 left-8 h-28 w-28 rounded-full border border-amber-100/20 bg-black/20">
+          <div className="absolute left-1/2 top-1/2 h-12 w-12 -translate-x-1/2 -translate-y-1/2 rounded-full border border-amber-100/30 bg-amber-100/15" />
+        </div>
+      )}
+      {/* crouch above joystick (original layout) */}
+      <button aria-label="蹲下潜行"
+        className={`${btn} absolute bottom-40 left-8 ${sneaking ? "border-amber-100/80 bg-amber-100/30 text-amber-50" : "border-amber-100/35 bg-black/35 text-amber-100/80"}`}
+        onPointerDown={(e) => { e.stopPropagation(); engineRef.current?.setSneak(!sneaking); }}>
+        蹲
+      </button>
+      {/* right thumb cluster: hand interact / drop / torch / shoot */}
+      <div className="absolute bottom-8 right-6 flex flex-col items-end gap-3">
+        {held && !weapon && (
+          <div className="font-elite pointer-events-none rounded-full border border-amber-100/30 bg-black/35 px-3 py-1 text-[12px] tracking-[0.15em] text-amber-100/85">{held}</div>
+        )}
+        {weapon && (
+          <div className="flex gap-3">
+            <button aria-label="换武器" className={`${btn} border-amber-100/35 bg-black/35 text-amber-100/80`}
+              onPointerDown={(e) => { e.stopPropagation(); engineRef.current?.touchCycleWeapon(); }}>换</button>
+            <button aria-label="射击" className={`${btn} h-16 w-16 border-red-300/60 bg-red-400/20 text-red-100`}
+              onPointerDown={(e) => { e.stopPropagation(); engineRef.current?.touchAttack(); }}>射</button>
+          </div>
+        )}
+        {prompt && (
+          <button aria-label={prompt}
+            className="font-elite pointer-events-auto max-w-[46vw] animate-pulse rounded-full border border-amber-100/70 bg-amber-100/20 px-5 py-3.5 text-sm tracking-[0.15em] text-amber-50 backdrop-blur-[2px]"
+            onPointerDown={(e) => { e.stopPropagation(); engineRef.current?.touchInteract(); }}>
+            ✋ {prompt.replace("[E] ", "").replace("互动：", "")}
+          </button>
+        )}
+        <div className="flex gap-3">
+          <button aria-label="丢弃" className={`${btn} border-amber-100/35 bg-black/35 text-amber-100/80`}
+            onPointerDown={(e) => { e.stopPropagation(); engineRef.current?.touchDrop(); }}>丢</button>
+          <button aria-label="手电" className={`${btn} ${flashlight ? "border-amber-100/70 bg-amber-100/25 text-amber-50" : "border-amber-100/35 bg-black/35 text-amber-100/80"}`}
+            onPointerDown={(e) => { e.stopPropagation(); engineRef.current?.touchTorch(); }}>灯</button>
+        </div>
+      </div>
+      <button aria-label="地图"
+        className={`font-elite pointer-events-auto absolute left-4 top-4 flex h-11 w-11 items-center justify-center rounded-full border text-[12px] ${hasMap ? "border-amber-100/70 bg-amber-100/25 text-amber-50" : "border-amber-100/25 bg-black/25 text-amber-100/40"}`}
+        onPointerDown={(e) => { e.stopPropagation(); engineRef.current?.toggleMap(); }}>
+        地图
+      </button>
+      <button aria-label="暂停"
+        className="font-elite pointer-events-auto absolute right-4 top-4 flex h-11 w-11 items-center justify-center rounded-full border border-amber-100/35 bg-black/35 text-[12px] text-amber-100/80"
+        onPointerDown={(e) => { e.stopPropagation(); engineRef.current?.pause(); }}>
+        ❚❚
+      </button>
+    </div>
+  );
+}
+
+function useMediaQuery(query: string) {
+  return useSyncExternalStore(
+    (onChange) => {
+      const mq = window.matchMedia(query);
+      mq.addEventListener("change", onChange);
+      return () => mq.removeEventListener("change", onChange);
+    },
+    () => window.matchMedia(query).matches,
+    () => false, // SSR: assume desktop, corrected on hydration
+  );
+}
+
+function LookPreview({ look, variant }: { look: string; variant?: "menu" }) {
+  const [loadError, setLoadError] = useState<string | null>(null);
+  useEffect(() => { setLoadError(null); }, [look]);
+  const ref = useRef<HTMLCanvasElement | null>(null);
+  useEffect(() => {
+    let dead = false;
+    let raf = 0;
+    let cleanup = () => {};
+    void (async () => {
+      const THREE = await import("three");
+      const canvas = ref.current;
+      if (!canvas || dead) return;
+      const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+      renderer.setSize(variant === "menu" ? 520 : 340, variant === "menu" ? 520 : 300, false);
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+      const scene = new THREE.Scene();
+      const cam = new THREE.PerspectiveCamera(variant === "menu" ? 38 : 34, variant === "menu" ? 1 : 340 / 300, 0.1, 50);
+      // v0.63 menu: close-up, upper body/face fills doorway (was distant)
+      cam.position.set(0, variant === "menu" ? 1.18 : 0.92, variant === "menu" ? 2.55 : 5.6);
+      cam.lookAt(0, variant === "menu" ? 1.02 : 0.82, 0);
+      scene.add(new THREE.AmbientLight(0xfff2dd, 2.4));
+      scene.add(new THREE.HemisphereLight(0xfff6e0, 0x334, 1.2));
+      const key = new THREE.DirectionalLight(0xffe6bb, 3.6);
+      key.position.set(2, 3, 3);
+      scene.add(key);
+      const rim = new THREE.DirectionalLight(0xaabbff, 1.6);
+      rim.position.set(-2, 2, -2);
+      scene.add(rim);
+      const holder = new THREE.Group();
+      scene.add(holder);
+      if (look === "procedural") {
+        const dress = new THREE.MeshStandardMaterial({ color: 0x3a3348, roughness: 0.95 });
+        const skin = new THREE.MeshStandardMaterial({ color: 0xd8c4ae, roughness: 0.85 });
+        const skirt = new THREE.Mesh(new THREE.CylinderGeometry(0.21, 0.42, 0.95, 14), dress);
+        skirt.position.y = 0.48;
+        const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.19, 0.34, 6, 12), dress);
+        torso.position.set(0, 1.12, 0.07); torso.rotation.x = 0.38;
+        const head = new THREE.Mesh(new THREE.SphereGeometry(0.135, 16, 13), skin);
+        head.position.set(0, 1.47, 0.17);
+        const bun = new THREE.Mesh(new THREE.SphereGeometry(0.075, 12, 10),
+          new THREE.MeshStandardMaterial({ color: 0x9a9a98, roughness: 0.9 }));
+        bun.position.set(0, 1.6, 0.06);
+        holder.add(skirt, torso, head, bun);
+      } else {
+        const slug = look.startsWith("witch") ? "witch" : look.startsWith("ghost") ? "ghost-woman" : "cane-lady";
+        try {
+          // v0.61 same bridge-first loader as in-game (file:// fetch blocked on device)
+          const { loadGLTF } = await import("./engine/gltf");
+          const gltf = await loadGLTF(`./assets/models/${slug}/scene.glb`);
+          if (dead) return;
+          const bbox = new THREE.Box3().setFromObject(gltf.scene);
+          const h = Math.max(0.01, bbox.max.y - bbox.min.y);
+          const sc = (variant === "menu" ? 1.78 : 1.42) / h;
+          gltf.scene.scale.setScalar(sc);
+          gltf.scene.position.set(-((bbox.min.x + bbox.max.x) / 2) * sc,
+            -bbox.min.y * sc, -((bbox.min.z + bbox.max.z) / 2) * sc);
+          gltf.scene.traverse((o) => {
+            const mesh = o as InstanceType<typeof THREE.Mesh>;
+            if (mesh.isMesh) {
+              const m = mesh.material as InstanceType<typeof THREE.MeshStandardMaterial>;
+              if (m && "color" in m) { m.color.multiplyScalar(look === "ghost-pale" ? 1.3 : 1.05); if (look === "witch-red") m.color.r = Math.min(1, m.color.r * 1.9); }
+            }
+          });
+          holder.add(gltf.scene);
+        } catch (e) { if (!dead) setLoadError(e instanceof Error ? e.message : String(e)); }
+      }
+      let yaw = variant === "menu" ? 0 : 0.4, pitch = 0, dragging = false, lx = 0, ly = 0;
+      const down = (e: PointerEvent) => { dragging = true; lx = e.clientX; ly = e.clientY; };
+      const move = (e: PointerEvent) => {
+        if (!dragging) return;
+        yaw += (e.clientX - lx) * 0.012;
+        pitch = Math.max(-0.5, Math.min(0.5, pitch + (e.clientY - ly) * 0.008));
+        lx = e.clientX; ly = e.clientY;
+      };
+      const up = () => { dragging = false; };
+      canvas.addEventListener("pointerdown", down);
+      window.addEventListener("pointermove", move);
+      window.addEventListener("pointerup", up);
+      const t0 = performance.now();
+      const tick = () => {
+        if (dead) return;
+        const t = (performance.now() - t0) / 1000;
+        holder.rotation.y = yaw + (dragging ? 0 : variant === "menu" ? Math.sin(t * 0.6) * 0.16 : t * 0.5);
+        holder.rotation.x = pitch;
+        holder.position.y = Math.abs(Math.sin(t * 3.2)) * 0.03;
+        renderer.render(scene, cam);
+        raf = requestAnimationFrame(tick);
+      };
+      tick();
+      cleanup = () => {
+        canvas.removeEventListener("pointerdown", down);
+        window.removeEventListener("pointermove", move);
+        window.removeEventListener("pointerup", up);
+        renderer.dispose();
+      };
+    })();
+    return () => { dead = true; cancelAnimationFrame(raf); cleanup(); };
+  }, [look]);
+  return (
+    <div className={variant === "menu" ? "relative h-full w-full" : "relative mx-auto w-fit max-w-full"}>
+      <canvas ref={ref} width={variant === "menu" ? 520 : 340} height={variant === "menu" ? 520 : 300}
+        className={variant === "menu" ? "block h-full w-full" : "mx-auto block touch-pan-y rounded-lg bg-[#2a2620]"}
+        style={variant === "menu" ? undefined : { height: "min(36vh, 230px)", width: "auto", maxWidth: "100%" }} />
+      {loadError && look !== "procedural" && (
+        <p className="absolute inset-x-2 bottom-2 rounded bg-black/70 px-2 py-1 text-center text-xs text-amber-200">
+          模型加载失败，游戏内将使用程序化老太太{loadError ? `（${loadError}）` : ""}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function GalleryBlock() {
+  let st: Record<string, number> = {};
+  try {
+    st = JSON.parse(localStorage.getItem("laowu-stats") ?? "{}") as Record<string, number>;
+  } catch { /* fresh */ }
+  return (
+    <div className="w-full max-w-md text-left">
+      <p className="mt-3 text-center leading-6 text-amber-100/50">
+        统计：总局 {st.runs ?? 0} · 逃脱 {st.escapes ?? 0} · 失败 {st.failures ?? 0} · 被抓 {st.catches ?? 0} 次
+        {st.fastest ? ` · 最快 ${Math.floor(st.fastest / 60)}:${String(st.fastest % 60).padStart(2, "0")}` : ""}
+      </p>
+    </div>
+  );
+}
+
+function Overlay({
+  children,
+  tint = "dark",
+  vhs = false,
+}: {
+  children: React.ReactNode;
+  tint?: "dark" | "red" | "light";
+  vhs?: boolean;
+}) {
+  const bg = vhs
+    ? "bg-black"
+    : tint === "red"
+      ? "bg-[#180404]/90"
+      : tint === "light"
+        ? "bg-[#15130c]/85"
+        : "bg-[#0a0905]/92";
+  return (
+    <div className={`absolute inset-0 z-10 ${bg}`}>
+      {vhs && <VHSNoise />}
+      <div className="crt-grain pointer-events-none absolute inset-0 opacity-[0.07]" />
+      <div className="scanlines pointer-events-none absolute inset-0 opacity-[0.05]" />
+      {vhs && (
+        <>
+          <div className="tracking-band pointer-events-none absolute inset-x-0 h-32" />
+          <RecOSD />
+        </>
+      )}
+      {/* Scroll layer: on short screens (phone landscape) the menu is taller
+          than the viewport — center when it fits, scroll when it doesn't.
+          (Flex centering directly on the overflow container would clip the
+          top of the content with no way to reach it.) */}
+      <div className="absolute inset-0 overflow-y-auto overscroll-contain">
+        <div className="flex min-h-full flex-col items-center justify-center px-6 pb-10 pt-20" /* v0.61 clear top-center cheat button */>
+          {children}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Analog tape snow: a tiny canvas of random grayscale redrawn ~12fps and
+ * stretched across the screen. Cheap (20k pixels) and reads far more like
+ * a real camcorder than any CSS trick.
+ */
+function VHSNoise() {
+  const ref = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    const canvas = ref.current!;
+    const W = 320, H = 180;
+    canvas.width = W;
+    canvas.height = H;
+    const ctx = canvas.getContext("2d")!;
+    const img = ctx.createImageData(W, H);
+    const d = img.data;
+    let raf = 0;
+    let last = 0;
+    const draw = (t: number) => {
+      raf = requestAnimationFrame(draw);
+      if (t - last < 80) return; // ~12fps — chunky, like real snow
+      last = t;
+      for (let i = 0; i < d.length; i += 4) {
+        const v = Math.random() * 255;
+        d[i] = d[i + 1] = d[i + 2] = v;
+        d[i + 3] = 255;
+      }
+      ctx.putImageData(img, 0, 0);
+    };
+    raf = requestAnimationFrame(draw);
+    return () => cancelAnimationFrame(raf);
+  }, []);
+  return (
+    <canvas
+      ref={ref}
+      className="pointer-events-none absolute inset-0 h-full w-full opacity-[0.11] [image-rendering:pixelated]"
+    />
+  );
+}
+
+/** Camcorder on-screen display: blinking REC + a ticking tape counter. */
+function RecOSD() {
+  const [secs, setSecs] = useState(0);
+  useEffect(() => {
+    const id = setInterval(() => setSecs((s) => s + 1), 1000);
+    return () => clearInterval(id);
+  }, []);
+  const h = Math.floor(secs / 3600);
+  const m = Math.floor((secs % 3600) / 60).toString().padStart(2, "0");
+  const s = (secs % 60).toString().padStart(2, "0");
+  return (
+    <>
+      <div className="font-elite pointer-events-none absolute left-5 top-4 flex items-center gap-2 text-[12px] tracking-[0.3em] text-amber-50/70">
+        <span className="rec-dot h-2.5 w-2.5 rounded-full bg-red-500 shadow-[0_0_8px_rgba(255,40,40,0.8)]" />
+        REC
+      </div>
+      <div className="font-elite pointer-events-none absolute right-5 top-4 text-[12px] tracking-[0.25em] text-amber-50/50">
+        SP {h}:{m}:{s}
+      </div>
+    </>
+  );
+}
