@@ -79,8 +79,12 @@ export class Items {
       y: 0.9,
       z: (r.rect.z0 + r.rect.z1) / 2 + (rng() * 4 - 2),
     });
+    // v0.128: 3 of 8 books always behind locked doors (keys matter),
+    // 5 in open rooms; keys stay in open rooms so no soft-lock.
+    const lockedShuffled = shuffle(rng, cellarRooms.filter((r) => LOCKED_ROOMS.includes(r.id)));
+    const openShuffled = shuffle(rng, cellarRooms.filter((r) => !LOCKED_ROOMS.includes(r.id)));
     const preset = [
-      ...shuffled.slice(0, 8).map((r) => ({ item: "book", room: r.id, pos: spot(r) })),
+      ...[...lockedShuffled.slice(0, 3), ...openShuffled.slice(0, 5)].map((r) => ({ item: "book", room: r.id, pos: spot(r) })),
       ...shuffle(rng, cellarRooms.filter((r) => !LOCKED_ROOMS.includes(r.id))).slice(0, 3).map((r, i) => ({
         item: ["brass-key", "bolt-cutters", "crowbar"][i], room: r.id, pos: spot(r),
       })),

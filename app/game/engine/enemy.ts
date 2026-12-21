@@ -1134,7 +1134,7 @@ export class Enemy {
         // ping-ponging; LRU order kept for other zones / cross-zone.
         if (!crossZone) {
           // v0.69 loop patrol for every zone in reference ring order
-          const loops: Record<string, string[]> = { ground: ["hall","c1","c3","c7","c11","c15","c17","c21","c23","c5"] }; // v0.75 geographic ring, all 12 rooms
+          const loops: Record<string, string[]> = { ground: ["hall","corr1","c3","corr5","c7","corr9","c11","corr13","c15","corr17","c21","corr25","c5"] }; // v0.128 corridor patrol
           const loop = loops[zone] ?? [];
           const inLoop = rooms.filter((r) => loop.includes(r.id))
             .sort((a, b) => loop.indexOf(a.id) - loop.indexOf(b.id));
