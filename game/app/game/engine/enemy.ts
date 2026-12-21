@@ -671,7 +671,7 @@ export class Enemy {
     while (angDiff > Math.PI) angDiff -= Math.PI * 2;
     while (angDiff < -Math.PI) angDiff += Math.PI * 2;
     const angDeg = Math.abs(angDiff) * 180 / Math.PI;
-    const viewDist = (ctx.playerSneaking ? 11 : 22) * this.noticeMult;
+    const viewDist = (ctx.playerSneaking ? 11 : 22) * this.noticeMult * (ctx.flashlightOn ? 1 : 0.68); // v0.101 dark stealth: torch off shrinks sight
     const gridLos = this.hasLOS(ctx.playerPos) && !ctx.playerHidden && !this.blind;
     let los = false;
     if (gridLos && dist < 1.3) los = true; // touch
@@ -737,7 +737,7 @@ export class Enemy {
       case "roam": {
         this.frozen = false;
         // Sneaking players are much harder to notice.
-        const noticeRange = (ctx.playerSneaking ? 11 : 22) * this.noticeMult;
+        const noticeRange = (ctx.playerSneaking ? 11 : 22) * this.noticeMult * (ctx.flashlightOn ? 1 : 0.68); // v0.101
         if (dist < noticeRange && (los || ctx.playerSprinting)) this.setState("stalk");
         // Horror director: if the player has been "safe" too long, close in.
         this.farFromPlayerTime = dist > 38 ? this.farFromPlayerTime + dt : 0;
