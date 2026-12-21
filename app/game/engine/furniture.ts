@@ -31,6 +31,10 @@ export const FURNITURE_SLUGS = [
   "bookshelf",
   "fridge",
   "kitchen-counter",
+  "bathtub",
+  "toilet",
+  "bathroom-sink",
+  "crib",
 ];
 
 const SPECS: Record<string, FurnSpec> = {
@@ -70,10 +74,14 @@ export function loadFurnitureModels(level: Level) {
     let spec = SPECS[inst.def.id];
     if (!spec) {
       const id = inst.def.id;
-      // v0.65: every placeholder kind with a license-clean ready model
-      // in the package swaps in; kinds without one (tub/toilet/crib/
-      // mannequin/car body) stay boxes and are reported, not invented.
-      const slug = id.includes("wardrobe") || id.includes("rack") ? "wardrobe"
+      // v0.66: Kenney Furniture Kit CC0 bathtub/toilet/sink + Mint CC0
+      // crib swap in; kinds without a clean model (mannequin/car body)
+      // stay boxes and are reported, not invented.
+      const slug = id.includes("tub") ? "bathtub"
+        : id.includes("toilet") ? "toilet"
+        : id.includes("sink") ? "bathroom-sink"
+        : id.includes("crib") ? "crib"
+        : id.includes("wardrobe") || id.includes("rack") ? "wardrobe"
         : id.includes("bookshelf") || id.includes("shelf") || id.includes("cabinet") ? "bookshelf"
         : id.includes("armchair") ? "sofa"
         : id.includes("chair") || id.includes("bench") ? "chair"
@@ -115,6 +123,8 @@ export function loadFurnitureModels(level: Level) {
             o.receiveShadow = true;
           }
         });
+        // v0.66 FPS: furniture never moves — freeze matrices
+        g.traverse((o) => { o.matrixAutoUpdate = false; o.updateMatrix(); });
         level.group.add(g);
         inst.mesh.visible = false; // collider AABB stays — visual only
       })
