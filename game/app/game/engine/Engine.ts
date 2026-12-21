@@ -6,7 +6,7 @@ import { preloadModel } from "./gltf";
 import { GameAudio } from "./audio";
 import { GameFX } from "./fx";
 import { VFX } from "./vfx";
-import { Items, TOOL_NAMES, DOOR_LOCKS } from "./items";
+import { Items, TOOL_NAMES } from "./items";
 import { Weapons, WEAPONS, WEAPON_SLOTS, AMMO_PER_BOX, WeaponId } from "./weapons";
 import { Hiding, HIDE_EXIT_TIME } from "./hiding";
 import { FURNITURE_SLUGS, loadFurnitureModels } from "./furniture";
@@ -100,9 +100,9 @@ export const MODES = [
 
 /** v0.3 difficulty tiers — hardest keeps the user's fly-fast chase ratio. */
 export const DIFFICULTIES = [
-  { id: "easy", name: "简单", chaseMult: 0.78, hearMult: 0.75, noticeMult: 0.8, downedSeconds: 60 },
-  { id: "normal", name: "正常", chaseMult: 0.92, hearMult: 1, noticeMult: 1, downedSeconds: 50 },
-  { id: "fast", name: "飞快", chaseMult: 1.05, hearMult: 1.18, noticeMult: 1.15, downedSeconds: 30 },
+  { id: "easy", name: "简单", chaseMult: 0.72, hearMult: 0.65, noticeMult: 0.8, downedSeconds: 60 },
+  { id: "normal", name: "正常", chaseMult: 0.85, hearMult: 0.85, noticeMult: 1, downedSeconds: 50 }, // v0.126 normal chase 3.91m/s, hearing -15%
+  { id: "fast", name: "飞快", chaseMult: 1.0, hearMult: 1.05, noticeMult: 1.15, downedSeconds: 30 }, // v0.126 fast 4.6m/s
 ] as const;
 
 export interface EngineCallbacks {
@@ -170,7 +170,6 @@ export class Engine {
   private traps: { pos: THREE.Vector3; armed: boolean; group: THREE.Group }[] = [];
   /** v0.3 creaky floor spots */
   private creaks: { pos: THREE.Vector3; cd: number }[] = [];
-  private creakHintShown = false;
   /** v0.3 story notes */
   private notes: { pos: THREE.Vector3; text: string; read: boolean; mesh: THREE.Mesh }[] = [];
   private notesFound = 0;
@@ -194,7 +193,6 @@ export class Engine {
   private sewerHintShown = false;
   private grassHintShown = false;
   /** v0.15 mechanisms */
-  private saunaCd = 0; private bellCd = 0;
   private vases: { pos: THREE.Vector3; mesh: THREE.Group; fallen: boolean }[] = [];
   private pickups15: { kind: string; name: string; pos: THREE.Vector3; mesh: THREE.Object3D; taken: boolean }[] = [];
   private mapFrags = 0; private signalBattery = false;
@@ -253,11 +251,10 @@ export class Engine {
   private nextAmbientEvent = 18;
   /** v0.5 atmosphere: blackout seconds left, radio event timer, lightning */
   private blackoutT = 0;
-  private apparition: THREE.Group | null = null; private apparitionT = 0; private nextApparition = 40; // v0.116 corridor apparition
+  private apparition: THREE.Group | null = null; private apparitionT = 0; private nextApparition = 28; // v0.116 corridor apparition
   private nextRadioEvent = 55;
   private packAlertCd = 0; private exitGuardCd = 0; // v0.118 pack coordination
-  private bellRopeCd = [0,0,0]; private genFuelT = 0; private fuelCans = 0; private fuelCanMeshes: THREE.Mesh[] = []; // v0.122/123
-  private alarmLight: THREE.PointLight | null = null; private genCranks = 0; private genOn = false; private floodMesh: THREE.Mesh | null = null; private genLight: THREE.PointLight | null = null; // v0.121 generator+pump
+  private alarmLight: THREE.PointLight | null = null; // v0.124 final alarm
   private lightningT = 0;
   private lightningLight: THREE.AmbientLight | null = null;
   /** v0.5 subtitles + breath-hold */
@@ -366,33 +363,6 @@ export class Engine {
 
     this.level = new Level(seed);
     this.level.build(this.scene);
-    { // v0.119 vault hatch: iron ring hatch in locked vault east hall, second escape
-      const iron = new THREE.MeshStandardMaterial({ color: 0x2b2b30, roughness: 0.55, metalness: 0.8 });
-      const hatch = new THREE.Mesh(new THREE.CylinderGeometry(0.85, 0.85, 0.09, 24), iron);
-      hatch.position.set(hxToWorld(68), 0.05, hzToWorld(88)); this.scene.add(hatch);
-      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.32, 0.045, 8, 20), iron);
-      ring.rotation.x = Math.PI / 2; ring.position.set(hxToWorld(68), 0.14, hzToWorld(88)); this.scene.add(ring);
-      const glow = new THREE.PointLight(0xffd977, 0.7, 6); glow.position.set(hxToWorld(68), 0.8, hzToWorld(88)); this.scene.add(glow);
-    }
-    { // v0.121 flooded east wing + generator in deep east cellar (own geometry)
-      const water = new THREE.Mesh(new THREE.PlaneGeometry(20, 92), new THREE.MeshStandardMaterial({ color: 0x1a3a3a, roughness: 0.15, metalness: 0.1, transparent: true, opacity: 0.72 }));
-      water.rotation.x = -Math.PI / 2; water.position.set(hxToWorld(82), 0.16, hzToWorld(46)); this.scene.add(water); this.floodMesh = water;
-      const iron = new THREE.MeshStandardMaterial({ color: 0x3a3f35, roughness: 0.6, metalness: 0.6 });
-      const gen = new THREE.Mesh(new THREE.BoxGeometry(2.2, 1.3, 1.2), iron); gen.position.set(hxToWorld(88), 0.65, hzToWorld(88)); gen.castShadow = true; this.scene.add(gen);
-      const wheel = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.06, 8, 20), new THREE.MeshStandardMaterial({ color: 0x8a2a1a, roughness: 0.5, metalness: 0.5 }));
-      wheel.position.set(hxToWorld(88), 1.0, hzToWorld(87.2)); this.scene.add(wheel);
-      this.genLight = new THREE.PointLight(0xffc266, 0, 14); this.genLight.position.set(hxToWorld(88), 2.2, hzToWorld(88)); this.scene.add(this.genLight);
-    }
-    for (const [bx,bz] of [[27,5],[45,41],[83,7]] as const) { // v0.122 bell ropes (own geometry)
-      const rope = new THREE.Mesh(new THREE.CylinderGeometry(0.03,0.03,2.4,6), new THREE.MeshStandardMaterial({ color: 0x9a7b4f, roughness: 0.9 }));
-      rope.position.set(hxToWorld(bx), 1.8, hzToWorld(bz)); this.scene.add(rope);
-      const bell = new THREE.Mesh(new THREE.ConeGeometry(0.34,0.5,12), new THREE.MeshStandardMaterial({ color: 0xb08a3e, roughness: 0.35, metalness: 0.85 }));
-      bell.position.set(hxToWorld(bx), 2.9, hzToWorld(bz)); this.scene.add(bell);
-    }
-    for (const [fx,fz] of [[82,20],[45,70],[20,88]] as const) { // v0.123 fuel cans (own geometry)
-      const can = new THREE.Mesh(new THREE.BoxGeometry(0.42,0.55,0.28), new THREE.MeshStandardMaterial({ color: 0x8a2a1a, roughness: 0.45, metalness: 0.55 }));
-      can.position.set(hxToWorld(fx), 0.3, hzToWorld(fz)); can.castShadow = true; this.scene.add(can); this.fuelCanMeshes.push(can);
-    }
     this.alarmLight = new THREE.PointLight(0xff2222, 0, 30); this.alarmLight.position.set(hxToWorld(45), 3, hzToWorld(45)); this.scene.add(this.alarmLight); // v0.124 final alarm
     this.fixtureMult = new Float32Array(this.level.fixtures.length).fill(-1);
 
@@ -438,9 +408,6 @@ export class Engine {
       }
     } catch { /* private mode — preset 1 */ }
     this.items = new Items(this.level, seed, this.scene, this.hiding.spots, presetIndex);
-    if (this.mode.id === "extra" || this.mode.id === "nightmare") {
-      this.items.locksLeft = [...this.items.locksLeft, "electric"];
-    }
     loadFurnitureModels(this.level);
     this.buildTrapsCreaksNotes();
     this.buildPortalsDrawers();
@@ -656,14 +623,16 @@ export class Engine {
 
   /** Menu BGM: browsers need a gesture before audio can start. */
   unlockAudio() {
-    this.audio.init();
-    void this.audio.resume();
+    try { this.audio.init(); void this.audio.resume(); } catch { /* audio must never block PLAY */ }
   }
-  start() {
-    if (this.state !== "idle") return;
-    this.audio.init();
-    void this.audio.resume();
+  start(): boolean {
+    if (this.state === "playing") return true;
+    if (this.state === "paused") { this.setState("playing"); return true; }
+    if (this.state !== "idle") return false;
+    // v0.125 PLAY hotfix: flip state FIRST; audio/fullscreen/pointer-lock
+    // failures must never leave the tap dead on the menu.
     this.setState("playing");
+    try { this.audio.init(); void this.audio.resume(); } catch { /* silent run beats stuck menu */ }
     this.startedAt = this.elapsed;
     this.recordRunStart();
     this.toast(this.mode.id === "practice"
@@ -672,10 +641,10 @@ export class Engine {
         ? `计时模式——12 分钟内逃出去，预设 ${this.items.presetIndex + 1}/5`
         : this.mode.id === "daily"
           ? `每日挑战——今天固定预设 ${this.items.presetIndex + 1}/5`
-          : `第 1 天——${this.mode.name}模式，预设 ${this.items.presetIndex + 1}/5，找工具开大门锁`);
-    if (this.touchPrimary) this.enterTouchFullscreen();
-    else this.lockPointer();
+          : `第 1 天——${this.mode.name}模式，预设 ${this.items.presetIndex + 1}/5，找齐八本旧书`);
+    try { if (this.touchPrimary) this.enterTouchFullscreen(); else this.lockPointer(); } catch { /* ignore */ }
     this.pushHud(true);
+    return true;
   }
 
   resume() {
@@ -1003,7 +972,7 @@ export class Engine {
     e.onStairs = () => { this.toast("楼梯有脚步声——她换层了"); if (this.settings.subtitles) this.showSubtitle("楼梯有脚步声——她换层了"); this.audio.creak("wardrobe"); };
     e.onTeleport = () => { /* v0.63 no puff: stairs are walked, not teleported */ };
     // v0.78: she starts centre-east, small one starts north-west corner
-    e.activate(tier === 0 ? this.level.entitySpawnCell : tier === 1 ? { x: 11, z: 9 } : { x: 19, z: 75 }); if (tier === 2) { e.hearMult *= 1.35; e.noticeMult *= 0.85; }
+    e.activate(tier === 0 ? this.level.entitySpawnCell : tier === 1 ? { x: 22, z: 17 } : { x: 42, z: 62 }); if (tier === 2) { e.hearMult *= 1.35; e.noticeMult *= 0.85; }
     this.enemies.push(e);
     if (tier === 0) this.activeEnemy = e;
     this.audio.stinger(0.55);
@@ -1101,7 +1070,7 @@ export class Engine {
     this.knockdownsToday = 0;
     this.searchChannel = null;
     this.enemies.forEach((en, i) => {
-      en.resetForDay(i === 0 ? this.level.entitySpawnCell : { x: 11, z: 9 });
+      en.resetForDay(i === 0 ? this.level.entitySpawnCell : { x: 22, z: 17 });
       this.applyDayEscalation(en);
     });
     if (this.activeEnemy) {
@@ -1121,7 +1090,7 @@ export class Engine {
   /* ---------------- v0.3 traps / creaks / notes / stone ---------------- */
 
   private buildTrapsCreaksNotes() {
-    const creakSpots: [number, number][] = [[17,20],[37,20],[57,20],[26,13],[46,29],[26,33],[57,40],[7,41]];
+    const creakSpots: [number, number][] = [[35,18],[25,28],[44,40],[26,52],[52,20],[18,16],[38,61],[66,34]]; // v0.127 corridor spots
     const plankMat = new THREE.MeshStandardMaterial({ color: 0x4a3826, roughness: 0.95 });
     // v0.74 FPS: all creak patches in one instanced draw
     const patches = new THREE.InstancedMesh(new THREE.BoxGeometry(1.1, 0.02, 1.1), plankMat, creakSpots.length);
@@ -1148,13 +1117,12 @@ export class Engine {
       if (c.cd <= 0 && !this.hiding.active && !this.player.sneaking &&
           this.player.speed > 0.6 &&
           Math.hypot(pp.x - c.pos.x, pp.z - c.pos.z) < 0.6) {
-        c.cd = 4;
+        c.cd = 6;
         this.audio.creak("wardrobe");
         this.enemies.forEach((en) => en.hearNoise(pp.clone(), 17));
-        if (!this.creakHintShown) {
-          this.creakHintShown = true;
-          this.toast("地板吱呀响——她听见了，潜行能避开");
-        }
+        // v0.125 cold prompt only: short, cruel, no tutorial explanation
+        const lines = ["它听见了。", "别回头。", "你踩响了自己的棺材板。", "黑暗里，有东西停下了。", "再响一次，就来不及了。"];
+        this.toast(lines[Math.floor(Math.random() * lines.length)]);
       }
     }
   }
@@ -1214,10 +1182,10 @@ export class Engine {
     this.pushHud(true);
   }
   cheatUnlockAll() {
-    this.items.locksLeft = [];
     this.items.exitUnlocked = true;
     this.exitUnlocked = true;
-    this.toast("作弊：大门三道锁全开");
+    this.items.openExit();
+    this.toast("作弊：中央大门已开");
     this.pushHud(true);
   }
   cheatGiveAll() {
@@ -1454,20 +1422,10 @@ export class Engine {
       new THREE.BoxGeometry(1.3, 0.03, 1.3),
       new THREE.MeshStandardMaterial({ color: 0x0a0806, roughness: 1 }),
     );
-    hole.position.set(hxToWorld(47), 0.02, hzToWorld(21));
+    hole.position.set(hxToWorld(35), 0.02, hzToWorld(18));
     this.scene.add(hole);
   }
 
-  /**
-   * v0.5 house-look pass (own geometry/materials): foyer two-story feel
-   * (mezzanine balcony + railing + paintings + candlesticks + bell alarm
-   * + high shelf with tin + stair-closet door), upper landing railing,
-   * per-zone clutter, cobwebs, floating dust, basement car body.
-   */
-
-
-  /** v0.12 yard & periphery: grass, fence, dog house, well, night sky.
-      Own low-poly geometry; landmarks hug the edges, centre stays clear. */
 
   /* ---------------- v0.6 item depth ---------------- */
   private toolUsable(t: string) {
@@ -1584,28 +1542,10 @@ export class Engine {
     return null;
   }
 
-  /** v0.4 second escapes: cellar pipe (crowbar+brass key), shed side door (cutters) */
-  private escapeInReach(): { label: string; ok: boolean; need: string } | null {
-    const spots: { x: number; z: number; label: string; tools: string[]; need: string }[] = [
-      { x: 67, z: 87, label: "金库暗道", tools: [], need: `金库暗道封着——旧书 ${this.books}/8，集齐才能撬开` }, // v0.119
-    ];
-    for (const sp of spots) {
-      const wx = hxToWorld(sp.x + 0.5), wz = hzToWorld(sp.z + 0.5);
-      if (Math.hypot(wx - this.player.pos.x, wz - this.player.pos.z) < 1.9) {
-        return { label: sp.label, ok: this.books >= 8 && sp.tools.every((t) => this.haveTool(t)), need: sp.need };
-      }
-    }
-    return null;
-  }
-
   private winEscape(how: string) {
     const secs = Math.floor(this.elapsed - this.startedAt);
-    const route = how.includes("金库") ? "vault" : how.includes("井口") ? "well" : how.includes("信号") ? "signal" : how.includes("下水道") ? "sewer" : how.includes("修车") ? "car" : how.includes("管道") ? "pipe" : how.includes("棚屋") ? "shed" : "front";
-    how += route === "vault" ? "。你掀开金库暗道盖钻下去，身后铁盖重重合上，地窖的尖叫被隔在上面。" : route === "well" ? "。绞盘吱呀着把你降进井底暗道，头顶的月光缩成一个小圆。" : route === "car" ? "。车灯撕开雨幕，老屋在后视镜里越来越小。"
-      : route === "sewer" ? "。你钻进管道，污水声在身后远去，蜘蛛的腿敲在石壁上。" : route === "pipe" ? "。你从管道爬进夜里，身后老屋的灯一盏盏熄了。"
-      : route === "signal" ? "。信号灯在阁楼窗外一闪一闪，远处传来车声——有人看见了。"
-      : route === "shed" ? "。棚屋侧门在身后合上，院子里的风把雨吹斜了。"
-      : "。大门在身后关上，门厅的吊灯晃了很久。";
+    const route = "front";
+    how += "。中央大门在身后合上，地窖的尖叫被隔在里面。";
     this.recordRunEnd(true, route);
     try {
       const key = `laowu-best-${this.items.presetIndex + 1}`;
@@ -1626,9 +1566,6 @@ export class Engine {
     document.exitPointerLock();
   }
 
-  private bellInReach() { const pts=[[27,5],[45,41],[83,7]] as const; for(let i=0;i<3;i++) if(Math.hypot(hxToWorld(pts[i][0])-this.player.pos.x,hzToWorld(pts[i][1])-this.player.pos.z)<2.2) return i; return -1; } // v0.122
-  private fuelCanInReach() { const pts=[[82,20],[45,70],[20,88]] as const; for(let i=0;i<3;i++) if(this.fuelCanMeshes[i]?.visible && Math.hypot(hxToWorld(pts[i][0])-this.player.pos.x,hzToWorld(pts[i][1])-this.player.pos.z)<2) return i; return -1; } // v0.123
-  private genInReach() { return Math.hypot(hxToWorld(88) - this.player.pos.x, hzToWorld(88) - this.player.pos.z) < 2.4; } // v0.121
   private tryInteract() {
     // Hidden: E is always "get out".
     if (this.hiding.active) {
@@ -1636,25 +1573,6 @@ export class Engine {
       return;
     }
     const camDir = this.player.camera.getWorldDirection(this.vCamDir);
-    const fuelI = this.fuelCanInReach();
-    if (fuelI >= 0) { this.fuelCanMeshes[fuelI].visible = false; this.fuelCans++; this.audio.pickup(); this.toast(`拿到燃油罐（${this.fuelCans}）——去发电机加油`); this.pushHud(true); return; } // v0.123
-    if (this.genOn && this.genInReach() && this.fuelCans > 0) { this.fuelCans--; this.genFuelT += 120; this.audio.click(); this.enemies.forEach((en)=>en.hearNoise(this.player.pos.clone(),18)); this.toast(`加油了——发电机还能转约 ${Math.ceil(this.genFuelT)} 秒`); this.pushHud(true); return; } // v0.123 refuel
-    const bellI = this.bellInReach();
-    if (bellI >= 0 && this.bellRopeCd[bellI] <= 0) { this.bellRopeCd[bellI]=45; this.audio.stinger(0.8); const pts=[[27,5],[45,41],[83,7]] as const; const bp=this.player.pos.clone(); bp.x=hxToWorld(pts[bellI][0]); bp.z=hzToWorld(pts[bellI][1]); this.enemies.forEach((en)=>en.hearNoise(bp.clone(),80,"bell")); this.toast("钟声荡遍地窖——它们都朝这边来了，快走"); this.pushHud(true); return; }
-    if (!this.genOn && this.genInReach()) { // v0.121 crank generator 3x, loud, drains flood + lights east wing
-      this.genCranks++; this.audio.click(); this.enemies.forEach((en) => en.hearNoise(this.player.pos.clone(), 26));
-      if (this.genCranks >= 3) { this.genOn = true; this.genFuelT = 180; if (this.genLight) this.genLight.intensity = 2.2; this.toast("发电机响了——东翼积水退了，灯亮了"); }
-      else this.toast(`摇发电机 ${this.genCranks}/3——声音很大`);
-      this.pushHud(true); return;
-    }
-    // v0.3 story note first (small target), then doors, then items/hiding.
-    const esc = this.escapeInReach();
-    if (esc) {
-      if (esc.ok) { for (const t of ["crowbar", "bolt-cutters"]) if (this.tools.has(t)) this.wearTool(t); this.winEscape("你逃出去了——" + esc.label); }
-      else { this.toast(esc.need); this.audio.click(); }
-      this.pushHud(true);
-      return;
-    }
     const drawer = this.drawerInReach();
     if (drawer) {
       // v0.16 quiet search: sneaking = slow silent channel; standing = instant but loud
@@ -1704,7 +1622,7 @@ export class Engine {
         this.toast("电池换上——手电回满");
       } else if (p.kind === "tool" && p.item === "book") {
         this.books++; this.toast(`旧书 ${this.books}/8`); this.enemies.forEach((en) => en.hearNoise(this.player.pos, this.player.sneaking ? 3 : 9)); // v0.98 sneak pickup quieter
-        if (this.books >= 8) this.enemies.forEach((en) => { en.raiseAnger(1); en.hearNoise(this.player.pos, this.player.sneaking ? 18 : 30); }); // v0.95 last book: both converge
+        if (this.books >= 8) { this.items.exitUnlocked = true; this.exitUnlocked = true; this.items.openExit(); this.audio.doorOpen(); this.toast("中央大门开了"); this.enemies.forEach((en) => { en.raiseAnger(1); en.hearNoise(this.player.pos, this.player.sneaking ? 18 : 30); }); } // v0.125 8 books open central gate directly
       } else if (p.kind === "tool" && p.item === "map") {
         this.hasMap = true; this.toast("拿到地窖地图"); this.toggleMap(true);
       } else if (p.kind === "tool") {
@@ -1721,29 +1639,8 @@ export class Engine {
       }
       this.pushHud(true);
     } else if (hit.type === "door") {
-      if (this.books < 8) { this.toast(`出口封着——旧书 ${this.books}/8`); return; }
-      if (!this.items.exitUnlocked) {
-        const before = this.items.locksLeft.length;
-        const msg = this.items.tryUnlock(this.tools);
-        if (this.items.locksLeft.length < before) {
-          this.activeEnemy?.raiseAnger(1); // v0.7 she hears a lock come off
-          // chain=bolt-cutters, bolt=crowbar wear on use
-          if (before === 2) this.wearTool("bolt-cutters");
-          if (before === 1) this.wearTool("crowbar");
-        }
-        this.toast(this.mode.id === "timed"
-          ? `${msg}（分段 ${Math.floor((this.elapsed - this.startedAt) / 60)}:${String(Math.floor(this.elapsed - this.startedAt) % 60).padStart(2, "0")}）`
-          : msg);
-        this.audio.click();
-        if (this.items.exitUnlocked) {
-          this.exitUnlocked = true;
-          this.audio.doorOpen();
-        }
-      } else if (!this.items.exitOpen) {
-        this.items.openExit();
-        this.audio.doorOpen();
-        this.fearSpike = Math.min(1, this.fearSpike + 0.15);
-      }
+      if (this.books < 8) { this.toast(`大门封着——旧书 ${this.books}/8`); return; }
+      if (!this.items.exitOpen) { this.items.openExit(); this.audio.doorOpen(); this.fearSpike = Math.min(1, this.fearSpike + 0.15); }
       this.pushHud(true);
     }
   }
@@ -1944,12 +1841,8 @@ export class Engine {
         this.lockLossT = 0;
       }
 
-      { const gx0=this.player.pos.x-hxToWorld(0); this.player.speedMult = (!this.genOn && gx0 > 72) ? 0.55 : 1; } // v0.121 wading slows you
       this.player.update(dt, t);
-      if (this.genOn && this.floodMesh && this.floodMesh.position.y > -0.4) this.floodMesh.position.y -= dt * 0.08; // v0.121 pump drains
-      for (let i=0;i<3;i++) this.bellRopeCd[i]=Math.max(0,this.bellRopeCd[i]-dt); // v0.122
       if (this.alarmLight) { this.alarmLight.position.set(this.player.pos.x, 3, this.player.pos.z); this.alarmLight.intensity = this.books >= 8 ? 1.6 + Math.sin(this.elapsed * 6) * 1.2 : this.books >= 6 ? 0.5 + Math.sin(this.elapsed * 3) * 0.4 : 0; } // v0.124 red alarm pulse final phase
-      if (this.genOn) { this.genFuelT-=dt; if (this.genFuelT<=0) { this.genOn=false; this.genCranks=0; if(this.genLight)this.genLight.intensity=0; if(this.floodMesh)this.floodMesh.position.y=0.16; this.toast("发电机没油熄火了——东翼又淹了"); } } // v0.122 fuel
       { const gx=this.player.pos.x-hxToWorld(0), gz=this.player.pos.z-hzToWorld(0); for(const r of ROOMS) if(gx>=r.rect.x0&&gx<=r.rect.x1+1&&gz>=r.rect.z0&&gz<=r.rect.z1+1) this.visitedRooms.add(r.id); const last=this.trail[this.trail.length-1]; if(!last||Math.hypot(gx-last.x,gz-last.z)>2){this.trail.push({x:gx,z:gz}); if(this.trail.length>400)this.trail.shift();} } // v0.99/v0.105
       this.updateHidingExit(dt);
 
@@ -2103,15 +1996,9 @@ export class Engine {
     } else {
       const hit = this.items.findInteractable(this.player.camera.position, camDir);
       const door = this.level.doorInReach(this.player.camera.position, camDir);
-      const escP = this.escapeInReach();
-      const fuelP=this.fuelCanInReach(); if (fuelP>=0) prompt = "拿燃油罐";
-      else if (this.genOn && this.genInReach() && this.fuelCans>0) prompt = `给发电机加油（剩${this.fuelCans}罐）`;
-      else { const bellP=this.bellInReach(); if (bellP>=0) prompt = this.bellRopeCd[bellP]>0 ? `钟绳（${Math.ceil(this.bellRopeCd[bellP])}秒）` : "拉钟绳引开它们";
-      else if (!this.genOn && this.genInReach()) prompt = `摇发电机 ${this.genCranks}/3`;
-      else if (escP) prompt = escP.ok ? escP.label : escP.need;
-      else if (this.drawerInReach()) prompt = this.player.sneaking ? "安静搜抽屉（慢但无声）" : "搜抽屉（有声·潜行可安静搜）";
+      if (this.drawerInReach()) prompt = this.player.sneaking ? "安静搜抽屉（慢但无声）" : "搜抽屉（有声·潜行可安静搜）";
       else if (door && (!hit || hit.type !== "door")) prompt = door.locked ? "锁着的门" : door.open ? "关门" : "开门";
-      else prompt = hit ? hit.label : null; }
+      else prompt = hit ? hit.label : null;
     }
     if (prompt !== this.lastPrompt) {
       this.lastPrompt = prompt;
@@ -2189,11 +2076,11 @@ export class Engine {
     if (this.apparitionT > 0) { this.apparitionT -= dt; if (this.apparitionT <= 0 && this.apparition) this.apparition.visible = false; }
     this.nextApparition -= dt;
     if (this.nextApparition <= 0 && this.state === "playing" && this.activeEnemy?.state !== "chase" && this.apparition) {
-      this.nextApparition = 45 + Math.random() * 35;
+      this.nextApparition = 34 + Math.random() * 28;
       const fx = -Math.sin(this.player.yaw), fz = -Math.cos(this.player.yaw);
-      this.apparition.position.set(this.player.pos.x + fx * 9, 0, this.player.pos.z + fz * 9);
+      this.apparition.position.set(this.player.pos.x + fx * 7.5, 0, this.player.pos.z + fz * 7.5);
       this.apparition.lookAt(this.player.pos.x, 0, this.player.pos.z);
-      this.apparition.visible = true; this.apparitionT = 0.8;
+      this.apparition.visible = true; this.apparitionT = 1.05;
       this.audio.stinger(0.4); this.fearSpike = Math.min(1, this.fearSpike + 0.35); this.vibrate(40);
     }
     if (this.nextAmbientEvent <= 0 && this.state === "playing") {
@@ -2420,17 +2307,13 @@ export class Engine {
     const cv = document.createElement("canvas"); cv.width = 720; cv.height = 780; const MS=7.6; // v0.120 fit east wing cv.style.cssText = "width:100%;height:calc(100% - 24px)";
     const g = cv.getContext("2d")!;
     for (const r of ROOMS) {
-      g.fillStyle = !this.visitedRooms.has(r.id) ? "#171410" : r.id === "exit-hall" ? "#5a3a1a" : r.id === "entry" ? "#2a4a2a" : LOCKED_ROOMS.includes(r.id) ? "#5a1f1f" : "#4a4232"; // v0.99 visited brighter
+      g.fillStyle = !this.visitedRooms.has(r.id) ? "#171410" : r.id === "hall" ? "#5a3a1a" : LOCKED_ROOMS.includes(r.id) ? "#5a1f1f" : "#4a4232"; // v0.99 visited brighter
       g.fillRect(r.rect.x0 * MS, r.rect.z0 * MS, (r.rect.x1 - r.rect.x0 + 1) * MS, (r.rect.z1 - r.rect.z0 + 1) * MS);
       g.strokeStyle = "#c9b078"; g.strokeRect(r.rect.x0 * MS, r.rect.z0 * MS, (r.rect.x1 - r.rect.x0 + 1) * MS, (r.rect.z1 - r.rect.z0 + 1) * MS);
       g.fillStyle = this.visitedRooms.has(r.id) ? "#e8d9b0" : "#6a604c"; g.font = "11px sans-serif"; g.fillText(r.name, r.rect.x0 * MS + 3, r.rect.z0 * MS + 14);
       if (LOCKED_ROOMS.includes(r.id)) { g.fillStyle = "#ff8888"; g.fillText("锁", r.rect.x0 * MS + 3, r.rect.z0 * MS + 28); }
-      if (r.id === "exit-hall") { g.fillStyle = "#ffd977"; g.font = "bold 13px sans-serif"; g.fillText("EXIT", r.rect.x0 * MS + 3, r.rect.z0 * MS + 30); }
+      if (r.id === "hall") { g.fillStyle = "#ffd977"; g.font = "bold 13px sans-serif"; g.fillText("EXIT↑", 33 * MS, 9 * MS); } // v0.127 MAP1 sole exit
     }
-    g.fillStyle="#ffd977"; g.font="bold 11px sans-serif"; g.fillText("暗道", 66*MS, 89*MS); // v0.119
-    g.fillStyle="#ffcc66"; for (const [bx,bz] of [[27,5],[45,41],[83,7]] as const) g.fillText("钟", bx*MS, bz*MS); // v0.124 bell markers
-    g.fillStyle="#88ff88"; g.fillText("发电机", 84*MS, 89*MS);
-    g.fillStyle="#ff9966"; [[82,20],[45,70],[20,88]].forEach(([fx,fz],i)=>{ if(this.fuelCanMeshes[i]?.visible) g.fillText("油", fx*MS, fz*MS); }); // v0.124 fuel markers
     g.strokeStyle="rgba(255,217,119,.75)"; g.lineWidth=2; g.beginPath(); this.trail.forEach((t,i)=>{const x=t.x*MS,z=t.z*MS; if(i===0)g.moveTo(x,z); else g.lineTo(x,z);}); g.stroke(); // v0.105 trail
     const px = (this.player.pos.x - hxToWorld(0)) * MS, pz = (this.player.pos.z - hzToWorld(0)) * MS;
     g.fillStyle = "#ff4444"; g.beginPath(); g.arc(px, pz, 6, 0, 7); g.fill();
@@ -2452,7 +2335,7 @@ export class Engine {
     // The objective line walks the player through the run: arm yourself,
     // survive the chain, then run for the door. GameShell re-banners it
     // whenever the phase (text before the dash) changes.
-    const objective = this.exitUnlocked ? "门开了，快跑" : `旧书 ${this.books}/8 · 出口锁 ${3-this.items.locksLeft.length}/3`;
+    const objective = this.exitUnlocked ? "中央大门开了，快跑" : `旧书 ${this.books}/8`;
     const heldTools = [...this.tools].map((t) => TOOL_NAMES[t]).join("、");
     this.callbacks.onHud({
       kills: this.kills,

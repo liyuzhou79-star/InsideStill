@@ -21,7 +21,7 @@ const INITIAL_HUD: HudState = {
   downedLeft: 0,
   stamina: 1,
   prompt: null,
-  objective: "找开锁工具——她在家",
+  objective: "旧书 0/8",
   flashlight: true,
   sneaking: false,
   cheats: null,
@@ -60,7 +60,7 @@ function loadSound(): SoundSettings {
   return DEFAULT_SOUND;
 }
 
-export const APP_VERSION = "0.124-test";
+export const APP_VERSION = "0.129-test";
 const SAVE_KEYS_PREFIX = "laowu-";
 function collectSave(): string {
   const data: Record<string, string> = {};
@@ -91,9 +91,8 @@ function saveSummary() {
 
 /** banner subtitle per objective phase (objective text before the dash) */
 const OBJECTIVE_HINTS: Record<string, string> = {
-  "找开锁工具": "黄铜钥匙、断线钳、撬棍——开大门三道锁",
-  "去大门开锁": "玄关南墙就是大门",
-  "门开了，快跑": "冲出去，别回头",
+  "旧书": "找齐八本，中央大门自开",
+  "中央大门开了，快跑": "冲出去，别回头",
 };
 
 /** per-killer death screen titles */
@@ -108,6 +107,8 @@ export default function GameShell() {
   const [runId, setRunId] = useState(0);
   const [state, setState] = useState<GameState>("idle");
   const [booted, setBooted] = useState(false);
+  const [starting, setStarting] = useState(false); // v0.129 PLAY pressed feedback
+  const [engineError, setEngineError] = useState<string | null>(null);
   const [hud, setHud] = useState<HudState>(INITIAL_HUD);
   const [stats, setStats] = useState<{ seconds: number; kills: number; enemy: string | null }>({
     seconds: 0,
@@ -223,12 +224,19 @@ export default function GameShell() {
 
   const handleReady = useCallback((engine: Engine) => {
     engineRef.current = engine;
-    engine.applyAudioSettings(loadSound());
+    try { engine.applyAudioSettings(loadSound()); } catch { /* audio never blocks */ }
     setBooted(true);
+    setEngineError(null);
     if (autoStartRef.current) {
       autoStartRef.current = false;
-      engine.start();
+      if (engine.start()) setStarting(false);
     }
+  }, []);
+  const handleEngineError = useCallback((message: string) => {
+    setEngineError(message);
+    setStarting(false);
+    setState("idle");
+    setToast(`启动失败：${message}`);
   }, []);
 
   // Toasts fade out on their own.
@@ -243,7 +251,42 @@ export default function GameShell() {
     if (isTouch && portrait) engineRef.current?.pause();
   }, [isTouch, portrait]);
 
-  const begin = () => { if (engineRef.current) engineRef.current.start(); else autoStartRef.current = true; }; // v0.123 PLAY instant, queue start
+  const beginAtRef = useRef(0);
+  const begin = () => {
+    // v0.129 PLAY hotfix: pointerdown+touchend+click all land here (deduped),
+    // feedback is immediate, and a watchdog surfaces a stuck start instead
+    // of the old silent dead tap.
+    const now = performance.now();
+    if (now - beginAtRef.current < 600) return;
+    beginAtRef.current = now;
+    setStarting(true);
+    setEngineError(null);
+    const eng = engineRef.current;
+    if (eng) {
+      let ok = false;
+      try { ok = eng.start(); } catch (err) {
+        handleEngineError(err instanceof Error ? err.message : String(err));
+        return;
+      }
+      if (ok) { setState("playing"); setStarting(false); return; }
+      setToast("开始失败：引擎状态异常，正在重试…");
+      resetRun(true);
+      return;
+    }
+    // Engine not constructed yet: flip state now, start on ready, watchdog.
+    autoStartRef.current = true;
+    setState("playing");
+    setToast("开始中…");
+    setTimeout(() => {
+      if (autoStartRef.current && !engineRef.current) {
+        autoStartRef.current = false;
+        setStarting(false);
+        setState("idle");
+        setEngineError("引擎长时间未就绪");
+        setToast("启动失败：引擎长时间未就绪，点重试");
+      }
+    }, 8000);
+  };
   const resume = () => {
     setResuming(true);
     engineRef.current?.resume();
@@ -251,6 +294,8 @@ export default function GameShell() {
   /** Tear down the current run and remount a fresh engine. */
   const resetRun = (autoStart: boolean) => {
     autoStartRef.current = autoStart;
+    setStarting(autoStart);
+    setEngineError(null);
     setBooted(false);
     setState("idle");
     setHud(INITIAL_HUD);
@@ -273,7 +318,7 @@ export default function GameShell() {
   return (
     <div className="fixed inset-0 select-none overflow-hidden bg-black">
       <style>{`@font-face{font-family:"Creepster";src:url("./assets/fonts/Creepster-Regular.ttf") format("truetype");font-display:swap}@font-face{font-family:"XiangcuiHorror";src:url("./assets/fonts/xiangcui-subset.woff2") format("woff2");font-display:swap}`}</style>
-      <GameCanvas key={runId} callbacksRef={callbacksRef} onReady={handleReady} />
+      <GameCanvas key={runId} callbacksRef={callbacksRef} onReady={handleReady} onError={handleEngineError} />
 
       {/* dev/cheat toast — sits above everything */}
       {toast && (
@@ -790,7 +835,7 @@ export default function GameShell() {
                   <div key={n} className="border-t-4 border-[#332818] bg-[#1a140d]" style={{ height: 22, marginLeft: n * 22 }} />
                 ))}
               </div>
-              <div className="absolute left-[54%] top-0 h-full w-[46%] -translate-x-1/2">
+              <div className="pointer-events-none absolute left-[54%] top-0 h-full w-[46%] -translate-x-1/2">
                 <LookPreview look={enemyLook} variant="menu" />
               </div>
               <h1 className="font-horror-cn absolute right-5 top-3 select-none text-[12vh] leading-none tracking-[0.08em] text-amber-50/95 drop-shadow-[0_4px_14px_rgba(0,0,0,0.9)]"
@@ -799,13 +844,24 @@ export default function GameShell() {
                 onPointerLeave={() => { if (titlePressRef.current) clearTimeout(titlePressRef.current); }}>
                 老屋惊魂
               </h1>
-              <div className="absolute left-7 top-1/2 flex -translate-y-1/2 flex-col items-start gap-[2.5vh]">
-                <button onClick={begin} aria-label="开始游戏"
-                  className="text-left leading-none text-amber-50 drop-shadow-[0_4px_12px_rgba(0,0,0,0.9)] transition-transform hover:scale-105"
-                  style={{ opacity: 1, fontFamily: '"Creepster","XiangcuiHorror",sans-serif' }}>
+              <div className="absolute left-7 top-1/2 z-30 flex -translate-y-1/2 flex-col items-start gap-[2.5vh]">
+                <button onPointerDown={(e) => { e.preventDefault(); begin(); }}
+                  onTouchEnd={(e) => { e.preventDefault(); begin(); }}
+                  onClick={begin} onContextMenu={(e) => e.preventDefault()} aria-label="开始游戏"
+                  className="touch-manipulation select-none text-left leading-none text-amber-50 drop-shadow-[0_4px_12px_rgba(0,0,0,0.9)] transition-transform hover:scale-105"
+                  style={{ opacity: 1, fontFamily: '"Creepster","XiangcuiHorror",sans-serif', WebkitTapHighlightColor: "transparent" }}>
                   <span className="block text-[13vh] tracking-[0.06em]">PLAY</span>
-                  <span className="block text-[5vh] tracking-[0.3em]">开始游戏</span>
+                  <span className="block text-[5vh] tracking-[0.3em]">{starting ? "开始中…" : "开始游戏"}</span>
                 </button>
+                {engineError && (
+                  <div className="max-w-[46vw] text-left">
+                    <p className="font-elite text-[12px] leading-5 text-red-300/90">启动失败：{engineError}</p>
+                    <button onClick={() => resetRun(true)}
+                      className="font-horror-cn mt-1 border border-red-300/40 px-4 py-1 text-[3.5vh] leading-none text-red-200/90">
+                      重试
+                    </button>
+                  </div>
+                )}
                 <button onClick={() => setShowSettings(true)}
                   className="font-horror-cn text-[8vh] leading-none tracking-[0.25em] text-amber-100/85 drop-shadow-[0_4px_12px_rgba(0,0,0,0.9)] transition-transform hover:scale-105">
                   设置

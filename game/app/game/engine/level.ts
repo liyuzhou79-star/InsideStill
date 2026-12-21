@@ -343,8 +343,12 @@ export class Level {
         for (let x = x0; x <= x1; x++) {
           const gi = (z + HOUSE_OZ) * S + (x + HOUSE_OX);
           if (this.roomOf[gi] !== -1) {
+            // v0.127 corridor union: corridor/hall rects may overlap
+            const prev = ROOMS[this.roomOf[gi]].id;
+            const open = (id: string) => id.startsWith("corr") || id === "hall";
+            if (open(prev) && open(room.id)) continue;
             throw new Error(
-              `House plan error: rooms "${ROOMS[this.roomOf[gi]].id}" and "${room.id}" overlap at (${x},${z})`,
+              `House plan error: rooms "${prev}" and "${room.id}" overlap at (${x},${z})`,
             );
           }
           this.roomOf[gi] = ri;
@@ -362,12 +366,13 @@ export class Level {
       for (let x = 0; x < S; x++) {
         const a = this.roomOf[z * S + x];
         const b = x + 1 < S ? this.roomOf[z * S + x + 1] : -1;
-        if (a !== b) {
+        const openPair = (i: number, j: number) => i >= 0 && j >= 0 && (ROOMS[i].id.startsWith("corr") || ROOMS[i].id === "hall") && (ROOMS[j].id.startsWith("corr") || ROOMS[j].id === "hall");
+        if (a !== b && !openPair(a, b)) {
           this.wallV[this.vIdx(x + 1, z)] = 1;
           this.wallOwnerV[this.vIdx(x + 1, z)] = owner(a, b);
         }
         const c = z + 1 < S ? this.roomOf[(z + 1) * S + x] : -1;
-        if (a !== c) {
+        if (a !== c && !openPair(a, c)) {
           this.wallH[this.hIdx(x, z + 1)] = 1;
           this.wallOwnerH[this.hIdx(x, z + 1)] = owner(a, c);
         }
@@ -403,9 +408,12 @@ export class Level {
     }
 
     // 5) Fixed spawns (foyer / garage).
-    this.spawnCell = { x: PLAYER_SPAWN.x + HOUSE_OX, z: PLAYER_SPAWN.z + HOUSE_OZ };
+    // v0.129 PLAY hotfix: PLAYER_SPAWN is fractional (35.5,12.5) — the BFS
+    // queue index must be an integer cell or it never expands and the
+    // reachability check throws, killing engine construction (dead PLAY).
+    this.spawnCell = { x: Math.floor(PLAYER_SPAWN.x) + HOUSE_OX, z: Math.floor(PLAYER_SPAWN.z) + HOUSE_OZ };
     this.spawn.set(this.worldX(this.spawnCell.x), 0, this.worldZ(this.spawnCell.z));
-    this.entitySpawnCell = { x: ENTITY_SPAWN.x + HOUSE_OX, z: ENTITY_SPAWN.z + HOUSE_OZ };
+    this.entitySpawnCell = { x: Math.floor(ENTITY_SPAWN.x) + HOUSE_OX, z: Math.floor(ENTITY_SPAWN.z) + HOUSE_OZ };
 
     // 6) BFS distance field from spawn (wall-aware) — later phases use it
     //    for placement/difficulty, and it proves the plan is connected.
@@ -561,7 +569,7 @@ export class Level {
           : id === "plaster" ? loadHorrorTexture("horror-wall.jpg") : maps.map,
         normalMap: maps.normalMap,
         roughnessMap: maps.roughnessMap,
-        normalScale: new THREE.Vector2(0.35, 0.35), roughness: 0.96, color: id === "concrete" ? 0xb8a89a : 0xa89c8c, // v0.84 damp tint, no plastic sheen
+        normalScale: new THREE.Vector2(0.35, 0.35), roughness: 0.96, color: id === "concrete" ? 0xa7b2ae : 0xbaa58a, // v0.129 corridors cool brick, rooms warm grime — arms read apart
       });
       wallSets.set(id, m);
       return m;
@@ -740,6 +748,7 @@ export class Level {
     this.buildFurniture();
     this.buildDoors();
     this.buildStains();
+    this.buildLandmarks();
     this.buildExit();
 
     scene.add(this.group);
@@ -899,6 +908,88 @@ export class Level {
         plane.userData.zone = "ground";
         this.group.add(plane);
       }
+    }
+  }
+
+  /**
+   * v0.129 corridor landmarks: each arm gets a distinct wall treatment from
+   * the existing Screaming Brain CC0 textures so the player can orient by
+   * looking, no text/arrows. NW=big stain, NE=metal plate, spine=dark stone,
+   * SW=grime wall, SE=dark red brick, deep south=stain+metal, EW link=floor
+   * stain strips, hall=metal panels flanking the gate. Panels sit 0.07m off
+   * the wall face; floor strips 0.02m up. No geometry/door changes.
+   */
+  private buildLandmarks() {
+    type Panel = [tex: string, hx: number, hz: number, rotY: number, w: number, tint: number];
+    const panels: Panel[] = [
+      // NW arm — stain
+      ["horror-stain.jpg", 26.5, 9.07, 0, 3.4, 0xc9a37e],
+      ["horror-stain.jpg", 18.07, 16, Math.PI / 2, 3.4, 0xc9a37e],
+      ["horror-stain.jpg", 12, 20.07, 0, 3.0, 0xc9a37e],
+      // NE arm — metal plate
+      ["horror-metal.jpg", 44, 9.07, 0, 3.0, 0x9fb4c4],
+      ["horror-metal.jpg", 53.93, 18, -Math.PI / 2, 3.4, 0x9fb4c4],
+      ["horror-metal.jpg", 57, 25.07, 0, 3.0, 0x9fb4c4],
+      // central spine — dark stone
+      ["horror-stone.jpg", 36.93, 15, -Math.PI / 2, 3.0, 0x8f9a8a],
+      ["horror-stone.jpg", 39, 33.07, 0, 3.4, 0x8f9a8a],
+      ["horror-stone.jpg", 43, 62.93, Math.PI, 2.6, 0x8f9a8a],
+      // SW arm — grime wall
+      ["horror-wall.jpg", 4.07, 31, Math.PI / 2, 3.4, 0xd8c49a],
+      ["horror-wall.jpg", 21, 31.93, Math.PI, 3.4, 0xd8c49a],
+      ["horror-wall.jpg", 18, 55.07, 0, 3.4, 0xd8c49a],
+      // SE arm — dark red brick
+      ["horror-brick.jpg", 67.93, 35, -Math.PI / 2, 3.4, 0xa86048],
+      ["horror-brick.jpg", 47, 41.07, 0, 3.0, 0xa86048],
+      ["horror-brick.jpg", 67.93, 56, -Math.PI / 2, 3.4, 0xa86048],
+      ["horror-brick.jpg", 58, 62.93, Math.PI, 3.4, 0xa86048],
+      // deep south — stain west, metal east
+      ["horror-stain.jpg", 38.07, 69, Math.PI / 2, 3.0, 0xc9a37e],
+      ["horror-metal.jpg", 39.93, 67.5, -Math.PI / 2, 2.6, 0x9fb4c4],
+      // hall — metal panels flanking the sole gate (north wall)
+      ["horror-metal.jpg", 32.4, 6.07, 0, 2.2, 0xb8c8d4],
+      ["horror-metal.jpg", 38.6, 6.07, 0, 2.2, 0xb8c8d4],
+    ];
+    const mats = new Map<string, THREE.MeshStandardMaterial>();
+    const matFor = (tex: string, tint: number) => {
+      const key = `${tex}|${tint}`;
+      let m = mats.get(key);
+      if (!m) {
+        m = new THREE.MeshStandardMaterial({
+          map: loadHorrorTexture(tex), color: tint, roughness: 0.95,
+          transparent: tex.includes("stain"), opacity: tex.includes("stain") ? 0.9 : 1,
+          depthWrite: !tex.includes("stain"), polygonOffset: true, polygonOffsetFactor: -1,
+        });
+        mats.set(key, m);
+      }
+      return m;
+    };
+    for (const [tex, hx, hz, rotY, w, tint] of panels) {
+      const plane = new THREE.Mesh(new THREE.PlaneGeometry(w, 2.3), matFor(tex, tint));
+      plane.position.set(hxToWorld(hx), 1.35, hzToWorld(hz));
+      plane.rotation.y = rotY;
+      plane.receiveShadow = true;
+      plane.userData.zone = "ground";
+      this.group.add(plane);
+    }
+    // EW link corridor + spine floor stain strips (existing CC0 stain tex)
+    const floorMat = new THREE.MeshStandardMaterial({
+      map: loadHorrorTexture("horror-stain.jpg"), color: 0x9a7a5a, roughness: 1,
+      transparent: true, opacity: 0.55, depthWrite: false,
+      polygonOffset: true, polygonOffsetFactor: -1,
+    });
+    const strips: [hx: number, hz: number, alongZ: boolean][] = [
+      [26, 22, false], [46, 22, false], // EW link
+      [35.5, 18, true], [34, 47.5, false], [38.5, 69, true], // spine/deep
+      [24, 9.5, false], [48, 9.5, false], // hall approaches W/E
+    ];
+    for (const [hx, hz, alongZ] of strips) {
+      const plane = new THREE.Mesh(new THREE.PlaneGeometry(4.2, 1.5), floorMat);
+      plane.rotation.set(-Math.PI / 2, 0, alongZ ? Math.PI / 2 : 0);
+      plane.position.set(hxToWorld(hx), 0.02, hzToWorld(hz));
+      plane.receiveShadow = true;
+      plane.userData.zone = "ground";
+      this.group.add(plane);
     }
   }
 
