@@ -108,7 +108,7 @@ export const ENEMIES: EnemyConfig[] = [
 // tier1 ≈6.7, tier2 ≈6.9, tier3 ≈7.1 — hide, don't outrun.
 const ROAM_SPEED = 1.3;
 const STALK_SPEED = 2.15;
-const CHASE_SPEED = 7.05; // tier1 chase = 7.05*0.95 ≈ 6.7 m/s (user ratio 8.5:6.0 vs sprint 4.7)
+const CHASE_SPEED = 4.6; // v0.123 fair: normal main ≈4.23 m/s < player sprint 4.7; easy ≈3.59, fast ≈4.83
 const SEARCH_SPEED = 2.4;
 
 const FADE = 0.25;
@@ -214,7 +214,7 @@ export class Enemy {
   /** v0.64 alert snap pulse + spot-check cooldowns (hiding fairness) */
   private alertT = 0;
   private spotCheckCd = new Map<string, number>();
-  private peripheralT = 0; private gazeBreakT = 0; // v0.103 look-away escape
+  private peripheralT = 0; private gazeBreakT = 0; private chaseT = 0; private chaseStamina = 1; private tiredT = 0; // v0.123 ramp+stamina
   private prevPos = new THREE.Vector3();
   onStairs: (() => void) | null = null;
   /** v0.7 AI evolution */
@@ -595,7 +595,7 @@ export class Enemy {
     this.path = []; this.pathIdx = 0; this.lastPathTarget = null;
     this.repathTimer = 0;
     if (s === "chase" && prev !== "chase") {
-      this.alertT = 0.45; // v0.64 head snaps before body commits
+      this.alertT = 0.65; this.chaseT = 0; // v0.123 reaction delay + accel ramp
       this.onScreech?.();
       this.screechTimer = this.cfg.screechInterval;
     }
@@ -801,6 +801,8 @@ export class Enemy {
         }
         // Breaking line of sight is rewarded sooner — duck around a corner
         // and hold your nerve and it loses the thread.
+        this.chaseT += dt; this.chaseStamina = Math.max(0, this.chaseStamina - dt / 9);
+        if (this.chaseStamina <= 0) { this.tiredT += dt; if (this.tiredT > 3) { this.tiredT = 0; this.chaseStamina = 0.45; this.setState("search"); break; } }
         if (this.losLostTime > 3.5 && dist > 11) this.setState("search");
         // An active chase keeps screaming — you should never feel safe.
         this.screechTimer -= dt;
@@ -876,7 +878,9 @@ export class Enemy {
 
     // ---------- pathing ----------
     const m = this.cfg.speedMultipliers;
-    const speed = (this.frozen || this.attackT > 0 || this.hitT > 0 || this.fakeLeave?.phase === 1
+    if (this.state !== "chase") this.chaseStamina = Math.min(1, this.chaseStamina + dt / 6);
+    const ramp = this.state === "chase" ? Math.min(1, this.chaseT / 1.8) * (this.chaseStamina <= 0 ? 0.45 : 1) : 1; // v0.123
+    const speed = ramp * (this.frozen || this.attackT > 0 || this.hitT > 0 || this.fakeLeave?.phase === 1
       ? 0
       : this.state === "chase"
         ? CHASE_SPEED * m.chase * this.chaseMult / 0.95
@@ -884,7 +888,7 @@ export class Enemy {
           ? STALK_SPEED * m.stalk
           : this.state === "search"
             ? SEARCH_SPEED * m.search
-            : ROAM_SPEED * m.roam * (dist > 30 && !los ? 1.9 : 1))
+            : ROAM_SPEED * m.roam * (dist > 30 && !los ? 1.25 : 1))
         * (1 + this.anger * (this.state === "chase" ? 0.045 : 0.09)) * this.cheatSpeedMult;
 
     // v0.6 stair transit: she visibly climbs (y rises), crosses, descends
@@ -960,10 +964,7 @@ export class Enemy {
     if (this.stuckT > 1.1) {
       const moved = Math.hypot(this.pos.x - this.stuckPos.x, this.pos.z - this.stuckPos.z);
       if (speed > 0.4 && moved < 0.14 && !this.frozen) {
-        const side = this.rng() < 0.5 ? 1 : -1;
-        this.pos.x += Math.cos(this.heading) * 0.5 * side;
-        this.pos.z -= Math.sin(this.heading) * 0.5 * side;
-        this.level.collide(this.pos, 0.38);
+        // v0.123 no sidestep teleport: only repath, continuous movement
         this.waypoint = null;
         this.path = []; this.pathIdx = 0; this.lastPathTarget = null;
         this.repathTimer = 0;

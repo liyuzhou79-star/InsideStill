@@ -60,7 +60,7 @@ function loadSound(): SoundSettings {
   return DEFAULT_SOUND;
 }
 
-export const APP_VERSION = "0.122-test";
+export const APP_VERSION = "0.123-test";
 const SAVE_KEYS_PREFIX = "laowu-";
 function collectSave(): string {
   const data: Record<string, string> = {};
@@ -243,7 +243,7 @@ export default function GameShell() {
     if (isTouch && portrait) engineRef.current?.pause();
   }, [isTouch, portrait]);
 
-  const begin = () => { engineRef.current?.start(); };
+  const begin = () => { if (engineRef.current) engineRef.current.start(); else autoStartRef.current = true; }; // v0.123 PLAY instant, queue start
   const resume = () => {
     setResuming(true);
     engineRef.current?.resume();
@@ -429,8 +429,8 @@ export default function GameShell() {
 
 
 
-      {/* v0.3 cheat menu: floating circular button (top-center, draggable) */}
-      <div
+      {/* v0.3 cheat menu: in-game only (v0.123 no menu overlap) */}
+      {state !== "idle" && (<div
         className="absolute z-40"
         style={
           cheatPos
@@ -522,7 +522,7 @@ export default function GameShell() {
             </div>
           </div>
         )}
-      </div>
+      </div>)}
 
       {/* --------------------------- START MENU --------------------------- */}
       {state === "idle" && (
@@ -800,9 +800,11 @@ export default function GameShell() {
                 老屋惊魂
               </h1>
               <div className="absolute left-7 top-1/2 flex -translate-y-1/2 flex-col items-start gap-[2.5vh]">
-                <button onClick={begin} disabled={!booted}
-                  className="font-horror-en text-[14vh] leading-none tracking-[0.06em] text-amber-50/95 drop-shadow-[0_4px_12px_rgba(0,0,0,0.9)] transition-transform hover:scale-105 disabled:opacity-40">
-                  {booted ? "PLAY" : "..."}
+                <button onClick={begin} aria-label="开始游戏"
+                  className="text-left leading-none text-amber-50 drop-shadow-[0_4px_12px_rgba(0,0,0,0.9)] transition-transform hover:scale-105"
+                  style={{ opacity: 1, fontFamily: '"Creepster","XiangcuiHorror",sans-serif' }}>
+                  <span className="block text-[13vh] tracking-[0.06em]">PLAY</span>
+                  <span className="block text-[5vh] tracking-[0.3em]">开始游戏</span>
                 </button>
                 <button onClick={() => setShowSettings(true)}
                   className="font-horror-cn text-[8vh] leading-none tracking-[0.25em] text-amber-100/85 drop-shadow-[0_4px_12px_rgba(0,0,0,0.9)] transition-transform hover:scale-105">
