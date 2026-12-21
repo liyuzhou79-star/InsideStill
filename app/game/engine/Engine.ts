@@ -1225,12 +1225,12 @@ export class Engine {
       if (dist < 1.35) {
         if (d.pushT <= 0) {
           d.pushT = 1.2;
+          d.swingV += 0.9; // v0.64 panel shudders before she forces it
           this.audio.creak("wardrobe");
-          this.toast("她在推门——");
         }
         d.pushT -= dt;
         if (d.pushT <= 0) {
-          this.level.setDoorOpen(d, true);
+          this.level.setDoorOpen(d, true, 3.4); // forced open: hard swing
           this.audio.doorOpen();
         }
       } else if (d.pushT > 0) {
@@ -2926,9 +2926,14 @@ export class Engine {
     const hit = this.items.findInteractable(this.player.camera.position, camDir);
     const door = this.level.doorInReach(this.player.camera.position, camDir);
     if (door && (!hit || hit.type !== "door")) {
-      this.level.setDoorOpen(door, !door.open);
+      // v0.64 door noise by stance: sneak = near-silent, walk = soft creak
+      // she may hear nearby, sprint-close = slam that pulls her. No narration.
+      const slam = !door.open && this.player.sprinting;
+      this.level.setDoorOpen(door, !door.open, this.player.sneaking ? 0.7 : slam ? 4.2 : 2.2);
       if (door.open) this.audio.doorOpen(); else this.audio.creak("wardrobe");
-      this.toast(door.open ? "门开了" : "门关上了——能拖她一会儿");
+      if (!this.player.sneaking) {
+        this.activeEnemy?.hearNoise(door.pos.clone(), slam ? 20 : 8);
+      }
       this.pushHud(true);
       return;
     }

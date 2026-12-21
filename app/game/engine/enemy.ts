@@ -181,6 +181,9 @@ export class Enemy {
   /** v0.6 vision cone: 100deg total core, 50-70deg peripheral, head scan */
   private scanPhase = 0;
   private scanOffset = 0;
+  /** v0.64 alert snap pulse + spot-check cooldowns (hiding fairness) */
+  private alertT = 0;
+  private spotCheckCd = new Map<string, number>();
   private peripheralT = 0;
   private prevPos = new THREE.Vector3();
   onStairs: (() => void) | null = null;
@@ -458,6 +461,7 @@ export class Enemy {
    */
   inspectHidingSpot(spot: HideSpotState) {
     if (this.dying || this.dead || this.downedT > 0 || this.state === "dormant") return;
+    if ((this.spotCheckCd.get(this.spotKey(spot)) ?? 0) > 0 && !spot.occupied) return; // v0.64 no chain-checking same spot
     const standoff = CHECK_STANDOFF[spot.def.kind];
     const stand = new THREE.Vector3(
       spot.def.pos.x + Math.sin(spot.def.yaw) * standoff,
@@ -549,6 +553,7 @@ export class Enemy {
     this.path = []; this.pathIdx = 0; this.lastPathTarget = null;
     this.repathTimer = 0;
     if (s === "chase" && prev !== "chase") {
+      this.alertT = 0.45; // v0.64 head snaps before body commits
       this.onScreech?.();
       this.screechTimer = this.cfg.screechInterval;
     }
@@ -626,8 +631,14 @@ export class Enemy {
     // (noticeMult) and player stance; 50-70deg peripheral only notices
     // movement/sprint after a delay; behind her you are invisible
     // unless you make noise (hearing) or touch her.
-    this.scanPhase += dt;
-    this.scanOffset = this.state === "chase" ? 0 : Math.sin(this.scanPhase * 0.65) * 0.45;
+    this.scanPhase += dt * (this.state === "search" ? 0.8 : 1);
+    this.alertT = Math.max(0, this.alertT - dt);
+    for (const [k, v] of this.spotCheckCd) { const nv = v - dt; if (nv <= 0) this.spotCheckCd.delete(k); else this.spotCheckCd.set(k, nv); }
+    // v0.64 scan dwells at each end (shaped sine) instead of metronome sway;
+    // searching scans wider. Vision follows the head, so dwell = readable gap.
+    const rawScan = Math.sin(this.scanPhase * 0.65);
+    const dwell = Math.sign(rawScan) * Math.pow(Math.abs(rawScan), 0.55);
+    this.scanOffset = this.state === "chase" ? 0 : dwell * (this.state === "search" ? 0.62 : 0.45);
     const facing = this.heading + this.scanOffset;
     let angDiff = Math.atan2(toPlayer.x, toPlayer.z) - facing;
     while (angDiff > Math.PI) angDiff -= Math.PI * 2;
@@ -651,7 +662,7 @@ export class Enemy {
       const near = this.hidingSpots
         .filter((sp) => sp.occupied)
         .sort((a, b) => a.def.pos.distanceTo(ctx.playerPos) - b.def.pos.distanceTo(ctx.playerPos))[0];
-      if (near) this.learnHideSpot(near, this.losLostTime < 1.5);
+      if (near) this.learnHideSpot(near, this.losLostTime < 0.8); // v0.64 only truly seen entering counts strong
     }
     this.wasHidden = ctx.playerHidden;
     // v0.7 light sabotage: passing a lit room, she kills a light (engine applies)
@@ -961,7 +972,10 @@ export class Enemy {
     if (this.checkT > 0) {
       this.checkT -= dt;
       if (this.checkT <= 0) {
+        // v0.64 grab lands only at the very end: slipping out during the
+        // look-in (occupied already false) escapes — fair window, no narration.
         const occupied = chk.spot.occupied;
+        this.spotCheckCd.set(this.spotKey(chk.spot), 25);
         this.checkSpot = null;
         this.waypoint = null;
         if (occupied) {
@@ -1470,36 +1484,46 @@ export class Enemy {
   }
 
   private animateLady(dt: number, speed: number) {
+    const alert = this.alertT > 0 ? Math.sin((0.45 - this.alertT) / 0.45 * Math.PI) : 0;
     if (this.lookGlb) {
-      // static CC0 model: procedural shuffle — bob, sway, chase lean
+      // static model: asymmetric shuffle, foot-plant dip, head-scan lag, alert snap
       this.lookPhase += dt * (2.4 + speed * 1.9);
       const amp = Math.min(1, speed / 3);
-      this.lookGlb.position.y = Math.abs(Math.sin(this.lookPhase)) * 0.055 * amp;
-      this.lookGlb.rotation.z = Math.sin(this.lookPhase) * 0.045 * (0.4 + amp);
-      this.lookGlb.rotation.x = 0.06 + amp * 0.14 + (this.attackT > 0 ? 0.25 : 0);
+      const warp = this.lookPhase + Math.sin(this.lookPhase) * 0.35; // one side drags
+      const plant = Math.pow(Math.abs(Math.cos(warp)), 3) * 0.03 * amp;
+      this.lookGlb.position.y = Math.abs(Math.sin(warp)) * 0.055 * amp - plant;
+      this.lookGlb.rotation.z = Math.sin(warp) * 0.055 * (0.4 + amp) + alert * 0.06;
+      this.lookGlb.rotation.y = this.scanOffset * 0.55;
+      this.lookGlb.rotation.x = 0.06 + amp * 0.16 + alert * 0.22 + (this.attackT > 0 ? 0.25 : 0);
       this.syncEsp();
       return;
     }
     if (!this.ladyArmL) return;
     this.ladyPhase += dt * (2.2 + speed * 1.7);
     const swing = Math.min(1, speed / 3) * 0.55;
-    const s = Math.sin(this.ladyPhase);
+    const warp = this.ladyPhase + Math.sin(this.ladyPhase) * 0.35;
+    const s = Math.sin(warp);
     if (this.attackT > 0) {
-      // both arms raised to grab
       this.ladyArmL.rotation.x += (-2.4 - this.ladyArmL.rotation.x) * Math.min(1, dt * 14);
       this.ladyArmR.rotation.x += (-2.4 - this.ladyArmR.rotation.x) * Math.min(1, dt * 14);
     } else if (this.checkT > 0) {
       this.ladyArmL.rotation.x = -0.9;
       this.ladyArmR.rotation.x = -0.9;
     } else {
-      this.ladyArmL.rotation.x = s * swing - 0.15;
-      this.ladyArmR.rotation.x = -s * swing - 0.15;
+      // asymmetric arms: left swings wider and later than right
+      this.ladyArmL.rotation.x = Math.sin(warp - 0.45) * swing * 1.2 - 0.15 - alert * 0.5;
+      this.ladyArmR.rotation.x = -s * swing * 0.8 - 0.15 - alert * 0.5;
     }
-    // shuffle bob + skirt sway + head tilt searching
-    this.lady.position.y = Math.abs(Math.sin(this.ladyPhase)) * 0.035 * Math.min(1, speed / 2);
-    this.ladySkirt.rotation.z = Math.sin(this.ladyPhase) * 0.05 * Math.min(1, speed / 2);
+    const plant = Math.pow(Math.abs(Math.cos(warp)), 3) * 0.025 * Math.min(1, speed / 2);
+    this.lady.position.y = Math.abs(Math.sin(warp)) * 0.035 * Math.min(1, speed / 2) - plant;
+    this.lady.rotation.z = Math.sin(warp) * 0.035 * Math.min(1, speed / 2);
+    this.lady.rotation.x = alert * 0.18;
+    this.ladySkirt.rotation.z = Math.sin(warp) * 0.06 * Math.min(1, speed / 2);
+    // head follows scan with lag; search tilts wrong-angle, chase locks forward
     this.ladyHead.rotation.z = this.state === "search" ? Math.sin(this.ladyPhase * 0.35) * 0.28 : Math.sin(this.ladyPhase * 0.5) * 0.06;
-    this.ladyHead.rotation.y = this.state === "search" ? Math.sin(this.ladyPhase * 0.28) * 0.7 : 0;
+    this.ladyHead.rotation.y = this.scanOffset * 0.85;
+    this.ladyHead.rotation.x = 0.22 + alert * 0.25;
     this.syncEsp();
   }
+
 }

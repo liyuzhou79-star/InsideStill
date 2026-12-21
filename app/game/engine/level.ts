@@ -107,6 +107,8 @@ export interface DoorState {
   pivot: THREE.Group;
   baseAngle: number;
   angle: number;
+  /** v0.64 spring swing velocity (overshoot/settle, push rattle) */
+  swingV: number;
 }
 
 export interface FurnitureInstance {
@@ -890,15 +892,16 @@ export class Level {
       this.doors.push({
         index, kind: d.kind,
         cells: [{ x: gx, z: gz }, d.kind === "V" ? { x: gx, z: gz + 1 } : { x: gx + 1, z: gz }],
-        pos, open: true, pushT: 0, pivot, baseAngle, angle: openAngle,
+        pos, open: true, pushT: 0, pivot, baseAngle, angle: openAngle, swingV: 0,
       });
     });
   }
 
   /** Flip a door open/closed; updates blocking edges immediately. */
-  setDoorOpen(d: DoorState, open: boolean) {
+  setDoorOpen(d: DoorState, open: boolean, impulse = 2.2) {
     d.open = open;
     d.pushT = 0;
+    d.swingV += (open ? 1 : -1) * impulse; // v0.64 thrown swing, spring settles
     for (const c of d.cells) {
       const key = `${d.kind}:${c.x},${c.z}`;
       if (open) this.closedDoorEdges.delete(key);
@@ -909,10 +912,12 @@ export class Level {
   updateDoors(dt: number) {
     for (const d of this.doors) {
       const target = d.open ? d.baseAngle + 1.85 : d.baseAngle;
-      if (Math.abs(d.angle - target) > 0.001) {
-        d.angle += (target - d.angle) * Math.min(1, dt * 7);
-        d.pivot.rotation.y = d.angle;
-      }
+      // v0.64 spring: overshoot + settle; while she pushes, panel rattles
+      const stiff = 26, damp = 6.5;
+      d.swingV += ((target - d.angle) * stiff - d.swingV * damp) * dt;
+      d.angle += d.swingV * dt;
+      const rattle = d.pushT > 0 ? Math.sin(performance.now() * 0.045) * 0.035 : 0;
+      d.pivot.rotation.y = d.angle + rattle;
     }
   }
 
