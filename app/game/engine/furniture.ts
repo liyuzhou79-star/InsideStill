@@ -70,11 +70,15 @@ export function loadFurnitureModels(level: Level) {
     let spec = SPECS[inst.def.id];
     if (!spec) {
       const id = inst.def.id;
-      const slug = id.includes("wardrobe") ? "wardrobe"
-        : id.includes("bookshelf") ? "bookshelf"
-        : id.includes("chair") ? "chair"
-        : id.includes("table") ? "table"
-        : id.includes("bed") && !id.includes("bedroom") ? "bed"
+      // v0.65: every placeholder kind with a license-clean ready model
+      // in the package swaps in; kinds without one (tub/toilet/crib/
+      // mannequin/car body) stay boxes and are reported, not invented.
+      const slug = id.includes("wardrobe") || id.includes("rack") ? "wardrobe"
+        : id.includes("bookshelf") || id.includes("shelf") || id.includes("cabinet") ? "bookshelf"
+        : id.includes("armchair") ? "sofa"
+        : id.includes("chair") || id.includes("bench") ? "chair"
+        : id.includes("table") || id.includes("desk") || id.includes("dresser") || id.includes("sideboard") || id.includes("console") || id.includes("nightstand") || id.includes("tv-stand") || id.includes("chest") || id.includes("crates") || id.includes("boxes") ? "table"
+        : id.includes("bed") && !id.includes("bedroom") && !id.includes("crib") ? "bed"
         : id === "kitchen-counter" ? "kitchen-counter"
         : null;
       if (slug) {
@@ -107,7 +111,7 @@ export function loadFurnitureModels(level: Level) {
         g.position.set(hxToWorld(def.x + def.w / 2), 0, hzToWorld(def.z + def.d / 2));
         g.traverse((o) => {
           if ((o as THREE.Mesh).isMesh) {
-            o.castShadow = true;
+            o.castShadow = def.h > 1.2; // v0.65 small furniture out of shadow pass
             o.receiveShadow = true;
           }
         });

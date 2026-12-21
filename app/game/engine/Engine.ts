@@ -191,7 +191,7 @@ export class Engine {
   private notes: { pos: THREE.Vector3; text: string; read: boolean; mesh: THREE.Mesh }[] = [];
   private notesFound = 0;
   /** v0.4 searchable drawers/cabinets */
-  private drawers: { pos: THREE.Vector3; loot: string; searched: boolean; mesh: THREE.Mesh }[] = [];
+  private drawers: { pos: THREE.Vector3; loot: string; searched: boolean; mesh: THREE.Mesh; idx?: number }[] = [];
   /** v0.6 item depth */
   private pickups06: { kind: string; name: string; pos: THREE.Vector3; mesh: THREE.Object3D; taken: boolean }[] = [];
   private collectionsFound = new Set<string>();
@@ -236,7 +236,7 @@ export class Engine {
   private pickups18: { kind:string; name:string; pos:THREE.Vector3; mesh:THREE.Object3D; taken:boolean }[]=[];
   private knockdownsToday = 0;
   private dropCd = 0;
-  private searchChannel: { drawer: { pos: THREE.Vector3; loot: string; searched: boolean; mesh: THREE.Mesh }; t: number; total: number } | null = null;
+  private searchChannel: { drawer: { pos: THREE.Vector3; loot: string; searched: boolean; mesh: THREE.Mesh; idx?: number }; t: number; total: number } | null = null;
   static readonly CAR_PARTS = ["gasoline", "spark-plug", "car-key"] as const;
   static readonly GRASS_PATCHES: [number, number, number][] = [[2.5, 64, 2.3], [17, 58, 2.1], [12, 69, 2.2]];
   /** v0.7 light sabotage + barricade */
@@ -1091,7 +1091,7 @@ export class Engine {
   private buildTrapsCreaksNotes() {
     // Bear traps near doorways (house-local coords, own placement).
     const trapSpots: [number, number][] = [
-      [21, 20], [16, 20], [44, 20], [36, 31], [24, 9], [53, 13], [10, 60], [18, 64], [24, 61],
+      [21, 20], [16, 20], [36, 20], [36, 31], [24, 9], [32, 13], [10, 60], [18, 64], [24, 61],
     ];
     const steel = new THREE.MeshStandardMaterial({ color: 0x555a60, roughness: 0.45, metalness: 0.8 });
     const rust = new THREE.MeshStandardMaterial({ color: 0x6e4a30, roughness: 0.8, metalness: 0.4 });
@@ -1125,7 +1125,7 @@ export class Engine {
 
     // Creaky floorboards (visual: darker plank patch).
     const creakSpots: [number, number][] = [
-      [26, 20], [20, 33], [44, 26], [32, 15], [6, 33], [54, 27], [20, 12], [36, 25],
+      [26, 20], [20, 33], [36, 37], [32, 15], [6, 33], [10, 27], [20, 12], [36, 25],
     ];
     const plankMat = new THREE.MeshStandardMaterial({ color: 0x4a3826, roughness: 0.95 });
     for (const [hx, hz] of creakSpots) {
@@ -1139,12 +1139,12 @@ export class Engine {
 
     // Story notes — own text fragments.
     const noteDefs: { x: number; y: number; z: number; text: string }[] = [
-      { x: 45.5, y: 0.7, z: 27, text: "纸条：「醒了就别喊。她听得见，也数得清天数。」" },
+      { x: 12.5, y: 0.7, z: 27, text: "纸条：「醒了就别喊。她听得见，也数得清天数。」" },
       { x: 32, y: 0.85, z: 3.6, text: "纸条：「大门三道锁，工具散在屋里。别想一次拿完。」" },
       { x: 20, y: 0.85, z: 13.9, text: "纸条：「她踩自己的夹子也会倒。门关上，她要推一会儿。」" },
-      { x: 56, y: 0.9, z: 6.9, text: "纸条：「缝纫机停了以后，她就开始哼歌。哼歌时她不在找你。」" },
+      { x: 32, y: 0.9, z: 6.9, text: "纸条：「她哼歌时不在找你。听见歌声，先躲好。」" },
       { x: 88, y: 1.0, z: 44, text: "纸条：「地下车库的车缺汽油、火花塞和车钥匙。装一件响一声，发动更响。」" },
-      { x: 54.5, y: 0.95, z: 23.2, text: "纸条：「婴儿房没有婴儿。摇椅自己动的时候，躲好。」" },
+      { x: 143.5, y: 0.95, z: 2.2, text: "纸条：「婴儿房没有婴儿。摇椅自己动的时候，躲好。」" },
     ];
     const paperMat = new THREE.MeshStandardMaterial({
       color: 0xe8e0c8, roughness: 0.9, emissive: new THREE.Color(0x554a30), emissiveIntensity: 0.35,
@@ -1488,19 +1488,25 @@ export class Engine {
       [94, 50.45], [98, 36.55], [98, 48.55], [108, 62.45], [122, 36.55],
       [142, 44.45], [122, 46.55], [130, 58.45], [134, 46.55], [134, 58.45],
       [15, 8.55], [25, 17.45], [29, 0.55], [36, 10.45], [1, 23], [12, 42.45],
-      [21, 42.45], [32, 23], [41, 23], [48, 42.45], [21, 52.55], [28, 62.45],
-      [1, 70.45], [18, 53], [20, 0.55], [44, 17.45],
+      [21, 42.45], [32, 23], [36, 31], [38, 42.45], [21, 52.55], [28, 62.45],
+      [1, 70.45], [18, 53], [20, 0.55], [32, 17.45],
       [122, 64.55], [142, 64.55], [150, 64.55], [122, 90.45], [150, 90.45], [146, 74.55],
     ];
     const wood = new THREE.MeshStandardMaterial({ color: 0x6f5232, roughness: 0.85 });
     const lootCycle = ["battery", "ammo", "note", "ammo"];
+    // v0.65: drawers instanced (54 meshes -> 1 draw); searched state
+    // sinks its instance via matrix update in lootDrawer.
+    const drawerMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(0.9, 0.9, 0.55), wood, drawerDefs.length);
+    drawerMesh.receiveShadow = true;
+    const dm = new THREE.Matrix4();
     drawerDefs.forEach(([hx, hz], i) => {
-      const mesh = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.9, 0.55), wood);
-      mesh.position.set(hxToWorld(hx), 0.45, hzToWorld(hz));
-      mesh.castShadow = true; mesh.receiveShadow = true;
-      this.scene.add(mesh);
-      this.drawers.push({ pos: mesh.position.clone(), loot: lootCycle[i % lootCycle.length], searched: false, mesh });
+      const pos = new THREE.Vector3(hxToWorld(hx), 0.45, hzToWorld(hz));
+      dm.makeTranslation(pos.x, pos.y, pos.z);
+      drawerMesh.setMatrixAt(i, dm);
+      this.drawers.push({ pos, loot: lootCycle[i % lootCycle.length], searched: false, mesh: drawerMesh as unknown as THREE.Mesh, idx: i });
     });
+    drawerMesh.instanceMatrix.needsUpdate = true;
+    this.scene.add(drawerMesh);
     // Broken attic floor visual (dark hole patch in jail).
     const hole = new THREE.Mesh(
       new THREE.BoxGeometry(1.3, 0.03, 1.3),
@@ -1611,8 +1617,8 @@ export class Engine {
     // [hx, hz, rotY] pane centre on wall face; rotY 0 = north/south wall
     const windows: [number, number, number][] = [
       [75.5, 0.18, 0], [94.5, 0.18, 0], [76.5, 27.82, 0], [89.5, 27.82, 0],
-      [20, 0.18, 0], [32.5, 0.18, 0], [44.5, 0.18, 0], [6.5, 43.82, 0],
-      [44.5, 43.82, 0], [54.5, 22.18, 0], [127.5, 0.18, 0], [143.5, 0.18, 0],
+      [20, 0.18, 0], [32.5, 0.18, 0], [6.5, 43.82, 0],
+      [26.5, 43.82, 0], [127.5, 0.18, 0], [143.5, 0.18, 0],
       [88.5, 36.18, 0], [131.5, 36.18, 0], [24.5, 52.18, 0],
     ];
     for (const [hx, hz, ry] of windows) {
@@ -1645,7 +1651,7 @@ export class Engine {
     const webMat = new THREE.LineBasicMaterial({ color: 0xb8b4a4, transparent: true, opacity: 0.4 });
     const webSpots: [number, number][] = [
       [120.4, 0.4], [151.6, 0.4], [120.4, 23.6], [70.4, 36.4], [109.6, 36.4],
-      [120.4, 36.4], [143.6, 59.6], [70.4, 0.4], [20.4, 22.4], [59.6, 0.4],
+      [120.4, 36.4], [143.6, 59.6], [70.4, 0.4], [20.4, 22.4], [38.6, 0.4],
     ];
     for (const [hx, hz] of webSpots) {
       const cx = hxToWorld(hx), cz = hzToWorld(hz);
@@ -2147,7 +2153,7 @@ export class Engine {
   /* ---------------- v0.15 mechanisms & signal rescue ---------------- */
   private buildMechanisms15() {
     const vaseMat = new THREE.MeshStandardMaterial({ color: 0x8a9a8c, roughness: 0.35 });
-    const vaseSpots: [number, number][] = [[20.6,19.6],[44.6,19.6],[26.6,22.6],[75.6,12.6],[94.6,12.6],[127.6,5.6]];
+    const vaseSpots: [number, number][] = [[20.6,19.6],[36.6,19.6],[26.6,22.6],[75.6,12.6],[94.6,12.6],[127.6,5.6]];
     for (const [hx, hz] of vaseSpots) {
       const g = new THREE.Group();
       const body = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.16, 0.55, 12), vaseMat);
@@ -2443,9 +2449,13 @@ export class Engine {
     return " · 📦" + this.stageCrates.map((c) =>
       `${c.label}:${c.stored.length ? c.stored.map((t) => short[t] ?? t).join("+") : "—"}`).join(" ");
   }
-  private lootDrawer(drawer: { pos: THREE.Vector3; loot: string; searched: boolean; mesh: THREE.Mesh }, quiet: boolean) {
+  private lootDrawer(drawer: { pos: THREE.Vector3; loot: string; searched: boolean; mesh: THREE.Mesh; idx?: number }, quiet: boolean) {
     drawer.searched = true;
-    drawer.mesh.position.y = 0.3;
+    if (drawer.idx !== undefined) {
+      const im = drawer.mesh as unknown as THREE.InstancedMesh;
+      im.setMatrixAt(drawer.idx, new THREE.Matrix4().makeTranslation(drawer.pos.x, 0.3, drawer.pos.z));
+      im.instanceMatrix.needsUpdate = true;
+    } else drawer.mesh.position.y = 0.3;
     this.audio.creak("wardrobe");
     if (!quiet) this.activeEnemy?.hearNoise(this.player.pos, 7);
     const pre = quiet ? "安静搜到：" : "";
@@ -2483,10 +2493,10 @@ export class Engine {
     const defs: { kind: string; name: string; x: number; y: number; z: number; color: number; geo: THREE.BufferGeometry }[] = [
       { kind: "hammer", name: "锤子", x: 72, y: 1.05, z: 38, color: 0xc0c8d0, geo: new THREE.BoxGeometry(0.34, 0.12, 0.14) },
       { kind: "board", name: "木板", x: 84, y: 0.5, z: 49, color: 0xa87c4f, geo: new THREE.BoxGeometry(1.5, 0.08, 0.28) },
-      { kind: "board", name: "木板", x: 54.5, y: 0.5, z: 15.5, color: 0xa87c4f, geo: new THREE.BoxGeometry(1.5, 0.08, 0.28) },
-      { kind: "scissors", name: "剪刀", x: 55.5, y: 0.95, z: 8.5, color: 0xd8dee6, geo: new THREE.ConeGeometry(0.09, 0.42, 8) },
+      { kind: "board", name: "木板", x: 88.5, y: 0.5, z: 49.5, color: 0xa87c4f, geo: new THREE.BoxGeometry(1.5, 0.08, 0.28) },
+      { kind: "scissors", name: "剪刀", x: 35.5, y: 0.95, z: 10.5, color: 0xd8dee6, geo: new THREE.ConeGeometry(0.09, 0.42, 8) },
       { kind: "melon", name: "老冬瓜", x: 20.5, y: 1.15, z: 1.8, color: 0x5d8a4a, geo: new THREE.SphereGeometry(0.3, 14, 10) },
-      { kind: "fuse", name: "保险丝", x: 54.5, y: 0.9, z: 13.5, color: 0xe8b13a, geo: new THREE.CylinderGeometry(0.07, 0.07, 0.3, 10) },
+      { kind: "fuse", name: "保险丝", x: 75.5, y: 0.9, z: 44.5, color: 0xe8b13a, geo: new THREE.CylinderGeometry(0.07, 0.07, 0.3, 10) },
     ];
     for (const d of defs) {
       const mesh = mk(d.x, d.y, d.z, d.geo, d.color);
@@ -2543,7 +2553,7 @@ export class Engine {
     if (this.near17(32.5, 1.5)) return this.phoneCd > 0 ? `座机冷却 ${Math.ceil(this.phoneCd)} 秒` : "拨座机——玄关那台会响引她去";
     if (this.near17(20.8, 30.5)) return this.paintingOpened ? "画像后的暗格已空" : "推开玄关画像看看";
     if (this.near17(18.5, 57.5)) return this.wireCut ? "铁丝网已剪开" : this.hasScissors ? "剪开后院铁丝网" : "铁丝网封着井口——需要剪刀（缝纫间）";
-    if (this.near17(71.0, 55.5)) return this.powerOn ? "配电箱运转中——全屋来电" : this.hasFuse ? "装保险丝恢复供电" : "配电箱缺保险丝（储藏室）";
+    if (this.near17(71.0, 55.5)) return this.powerOn ? "配电箱运转中——全屋来电" : this.hasFuse ? "装保险丝恢复供电" : "配电箱缺保险丝（土房）";
     return null;
   }
   private interact17(): boolean {
@@ -2672,9 +2682,9 @@ export class Engine {
     mk(16.5,1.0,57.5,new THREE.BoxGeometry(0.18,2.0,0.18),0x6a5136,0.05);
     mk(20.5,1.0,57.5,new THREE.BoxGeometry(0.18,2.0,0.18),0x6a5136,0.05);
     mk(18.5,1.95,57.5,new THREE.CylinderGeometry(0.14,0.14,4.0,10),0x8a6a44,0.05).rotation.z=Math.PI/2;
-    mk(44.5,0.55,22.5,new THREE.BoxGeometry(0.9,1.1,0.9),0x5d4030,0.06);
-    this.gramDisc=mk(44.5,1.16,22.5,new THREE.CylinderGeometry(0.38,0.38,0.04,24),0x1c1c20,0.1);
-    mk(44.9,1.45,22.1,new THREE.ConeGeometry(0.32,0.55,16),0xb08a3a,0.12);
+    mk(12.5,0.55,24.5,new THREE.BoxGeometry(0.9,1.1,0.9),0x5d4030,0.06);
+    this.gramDisc=mk(12.5,1.16,24.5,new THREE.CylinderGeometry(0.38,0.38,0.04,24),0x1c1c20,0.1);
+    mk(12.9,1.45,24.1,new THREE.ConeGeometry(0.32,0.55,16),0xb08a3a,0.12);
     mk(17.5,0.55,1.5,new THREE.BoxGeometry(1.1,1.1,0.8),0x3c4148,0.06);
     mk(17.5,1.14,1.5,new THREE.CylinderGeometry(0.3,0.3,0.05,16),0x22262c,0.1);
     mk(131.5,1.1,77.5,new THREE.TorusGeometry(0.42,0.07,8,20),0xa83a2e,0.18);
@@ -2692,7 +2702,7 @@ export class Engine {
   private prompt18():string|null{
     for(const p of this.pickups18) if(!p.taken&&p.pos.distanceTo(this.player.pos)<1.8) return `捡${p.name}`;
     if(this.near17(18.5,57.5,2.3)) return this.wellT>=0?`摇绞盘中 ${Math.ceil(this.wellT)} 秒——别走远`:this.wellReady?"摇井口绞盘降下去逃出（8秒，声响引她）":(this.hasRope&&this.hasCrank)?"把麻绳和摇柄装上井口绞盘":`井口绞盘缺${this.hasRope?"":"麻绳(地下车库)"}${this.hasCrank?"":"摇柄(阁楼)"}`;
-    if(this.near17(44.5,22.5,2.1)) return this.gramBroken?"留声机被她砸坏了——过天修好":this.gramT>0?"留声机在唱——她会来客厅":this.gramCd>0?`留声机上弦冷却 ${Math.ceil(this.gramCd)} 秒`:"摇留声机——唱片声把她引到客厅";
+    if(this.near17(12.5,24.5,2.1)) return this.gramBroken?"留声机被她砸坏了——过天修好":this.gramT>0?"留声机在唱——她会来客厅":this.gramCd>0?`留声机上弦冷却 ${Math.ceil(this.gramCd)} 秒`:"摇留声机——唱片声把她引到客厅";
     if(this.near17(17.5,1.5,2.1)) return this.gasUsed?"燃气灶爆燃过了——过天复原":this.gasT>0?`燃气已布好 ${Math.ceil(this.gasT)} 秒——她进厨房就爆燃，快躲远`:"打开燃气灶布气（她进厨房爆燃放倒，你别站近）";
     if(this.near17(131.5,77.5,2.2)) return this.valveT>0?`水阀放水中 ${Math.ceil(this.valveT)} 秒——蜘蛛游不动`:"拧下水道水阀放水（蜘蛛减速45秒）";
     if(this.skeletonKeys>0&&this.items.locksLeft.length>0&&this.level.exit.doorPos.distanceTo(this.player.pos)<2.4){
@@ -2722,7 +2732,7 @@ export class Engine {
       this.activeEnemy?.hearNoise(this.player.pos.clone(),20,"decoy");
       this.pushHud(true);return true;
     }
-    if(this.near17(44.5,22.5,2.1)){
+    if(this.near17(12.5,24.5,2.1)){
       if(this.gramBroken){this.toast("留声机被砸坏了，过天修好");return true;}
       if(this.gramT>0){this.toast("留声机正在唱");return true;}
       if(this.gramCd>0){this.toast(`留声机冷却 ${Math.ceil(this.gramCd)} 秒`);return true;}
@@ -2762,7 +2772,7 @@ export class Engine {
     if(this.gramDisc&&this.gramT>0)this.gramDisc.rotation.y+=dt*4;
     if(this.gramT>0){
       this.gramT-=dt;this.gramPulse-=dt;
-      const pos=new THREE.Vector3(hxToWorld(44.5),0,hzToWorld(22.5));
+      const pos=new THREE.Vector3(hxToWorld(12.5),0,hzToWorld(24.5));
       if(this.gramPulse<=0){this.gramPulse=3;this.activeEnemy?.hearNoise(pos,38,"decoy");}
       const e=this.activeEnemy;
       if(e&&!e.downed&&e.state!=="dormant"&&e.pos.distanceTo(pos)<2.6){
