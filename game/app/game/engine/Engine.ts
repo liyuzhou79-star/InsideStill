@@ -147,7 +147,7 @@ export class Engine {
   private spawning = false;
   /** v0.2: all door locks removed */
   exitUnlocked = false;
-  books = 0; hasMap = false; private mapEl: HTMLDivElement | null = null;
+  books = 0; hasMap = false; private visitedRooms = new Set<string>(); private mapEl: HTMLDivElement | null = null;
   /** v0.2 five-day system */
   private day = 1;
   /** seconds until she (re)activates after wake-up */
@@ -1891,6 +1891,7 @@ export class Engine {
       }
 
       this.player.update(dt, t);
+      { const gx=this.player.pos.x-hxToWorld(0), gz=this.player.pos.z-hzToWorld(0); for(const r of ROOMS) if(gx>=r.rect.x0&&gx<=r.rect.x1+1&&gz>=r.rect.z0&&gz<=r.rect.z1+1) this.visitedRooms.add(r.id); } // v0.99
       this.updateHidingExit(dt);
 
       // v0.2: she activates after the wake-up delay (also each new day).
@@ -2323,10 +2324,10 @@ export class Engine {
     const cv = document.createElement("canvas"); cv.width = 720; cv.height = 500; cv.style.cssText = "width:100%;height:calc(100% - 24px)";
     const g = cv.getContext("2d")!;
     for (const r of ROOMS) {
-      g.fillStyle = r.id === "exit-hall" ? "#5a3a1a" : r.id === "entry" ? "#2a4a2a" : LOCKED_ROOMS.includes(r.id) ? "#5a1f1f" : "#3a3428";
+      g.fillStyle = !this.visitedRooms.has(r.id) ? "#171410" : r.id === "exit-hall" ? "#5a3a1a" : r.id === "entry" ? "#2a4a2a" : LOCKED_ROOMS.includes(r.id) ? "#5a1f1f" : "#4a4232"; // v0.99 visited brighter
       g.fillRect(r.rect.x0 * 10, r.rect.z0 * 10, (r.rect.x1 - r.rect.x0 + 1) * 10, (r.rect.z1 - r.rect.z0 + 1) * 10);
       g.strokeStyle = "#c9b078"; g.strokeRect(r.rect.x0 * 10, r.rect.z0 * 10, (r.rect.x1 - r.rect.x0 + 1) * 10, (r.rect.z1 - r.rect.z0 + 1) * 10);
-      g.fillStyle = "#e8d9b0"; g.font = "11px sans-serif"; g.fillText(r.name, r.rect.x0 * 10 + 3, r.rect.z0 * 10 + 14);
+      g.fillStyle = this.visitedRooms.has(r.id) ? "#e8d9b0" : "#6a604c"; g.font = "11px sans-serif"; g.fillText(r.name, r.rect.x0 * 10 + 3, r.rect.z0 * 10 + 14);
       if (LOCKED_ROOMS.includes(r.id)) { g.fillStyle = "#ff8888"; g.fillText("锁", r.rect.x0 * 10 + 3, r.rect.z0 * 10 + 28); }
       if (r.id === "exit-hall") { g.fillStyle = "#ffd977"; g.font = "bold 13px sans-serif"; g.fillText("EXIT", r.rect.x0 * 10 + 3, r.rect.z0 * 10 + 30); }
     }
