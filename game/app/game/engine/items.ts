@@ -316,7 +316,7 @@ export class Items {
       if (p.taken) continue;
       p.group.rotation.y = time * 0.9 + p.phase;
       p.group.position.y = p.basePos.y + 0.07 + Math.sin(time * 2 + p.phase) * 0.03;
-      const glow = (p.item === "book" ? 0.22 : 0.08) + (Math.sin(time * 2.1 + p.phase) + 1) * (p.item === "book" ? 0.12 : 0.06); // v0.100 books readable in dark
+      const isKey = p.item.includes("key"); const glow = (p.item === "book" ? 0.22 : isKey ? 0.3 : 0.08) + (Math.sin(time * (isKey ? 3.4 : 2.1) + p.phase) + 1) * (p.item === "book" ? 0.12 : isKey ? 0.18 : 0.06); // v0.102 keys glint faster than books
       for (const m of p.mats) m.emissiveIntensity = glow;
     }
 
