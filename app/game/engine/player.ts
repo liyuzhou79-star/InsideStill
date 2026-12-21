@@ -63,6 +63,9 @@ export class Player {
   /** walk-cycle phase/amplitude — read by the weapon viewmodel for sway */
   bobPhase = 0;
   bobAmp = 0;
+  /** v0.60 display feel: user FOV + head-bob strength (settings, persisted) */
+  baseFov = 72;
+  bobScale = 1;
   private crouch = 0;
   private staminaRegenDelay = 0;
   private flickerTimer = 0;
@@ -78,7 +81,10 @@ export class Player {
 
   constructor(private level: Level, aspect: number) {
     this.pos = level.spawn.clone();
-    this.camera = new THREE.PerspectiveCamera(72, aspect, 0.05, 90);
+    try { const d = JSON.parse(localStorage.getItem("laowu-display") ?? "{}");
+      if (d.fov) this.baseFov = Math.min(90, Math.max(60, d.fov));
+      if (d.bob !== undefined) this.bobScale = Math.min(1, Math.max(0, d.bob)); } catch { /* defaults */ }
+    this.camera = new THREE.PerspectiveCamera(this.baseFov, aspect, 0.05, 90);
     this.camera.rotation.order = "YXZ";
 
     // Face away from the nearest wall at spawn.
@@ -447,8 +453,8 @@ export class Player {
     } else {
       this.bobAmp *= Math.max(0, 1 - dt * 5);
     }
-    const bobY = Math.sin(this.bobPhase * 2) * 0.026 * this.bobAmp * (0.5 + speedFactor);
-    const bobX = Math.cos(this.bobPhase) * 0.018 * this.bobAmp * (0.5 + speedFactor);
+    const bobY = Math.sin(this.bobPhase * 2) * 0.026 * this.bobAmp * this.bobScale * (0.5 + speedFactor);
+    const bobX = Math.cos(this.bobPhase) * 0.018 * this.bobAmp * this.bobScale * (0.5 + speedFactor);
 
     // --- idle breathing sway
     const breathe = Math.sin(time * 1.4) * 0.004;
@@ -553,7 +559,7 @@ export class Player {
     this.torso.rotation.x = this.sprinting ? 0.12 * speedFactor : 0;
 
     // --- sprint FOV kick (hidden narrows the view — peering through a gap)
-    const targetFov = (this.hidden ? 62 : 72) + (this.sprinting ? 6 : 0) * speedFactor;
+    const targetFov = (this.hidden ? this.baseFov - 10 : this.baseFov) + (this.sprinting ? 6 : 0) * speedFactor;
     if (Math.abs(this.camera.fov - targetFov) > 0.01) {
       this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, dt * 5);
       this.camera.updateProjectionMatrix();

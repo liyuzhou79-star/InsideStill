@@ -96,6 +96,8 @@ export class GameFX {
   private bloom: UnrealBloomPass;
   private fxaa: ShaderPass;
   private horror: ShaderPass;
+  private grainScale = 1;
+  private qualityId = "auto";
 
   constructor(
     renderer: THREE.WebGLRenderer,
@@ -127,12 +129,15 @@ export class GameFX {
   }
 
   /** v0.10 post tiers: smooth drops bloom+FXAA and halves grain */
+  /** v0.60 user film-grain strength 0..1, multiplies the tier base */
+  setGrainScale(v: number) { this.grainScale = Math.min(1, Math.max(0, v)); this.setQuality(this.qualityId); }
   setQuality(id: string) {
+    this.qualityId = id;
     this.bloom.enabled = id !== "smooth";
     this.bloom.strength = id === "pretty" ? 0.55 : 0.35;
     this.fxaa.enabled = id !== "smooth";
     const u = this.horror.uniforms as typeof HorrorShader.uniforms;
-    u.uGrain.value = id === "smooth" ? 0.45 : id === "pretty" ? 1 : 0.75;
+    u.uGrain.value = (id === "smooth" ? 0.45 : id === "pretty" ? 1 : 0.75) * this.grainScale;
   }
 
   setSize(width: number, height: number, pixelRatio: number) {

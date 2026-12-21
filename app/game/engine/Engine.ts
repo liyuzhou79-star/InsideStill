@@ -1181,6 +1181,8 @@ export class Engine {
     this.fx = new GameFX(this.renderer, this.scene, this.player.camera, width, height);
     this.buildDustAndBeam();
     this.applyQuality(this.quality.id, true);
+    try { const d = JSON.parse(localStorage.getItem("laowu-display") ?? "{}");
+      this.applyDisplaySettings({ fov: d.fov ?? 72, bob: d.bob ?? 1, brightness: d.brightness ?? 1, grain: d.grain ?? 1 }); } catch { /* defaults */ }
 
     this.attachInput();
     this.loop();
@@ -1253,6 +1255,16 @@ export class Engine {
     this.fx?.setSize(w, h, this.renderer.getPixelRatio());
     if (!silent) this.toast(`画质：${q.name}${q.id === "auto" ? "（按帧率自动调分辨率）" : ""}`);
     this.pushHud(true);
+  }
+
+  /** v0.60 display feel from shell: FOV / head-bob / brightness / film grain.
+      Brightness multiplies the mode base exposure (nightmare stays darker). */
+  applyDisplaySettings(s: { fov: number; bob: number; brightness: number; grain: number }) {
+    this.player.baseFov = Math.min(90, Math.max(60, s.fov));
+    this.player.bobScale = Math.min(1, Math.max(0, s.bob));
+    const base = this.mode.id === "nightmare" ? 0.92 : 1.2;
+    this.renderer.toneMappingExposure = base * Math.min(1.4, Math.max(0.7, s.brightness));
+    this.fx?.setGrainScale(s.grain);
   }
 
   /** v0.5 sound settings from shell; safe any time */

@@ -60,7 +60,7 @@ function loadSound(): SoundSettings {
   return DEFAULT_SOUND;
 }
 
-export const APP_VERSION = "0.59-test";
+export const APP_VERSION = "0.60-test";
 const SAVE_KEYS_PREFIX = "laowu-";
 function collectSave(): string {
   const data: Record<string, string> = {};
@@ -138,6 +138,7 @@ const TUTORIAL_STEPS: [string, string][] = [
   ["机关四十", "厨房开电蒸蛋器滋滋引她来查，她到跟前会关掉；工坊开电动抛丸机滋滋引她来工坊；书房开电动切纸机哒哒引她来书房；阁楼摇手摇碾米机引她来阁楼；后院开电动起垄机轰鸣引她来后院；秘密区开恒温热风循环箱嗡嗡引她来秘密区；屏柜后面能躲16秒；樱桃酱罐潜行泼脚下，她踩中被粘住停6秒。被盯着时别钻屏柜后，先断视线再躲。"],
   ["机关四十一", "厨房开电酸奶机滋滋引她来查，她到跟前会关掉；工坊开电动喷砂机滋滋引她来工坊；书房开电动塑封机哒哒引她来书房；阁楼摇手摇榨汁机引她来阁楼；后院开电动撒肥机轰鸣引她来后院；秘密区开恒温低温箱嗡嗡引她来秘密区；储物架后面能躲16秒；葡萄酱罐潜行泼脚下，她踩中被粘住停6秒。被盯着时别钻储物架后，先断视线再躲。"],
   ["机关四十二", "厨房开电温奶器滋滋引她来查，她到跟前会关掉；工坊开电动铆接机哒哒引她来工坊；书房开电动打码机哒哒引她来书房；阁楼摇手摇切菜机引她来阁楼；后院开电动翻土机轰鸣引她来后院；秘密区开恒温干燥塔嗡嗡引她来秘密区；挂毯后面能躲16秒；山楂酱罐潜行泼脚下，她踩中被粘住停6秒。被盯着时别钻挂毯后，先断视线再躲。"],
+  ["核心手感", "设置里新增手感与画面：视野角度60到90、走路头晃强度、画面亮度、胶片噪点、字幕字号、触控按钮透明度，拖动立刻生效并保存。摇杆加了死区和细腻曲线，轻推慢走、推满快跑；转视角做了平滑，不再一格一格跳。晕3D就把头晃拉到0、视野拉大。"],
   ["暂存与诱饵", "大门、棚屋、管道出口旁有暂存箱：工具先分段运到存好，空手按互动取出。丢工具按钮（键盘 X）把工具咣当丢地上引她来查，潜行时是轻放无声。潜行搜抽屉慢但无声；同一躲藏点别反复用，她会想起；越往后几天她越快、听得越远，放倒她也越来越短。"],
 ];
 
@@ -177,6 +178,17 @@ export default function GameShell() {
   const [saveMsg, setSaveMsg] = useState("");
   const [logOn, setLogOn] = useState<boolean>(() => { try { return localStorage.getItem("laowu-log") === "1"; } catch { return false; } });
   const [sensitivity, setSensitivity] = useState<number>(() => { try { return Number(localStorage.getItem("laowu-sensitivity") ?? 1) || 1; } catch { return 1; } });
+  // v0.60 display feel: FOV/bob/brightness/grain/subtitle size/touch opacity
+  const [display, setDisplay] = useState<{fov:number;bob:number;brightness:number;grain:number;subSize:number;touchOpacity:number}>(() => {
+    const def = { fov: 72, bob: 1, brightness: 1, grain: 1, subSize: 13, touchOpacity: 1 };
+    try { return { ...def, ...JSON.parse(localStorage.getItem("laowu-display") ?? "{}") }; } catch { return def; }
+  });
+  const applyDisplay = (patch: Partial<typeof display>) => {
+    const next = { ...display, ...patch };
+    setDisplay(next);
+    try { localStorage.setItem("laowu-display", JSON.stringify(next)); } catch { /* ignore */ }
+    engineRef.current?.applyDisplaySettings(next);
+  };
   const [showCheats, setShowCheats] = useState(false);
   const [cheat, setCheat] = useState({
     playerSpeed: 1, enemySpeed: 1, invincible: false,
@@ -356,6 +368,7 @@ export default function GameShell() {
           flashlight={hud.flashlight}
           sneaking={hud.sneaking}
           weapon={hud.weapon}
+          opacity={display.touchOpacity}
         />
       )}
 
@@ -527,7 +540,7 @@ export default function GameShell() {
 
           {/* v0.5 sound subtitles */}
           {hud.subtitle && (
-            <div className="font-elite absolute bottom-[11%] left-1/2 -translate-x-1/2 whitespace-nowrap rounded bg-black/65 px-4 py-1.5 text-[13px] tracking-[0.2em] text-amber-50/95">
+            <div className="font-elite absolute bottom-[11%] left-1/2 -translate-x-1/2 whitespace-nowrap rounded bg-black/65 px-4 py-1.5 tracking-[0.2em] text-amber-50/95" style={{ fontSize: display.subSize }}>
               {hud.subtitle}
             </div>
           )}
@@ -906,7 +919,7 @@ export default function GameShell() {
               </div>
 
               <div className="mt-4 w-full max-w-md rounded-xl border border-amber-100/15 bg-black/40 px-5 py-4">
-                <div className="font-elite mb-3 text-center text-[12px] tracking-[0.4em] text-amber-100/60">视角灵敏度</div>
+                <div className="font-elite mb-3 text-center text-[12px] tracking-[0.4em] text-amber-100/60">手感与画面</div>
                 <label className="font-elite flex items-center gap-3 text-[12px] tracking-[0.2em] text-amber-100/70">
                   <span className="w-14">看向</span>
                   <input type="range" min={0.4} max={2} step={0.1} value={sensitivity}
@@ -914,6 +927,22 @@ export default function GameShell() {
                     className="flex-1 accent-amber-200" />
                   <span className="w-10 text-right">×{sensitivity.toFixed(1)}</span>
                 </label>
+                {([
+                  ["视野", display.fov, 60, 90, 1, (v:number)=>applyDisplay({fov:v}), `${Math.round(display.fov)}°`],
+                  ["头晃", display.bob*100, 0, 100, 5, (v:number)=>applyDisplay({bob:v/100}), `${Math.round(display.bob*100)}%`],
+                  ["亮度", display.brightness*100, 70, 140, 5, (v:number)=>applyDisplay({brightness:v/100}), `${Math.round(display.brightness*100)}%`],
+                  ["噪点", display.grain*100, 0, 100, 5, (v:number)=>applyDisplay({grain:v/100}), `${Math.round(display.grain*100)}%`],
+                  ["字幕", display.subSize, 11, 20, 1, (v:number)=>applyDisplay({subSize:v}), `${Math.round(display.subSize)}px`],
+                  ["按钮", display.touchOpacity*100, 30, 100, 5, (v:number)=>applyDisplay({touchOpacity:v/100}), `${Math.round(display.touchOpacity*100)}%`],
+                ] as [string,number,number,number,number,(v:number)=>void,string][]).map(([label,val,min,max,step,onChange,show]) => (
+                  <label key={label} className="font-elite mt-2 flex items-center gap-3 text-[12px] tracking-[0.2em] text-amber-100/70">
+                    <span className="w-14">{label}</span>
+                    <input type="range" min={min} max={max} step={step} value={val}
+                      onChange={(e) => onChange(Number(e.target.value))}
+                      className="flex-1 accent-amber-200" />
+                    <span className="w-10 text-right">{show}</span>
+                  </label>
+                ))}
               </div>
 
               <div className="mt-4 w-full max-w-md rounded-xl border border-amber-100/15 bg-black/40 px-5 py-4">
@@ -1201,17 +1230,28 @@ function TouchControls({
   flashlight,
   sneaking,
   weapon,
+  opacity,
 }: {
   engineRef: React.RefObject<Engine | null>;
   prompt: string | null;
   flashlight: boolean;
   sneaking: boolean;
   weapon: HudState["weapon"];
+  opacity: number;
 }) {
   const baseRef = useRef<HTMLDivElement>(null);
   const knobRef = useRef<HTMLDivElement>(null);
   const stickActive = useRef(false);
   const lookLast = useRef<{ id: number; x: number; y: number } | null>(null);
+  const lookPending = useRef({ x: 0, y: 0 });
+  const lookRaf = useRef(0);
+  const pumpLook = () => {
+    const p = lookPending.current;
+    if (Math.abs(p.x) < 0.05 && Math.abs(p.y) < 0.05) { lookRaf.current = 0; return; }
+    engineRef.current?.touchLook(p.x * 0.6, p.y * 0.6);
+    p.x *= 0.4; p.y *= 0.4;
+    lookRaf.current = requestAnimationFrame(pumpLook);
+  };
 
   const moveKnob = (e: React.PointerEvent) => {
     const base = baseRef.current, knob = knobRef.current;
@@ -1226,7 +1266,11 @@ function TouchControls({
       dy = (dy / m) * R;
     }
     knob.style.transform = `translate(${dx}px, ${dy}px)`;
-    engineRef.current?.setTouchMove(dx / R, dy / R);
+    // v0.60 stick feel: 12% deadzone + expo curve — light push creeps, full push sprints
+    const nx = dx / R, ny = dy / R, mag = Math.hypot(nx, ny);
+    if (mag < 0.12) engineRef.current?.setTouchMove(0, 0);
+    else { const scaled = Math.pow((mag - 0.12) / 0.88, 1.35) / mag;
+      engineRef.current?.setTouchMove(nx * scaled, ny * scaled); }
   };
   const releaseKnob = () => {
     stickActive.current = false;
@@ -1235,7 +1279,7 @@ function TouchControls({
   };
 
   return (
-    <div className="absolute inset-0 z-10 select-none" style={{ touchAction: "none" }}>
+    <div className="absolute inset-0 z-10 select-none" style={{ touchAction: "none", opacity }}>
       {/* look pad — right two thirds of the screen */}
       <div
         className="absolute bottom-0 right-0 top-0 w-[62%]"
@@ -1247,7 +1291,10 @@ function TouchControls({
           const last = lookLast.current;
           if (!last || last.id !== e.pointerId) return;
           { let sens = 1; try { sens = Number(localStorage.getItem("laowu-sensitivity") ?? 1) || 1; } catch { /* default */ }
-            engineRef.current?.touchLook((e.clientX - last.x) * 2.4 * sens, (e.clientY - last.y) * 2.4 * sens); }
+            // v0.60 smoothed look: deltas queue and drain over frames, no stepping
+            lookPending.current.x += (e.clientX - last.x) * 2.4 * sens;
+            lookPending.current.y += (e.clientY - last.y) * 2.4 * sens;
+            if (!lookRaf.current) lookRaf.current = requestAnimationFrame(pumpLook); }
           lookLast.current = { id: e.pointerId, x: e.clientX, y: e.clientY };
         }}
         onPointerUp={() => (lookLast.current = null)}
