@@ -963,6 +963,7 @@ export class Level {
   updateDoors(dt: number) {
     for (const d of this.doors) {
       const target = d.open ? d.baseAngle + 1.85 : d.baseAngle;
+      if (d.pushT <= 0 && Math.abs(target - d.angle) < 0.001 && Math.abs(d.swingV) < 0.01) continue; // v0.86 settled doors cost nothing
       // v0.64 spring: overshoot + settle; while she pushes, panel rattles
       const stiff = 26, damp = 6.5;
       d.swingV += ((target - d.angle) * stiff - d.swingV * damp) * dt;

@@ -849,6 +849,16 @@ export class GameAudio {
     this.play("doorOpen", { vol: 0.8 });
   }
 
+  /** v0.86 positional door: volume/pan by distance, locked rattle lower. */
+  doorAt(dist: number, pan: number, kind: "open" | "close" | "locked" | "forced") {
+    if (!this.ctx || dist > 34) return;
+    const vol = Math.min(0.85, 9 / (dist + 2));
+    const key = kind === "open" || kind === "forced" ? "doorOpen" : "doorCreak";
+    const rate = kind === "locked" ? 0.72 : kind === "forced" ? 0.86 : kind === "close" ? 0.92 : 1;
+    if (this.play(key, { vol: kind === "locked" ? vol * 0.7 : vol, rate, pan })) return;
+    this.creak("under-bed");
+  }
+
   /** P7: item pickup — sample, with the old click as fallback. */
   pickup() {
     if (!this.ctx) return;

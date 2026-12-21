@@ -1120,26 +1120,33 @@ export class Engine {
   }
 
   /** She pushes closed doors open (takes ~1.2s, audible) instead of routing around forever. */
+  private doorPan(pos: { x: number; z: number }) {
+    const dx = pos.x - this.player.pos.x, dz = pos.z - this.player.pos.z;
+    const dist = Math.hypot(dx, dz);
+    const rx = Math.cos(this.player.yaw), rz = -Math.sin(this.player.yaw);
+    return { dist, pan: dist > 0.01 ? Math.max(-1, Math.min(1, (dx * rx + dz * rz) / dist)) : 0 };
+  }
   private updateEnemyDoors(dt: number) {
-    const e = this.activeEnemy;
-    if (!e || e.downed || e.state === "dormant" || e.state === "roam") return;
+    // v0.86 both enemies push doors (was active only, second stuck), positional sound
     for (const d of this.level.doors) {
-      if (d.open || d.locked) continue; // locked doors stop her too
-      const dist = Math.hypot(e.pos.x - d.pos.x, e.pos.z - d.pos.z);
-      if (dist < 1.35) {
+      if (d.open || d.locked) continue;
+      let pushing = false;
+      for (const e of this.enemies) {
+        if (e.downed || e.state === "dormant" || e.state === "roam") continue;
+        if (Math.hypot(e.pos.x - d.pos.x, e.pos.z - d.pos.z) < 1.35) { pushing = true; break; }
+      }
+      if (pushing) {
         if (d.pushT <= 0) {
           d.pushT = 1.2;
-          d.swingV += 0.9; // v0.64 panel shudders before she forces it
-          this.audio.creak("wardrobe");
+          d.swingV += 0.9;
+          const a = this.doorPan(d.pos); this.audio.doorAt(a.dist, a.pan, "locked");
         }
         d.pushT -= dt;
         if (d.pushT <= 0) {
-          this.level.setDoorOpen(d, true, 3.4); // forced open: hard swing
-          this.audio.doorOpen();
+          this.level.setDoorOpen(d, true, 3.4);
+          const a = this.doorPan(d.pos); this.audio.doorAt(a.dist, a.pan, "forced");
         }
-      } else if (d.pushT > 0) {
-        d.pushT = 0;
-      }
+      } else if (d.pushT > 0) d.pushT = 0;
     }
   }
 
@@ -1610,7 +1617,7 @@ export class Engine {
     if (door && (!hit || hit.type !== "door")) {
       if (door.locked) {
         const hasKey = ["brass-key", "bolt-cutters", "crowbar"].some((k) => this.tools.has(k));
-        if (!hasKey) { this.toast("锁着——需要钥匙"); this.audio.creak("wardrobe"); return; }
+        if (!hasKey) { this.toast("锁着——需要钥匙"); const a = this.doorPan(door.pos); this.audio.doorAt(a.dist, a.pan, "locked"); return; }
         door.locked = false;
         this.audio.pickup();
         this.toast("钥匙开锁了");
@@ -1619,7 +1626,7 @@ export class Engine {
       // she may hear nearby, sprint-close = slam that pulls her. No narration.
       const slam = !door.open && this.player.sprinting;
       this.level.setDoorOpen(door, !door.open, this.player.sneaking ? 0.7 : slam ? 4.2 : 2.2);
-      if (door.open) this.audio.doorOpen(); else this.audio.creak("wardrobe");
+      { const a = this.doorPan(door.pos); this.audio.doorAt(a.dist, a.pan, door.open ? "open" : "close"); }
       if (!this.player.sneaking) {
         this.enemies.forEach((en) => en.hearNoise(door.pos.clone(), slam ? 20 : 8));
       }
