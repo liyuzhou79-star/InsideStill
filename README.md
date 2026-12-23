@@ -7,15 +7,15 @@
 <p align="center">A first-person horror game for Android.</p>
 
 <p align="center">
-  <img src="docs/promo-1-ghost-corridor.png" width="100%" alt="Inside, Still">
+  <img src="docs/promo-1.png" width="100%" alt="Inside, Still">
 </p>
 
 <p align="center">
-  <img src="docs/promo-2-blood-room.png" width="100%" alt="Inside, Still">
+  <img src="docs/promo-2.png" width="100%" alt="Inside, Still">
 </p>
 
 <p align="center">
-  <img src="docs/promo-3-trashbags.png" width="100%" alt="Inside, Still">
+  <img src="docs/promo-3.png" width="100%" alt="Inside, Still">
 </p>
 
 <p align="center">
