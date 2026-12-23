@@ -8,6 +8,8 @@ namespace LaowuTrial
     public partial class Game
     {
         GameObject crossDot, crossRing;
+        Image crossRingImg; RectTransform crossRingRt; // v2.40 cache
+        bool crossShown;
         float crossRingK;
         Light[] hangLights;
         float[] hangBase;
@@ -36,14 +38,15 @@ namespace LaowuTrial
 
         void BuildCrosshair(Transform root)
         {
+            if (root == null) return; // v2.66
             crossRing = new GameObject("CrossRing",
                 typeof(RectTransform), typeof(Image));
             crossRing.transform.SetParent(root, false);
-            var ri = crossRing.GetComponent<Image>();
+            var ri = crossRing.GetComponent<Image>(); crossRingImg = ri;
             ri.sprite = CircleSprite(true);
             ri.color = new Color(1f, 1f, 1f, 0f);
             ri.raycastTarget = false;
-            var rrt = crossRing.GetComponent<RectTransform>();
+            var rrt = crossRing.GetComponent<RectTransform>(); crossRingRt = rrt;
             rrt.anchorMin = rrt.anchorMax = new Vector2(0.5f, 0.5f);
             rrt.anchoredPosition = Vector2.zero;
             rrt.sizeDelta = new Vector2(54f, 54f);
@@ -64,12 +67,13 @@ namespace LaowuTrial
             var all = FindObjectsByType<Light>(FindObjectsSortMode.None);
             var list = new System.Collections.Generic.List<Light>();
             foreach (var l in all)
-                if (l.name.StartsWith("HangLamp")) list.Add(l);
+                if (l != null && l.name.StartsWith("HangLamp")) list.Add(l); // v2.66
             hangLights = list.ToArray();
             hangBase = new float[hangLights.Length];
             hangPos = new Vector3[hangLights.Length];
             for (int i = 0; i < hangLights.Length; i++)
             {
+                if (hangLights[i] == null) continue; // v2.66
                 hangBase[i] = hangLights[i].intensity;
                 hangPos[i] = hangLights[i].transform.position;
             }
@@ -92,13 +96,21 @@ namespace LaowuTrial
             if (go == null) return false;
             var rends = go.GetComponentsInChildren<Renderer>(true);
             if (rends.Length == 0) return false;
-            var b = rends[0].bounds;
-            foreach (var r in rends) b.Encapsulate(r.bounds);
-            if (b.size.y < 0.01f) return false;
+            bool haveB = false; Bounds b = default; // v2.66 null/NaN rends
+            foreach (var r in rends)
+            {
+                if (r == null) continue;
+                var rb = r.bounds;
+                if (float.IsNaN(rb.center.y) || float.IsNaN(rb.size.y)) continue;
+                if (!haveB) { b = rb; haveB = true; }
+                else b.Encapsulate(rb);
+            }
+            if (!haveB || b.size.y < 0.01f) return false;
             var cols = go.GetComponentsInChildren<Collider>(true);
             var wasEnabled = new bool[cols.Length];
             for (int i = 0; i < cols.Length; i++)
             {
+                if (cols[i] == null) continue; // v2.61
                 wasEnabled[i] = cols[i].enabled;
                 cols[i].enabled = false;
             }
@@ -114,12 +126,13 @@ namespace LaowuTrial
                     && (!hit || h.point.y > rh.point.y))
                 { rh = h; hit = true; }
             for (int i = 0; i < cols.Length; i++)
-                cols[i].enabled = wasEnabled[i];
-            if (!hit) return false;
+                if (cols[i] != null) cols[i].enabled = wasEnabled[i]; // v2.61
+            if (!hit || rh.collider == null) return false; // v2.61
             float sink = softPile && rh.collider.name.Contains("Bag")
                 ? 0.10f : 0f;
             float dy = (rh.point.y + 0.005f - sink) - b.min.y;
-            if (Mathf.Abs(dy) < 0.003f || Mathf.Abs(dy) > 1.2f)
+            if (float.IsNaN(dy) || Mathf.Abs(dy) < 0.003f // v2.66
+                || Mathf.Abs(dy) > 1.2f)
                 return false;
             go.transform.position += new Vector3(0f, dy, 0f);
             Debug.Log("[LaowuTrial] v2.17 grounded " + go.name
@@ -135,6 +148,7 @@ namespace LaowuTrial
         void GroundCorridorProps()
         {
             var props = new System.Collections.Generic.List<GameObject>();
+            if (allObjects == null) return; // v2.66
             foreach (var go in allObjects)
             {
                 if (go == null) continue;
@@ -186,8 +200,14 @@ namespace LaowuTrial
                     continue;
                 var rends = go.GetComponentsInChildren<Renderer>(true);
                 if (rends.Length == 0) continue;
-                var b = rends[0].bounds;
-                foreach (var r in rends) b.Encapsulate(r.bounds);
+                bool haveB = false; Bounds b = default; // v2.66
+                foreach (var r in rends)
+                {
+                    if (r == null || float.IsNaN(r.bounds.max.y)) continue;
+                    if (!haveB) { b = r.bounds; haveB = true; }
+                    else b.Encapsulate(r.bounds);
+                }
+                if (!haveB) continue;
                 float dy = 3.4f - b.max.y;
                 if (Mathf.Abs(dy) > 0.003f && Mathf.Abs(dy) < 0.6f)
                 {
@@ -197,7 +217,8 @@ namespace LaowuTrial
             }
             // Captured homes must follow the grounded positions,
             // or trash-can reset / radio checks snap back floating.
-            foreach (var t in trashCans) t.homePos = t.root.position;
+            if (trashCans != null) foreach (var t in trashCans) // v2.66
+                if (t != null && t.root != null) t.homePos = t.root.position; // v2.61
             if (radioGo != null) radioPos = radioGo.transform.position;
             Debug.Log("[LaowuTrial] v2.17 corridor props audited="
                 + props.Count + " reseated=" + moved);
@@ -205,41 +226,52 @@ namespace LaowuTrial
 
         Vector3 NearTargetPos()
         {
+            if (nearKind == "flashlight") return tableFlashPos; // v3.26
             if (nearKind == "cross" && crossGo != null) return crossGo.transform.position;
             if (nearKind == "crowbar" && crowbarGo != null) return crowbarGo.transform.position; // v2.16 audit
-            if (nearKind == "book" && nearIdx >= 0 && nearIdx < books.Length
+            if (nearKind == "book" && books != null && nearIdx >= 0 && nearIdx < books.Length
                 && books[nearIdx] != null) return books[nearIdx].transform.position;
-            if (nearKind == "key" && nearIdx >= 0 && nearIdx < keys.Length
+            if (nearKind == "key" && keys != null && nearIdx >= 0 && nearIdx < keys.Length
                 && keys[nearIdx] != null) return keys[nearIdx].transform.position;
             if (nearKind == "map" && mapItem != null)
                 return mapItem.transform.position;
-            if (nearKind == "crate" && nearIdx >= 0 && nearIdx < crates.Count)
+            if (nearKind == "crate" && crates != null && nearIdx >= 0 && nearIdx < crates.Count // v2.66
+                && crates[nearIdx] != null && crates[nearIdx].root != null) // v2.61
                 return crates[nearIdx].root.position + Vector3.up * 0.4f;
-            if (nearKind == "openable" && nearIdx >= 0
+            if (nearKind == "openable" && openables != null && nearIdx >= 0 // v2.66
                 && nearIdx < openables.Count)
             {
-                var rend = openables[nearIdx].part.GetComponent<Renderer>();
+                var ob = openables[nearIdx]; // v2.61
+                if (ob == null) return Vector3.zero;
+                var rend = ob.rend; // v2.42 cached
                 return rend != null ? rend.bounds.center
-                    : openables[nearIdx].part.position;
+                    : ob.part != null ? ob.part.position : Vector3.zero;
             }
-            if (nearKind == "door" && nearIdx >= 0 && nearIdx < doors.Length)
+            if (nearKind == "door" && doors != null && nearIdx >= 0
+                && nearIdx < doors.Length && doors[nearIdx].pivot != null) // v2.61
                 return doors[nearIdx].pivot.childCount > 0
                     ? doors[nearIdx].pivot.GetChild(0).position
                     : doors[nearIdx].pivot.position;
-            if (nearKind == "hide" && nearIdx >= 0
-                && nearIdx < hideSpots.Count)
+            if (nearKind == "hide" && hideSpots != null && nearIdx >= 0 // v2.66
+                && nearIdx < hideSpots.Count && hideSpots[nearIdx] != null)
                 return hideSpots[nearIdx].exit;
-            return Vector3.zero;
+            return camT != null ? camT.position : Vector3.zero; // v3.26 no-target
         }
 
         void UpdateCorridorFx()
         {
             // Hanging lamps: gentle sway + occasional flicker.
-            if (hangLights != null)
-                for (int i = 0; i < hangLights.Length; i++)
+            if (hangLights != null && hangBase != null && hangPos != null)
+                for (int i = 0; i < hangLights.Length
+                    && i < hangBase.Length && i < hangPos.Length; i++) // v2.61
                 {
                     var l = hangLights[i];
                     if (l == null) continue;
+                    if (float.IsNaN(hangBase[i]) || float.IsInfinity(hangBase[i]))
+                        hangBase[i] = 1f; // v2.61
+                    if (float.IsNaN(hangPos[i].x) || float.IsNaN(hangPos[i].y) // v2.66
+                        || float.IsNaN(hangPos[i].z))
+                        hangPos[i] = l.transform.position;
                     float t = Time.time * 0.9f + i * 2.7f;
                     l.transform.position = hangPos[i] + new Vector3(
                         Mathf.Sin(t) * 0.035f, 0f, Mathf.Cos(t * 0.83f) * 0.03f);
@@ -253,8 +285,12 @@ namespace LaowuTrial
             bool show = state == State.Playing && !mapOpen
                 && hidePhase == 0 && crossDot != null
                 && !stairBusy && !doorOpening && !captureBusy && !faintBusy; // v2.16 audit
-            if (crossDot != null) crossDot.SetActive(show);
-            if (crossRing != null) crossRing.SetActive(show);
+            if (show != crossShown) // v2.40 no per-frame SetActive
+            {
+                crossShown = show;
+                if (crossDot != null) crossDot.SetActive(show);
+                if (crossRing != null) crossRing.SetActive(show);
+            }
             if (!show) { crossRingK = 0f; return; }
 
             // Ring: forgiving aim - any current interact candidate
@@ -267,14 +303,17 @@ namespace LaowuTrial
                 if (to.sqrMagnitude > 0.01f)
                     aim = Vector3.Angle(camT.forward, to) < 38f;
             }
+            if (float.IsNaN(crossRingK)) crossRingK = 0f; // v2.66
             crossRingK = Mathf.MoveTowards(crossRingK, aim ? 1f : 0f,
                 Time.deltaTime * 7f);
             float k = crossRingK * crossRingK * (3f - 2f * crossRingK);
-            var ri = crossRing.GetComponent<Image>();
-            ri.color = new Color(1f, 1f, 1f, 0.9f * k);
+            // v2.50: use the v2.40 caches (this still GetComponent'd
+            // twice per frame despite the cache existing)
+            if (crossRingImg != null)
+                crossRingImg.color = new Color(1f, 1f, 1f, 0.9f * k);
             float sz = Mathf.Lerp(34f, 56f, k);
-            crossRing.GetComponent<RectTransform>().sizeDelta =
-                new Vector2(sz, sz);
+            if (crossRingRt != null)
+                crossRingRt.sizeDelta = new Vector2(sz, sz);
         }
     }
 }

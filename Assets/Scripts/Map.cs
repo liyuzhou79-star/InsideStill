@@ -109,17 +109,23 @@ namespace LaowuTrial
         {
             presetIndex = Mathf.Clamp(p, 0, PresetBookRooms.Length - 1);
             crateItems.Clear();
-            for (int i = 0; i < 8; i++)
+            // v2.70 short/null item arrays must not kill new-game setup
+            for (int i = 0; i < 8 && books != null && i < books.Length
+                && i < PresetBookRooms[presetIndex].Length; i++)
                 PlacePresetItem(books[i], "book", i, PresetBookRooms[presetIndex][i]);
-            for (int i = 0; i < 4; i++)
+            for (int i = 0; i < 4 && keys != null && i < keys.Length
+                && i < PresetKeyRooms[presetIndex].Length; i++)
                 PlacePresetItem(keys[i], "key", i, PresetKeyRooms[presetIndex][i]);
             var b2Anchor = GameObject.Find("ItemSpot_B2"); // v2.15 1 book in B2
-            if (b2Anchor != null && books[7] != null)
+            if (b2Anchor != null && books != null && books.Length > 7
+                && books[7] != null) // v2.70
             {
                 books[7].transform.position = b2Anchor.transform.position;
                 books[7].transform.rotation = Quaternion.Euler(-66f, 20f, 8f);
                 books[7].SetActive(true);
             }
+            RepickCross(); // v2.96 cross follows preset
+            RepickCrowbar(); // v3.18 crowbar follows preset
             Debug.Log("[LaowuTrial] v1.3 preset=" + presetIndex
                 + " bookRooms=" + string.Join(",", PresetBookRooms[presetIndex])
                 + " keyRooms=" + string.Join(",", PresetKeyRooms[presetIndex]));
@@ -138,6 +144,8 @@ namespace LaowuTrial
         void PlacePresetItem(GameObject item, string kind, int idx, int roomIdx)
         {
             if (item == null) return;
+            if (roomIdx < 0 || roomIdx >= RoomNames.Length) // v2.70
+            { item.SetActive(true); return; }
             var anchor = GameObject.Find("ItemSpot_" + RoomNames[roomIdx]);
             if (anchor == null)
             {
@@ -147,6 +155,8 @@ namespace LaowuTrial
             }
             bool inCrate = roomIdx == 8 || roomIdx == 13; // WestMid / EastMid
             Vector3 a = anchor.transform.position;
+            if (float.IsNaN(a.x) || float.IsNaN(a.y) || float.IsNaN(a.z)) // v2.70
+            { item.SetActive(true); return; }
             float rotY = anchor.transform.eulerAngles.y;
             if (inCrate)
             {
@@ -171,7 +181,7 @@ namespace LaowuTrial
                 item.SetActive(true);
             }
             foreach (var col in item.GetComponentsInChildren<Collider>(true))
-                col.enabled = true;
+                if (col != null) col.enabled = true; // v2.70
         }
 
         // ---------- v2.1 hand-drawn map on a picked-up sheet ----------
@@ -180,6 +190,7 @@ namespace LaowuTrial
         // + ink lines only where the player has actually walked:
         // unvisited areas do not exist on the paper at all.
         GameObject mapItem, mapBtn, mapPanel, mapMarker, exitMarkObj;
+        RectTransform mapMarkerRt; // v2.40
         Text exitLabelObj;
         Text[] lockLabels = new Text[4];
         string[] lockRooms = new string[4];
@@ -198,16 +209,20 @@ namespace LaowuTrial
 
         void BuildMap(Transform root)
         {
+            if (root == null || hudPanel == null) return; // v2.70
             mapItem = GameObject.Find("MapItem");
-            mapBtn = MakeButton(hudPanel.transform, "地图", new Vector2(1f, 1f),
-                new Vector2(-95f, -118f), new Vector2(150f, 80f), ToggleMap, 36).gameObject;
-            mapBtn.SetActive(false);
+            var mapBtnComp = MakeButton(hudPanel.transform, "地图", // v2.70
+                new Vector2(1f, 1f), new Vector2(-95f, -118f),
+                new Vector2(150f, 80f), ToggleMap, 36);
+            mapBtn = mapBtnComp != null ? mapBtnComp.gameObject : null;
+            if (mapBtn != null) mapBtn.SetActive(false);
 
             mapPanel = MakePanel(root, new Color(0f, 0f, 0f, 0.82f));
+            if (mapPanel == null) return; // v2.70
             var p = mapPanel.transform;
             var title = MakeText(p, "手绘地图", 52, new Vector2(0.5f, 1f),
                 new Vector2(0f, -56f), new Vector2(700f, 72f));
-            title.color = new Color(0.85f, 0.76f, 0.58f);
+            if (title != null) title.color = new Color(0.85f, 0.76f, 0.58f); // v2.70
             MakeButton(p, "关闭", new Vector2(1f, 1f), new Vector2(-120f, -60f),
                 new Vector2(200f, 84f), CloseMap, 38);
 
@@ -221,10 +236,10 @@ namespace LaowuTrial
             brt.sizeDelta = new Vector2(board + 28f, board + 28f);
             var boardImg = boardGo.GetComponent<Image>();
             var parch = Resources.Load<Texture2D>("Map/parchment");
-            if (parch != null)
+            if (parch != null && parch.width > 0 && parch.height > 0) // v2.70
                 boardImg.sprite = Sprite.Create(parch,
                     new Rect(0, 0, parch.width, parch.height), new Vector2(0.5f, 0.5f));
-            boardImg.color = parch != null ? Color.white
+            boardImg.color = parch != null && parch.width > 0 ? Color.white // v2.70
                 : new Color(0.76f, 0.66f, 0.47f, 1f);
             boardImg.raycastTarget = false;
             var b = boardGo.transform;
@@ -397,8 +412,10 @@ namespace LaowuTrial
         {
             ResetVisited();
             if (visited == null || string.IsNullOrEmpty(s)) return;
-            if (s.Length != visited.Length) return; // old sheet: redraw
-            for (int i = 0; i < visited.Length; i++)
+            // v2.53: zone count changed / damaged save: keep the
+            // common prefix instead of discarding the whole sheet.
+            int n = Mathf.Min(s.Length, visited.Length);
+            for (int i = 0; i < n; i++)
                 if (s[i] == '1') visited[i] = true;
             if (handMap != null) handMap.SetVerticesDirty();
         }
@@ -406,13 +423,18 @@ namespace LaowuTrial
         // Mark zones the player stands in; save when a new one is drawn.
         void UpdateVisited(Vector3 p)
         {
-            if (visited == null) return;
+            if (playerFloor != 1) return; // v3.14 B2 has own visited
+            if (visited == null || zoneRects == null) return; // v2.64
+            if (captureBusy || faintBusy || doorOpening) return; // v2.88 dragged != explored
+            if (float.IsNaN(p.x) || float.IsNaN(p.z)) return;
             float mx = p.x + 36f, my = 35.5f - p.z;
             bool changed = false;
-            for (int i = 0; i < zoneRects.Count; i++)
+            int zn = Mathf.Min(zoneRects.Count, visited.Length); // v2.40
+            for (int i = 0; i < zn; i++)
             {
                 if (visited[i]) continue;
                 var z = zoneRects[i];
+                if (z == null || z.Length < 4) continue; // v2.64
                 if (mx >= z[0] - 0.25f && mx <= z[2] + 0.25f
                     && my >= z[1] - 0.25f && my <= z[3] + 0.25f)
                 { visited[i] = true; changed = true; }
@@ -433,16 +455,19 @@ namespace LaowuTrial
                 && hallZoneIdx < visited.Length && visited[hallZoneIdx]));
             if (exitMarkObj != null) exitMarkObj.SetActive(hallDrawn);
             if (exitLabelObj != null) exitLabelObj.gameObject.SetActive(hallDrawn);
-            for (int i = 0; i < lockLabels.Length; i++)
+            int lockN = lockLabels == null ? 0 : lockLabels.Length; // v2.53
+            for (int i = 0; i < lockN; i++)
             {
                 if (lockLabels[i] == null) continue;
-                bool drawn = !onB2 && (modOn || (visited != null && lockZoneIdx[i] < visited.Length
-                    && visited[lockZoneIdx[i]]));
+                int zi = lockZoneIdx != null && i < lockZoneIdx.Length
+                    ? lockZoneIdx[i] : -1;
+                bool drawn = !onB2 && (modOn || (visited != null && zi >= 0
+                    && zi < visited.Length && visited[zi])); // v2.53 negative idx
                 lockLabels[i].gameObject.SetActive(drawn);
                 bool unlocked = false;
                 if (doors != null)
                     foreach (var d in doors)
-                        if (d.name == "DoorLocked_" + lockRooms[i] + "_0" && d.unlocked)
+                        if (lockRooms != null && i < lockRooms.Length && d.name == "DoorLocked_" + lockRooms[i] + "_0" && d.unlocked) // v2.53
                             unlocked = true;
                 lockLabels[i].color = unlocked
                     ? new Color(0.20f, 0.38f, 0.16f) : new Color(0.45f, 0.08f, 0.05f);
@@ -459,7 +484,12 @@ namespace LaowuTrial
             float my = onB2 ? 35.5f - (p.z - b2DeltaZ) : 35.5f - p.z;
             float sc = onB2 ? 852f / 38f : 852f / 70f;
             float cx = onB2 ? 34f : 35f, cy = onB2 ? 21.5f : 35f;
-            var rt = mapMarker.GetComponent<RectTransform>();
+            if (float.IsNaN(p.x) || float.IsNaN(p.z)
+                || float.IsNaN(yaw)) return; // v2.64
+            if (mapMarkerRt == null) // v2.40 cache
+                mapMarkerRt = mapMarker.GetComponent<RectTransform>();
+            var rt = mapMarkerRt;
+            if (rt == null) return; // v2.64
             rt.anchoredPosition = new Vector2((mx - cx) * sc, -(my - cy) * sc);
             rt.rotation = Quaternion.Euler(0f, 0f, -yaw);
         }
@@ -473,15 +503,21 @@ namespace LaowuTrial
         void OpenMap()
         {
             if ((!hasMap && !modOn) || state != State.Playing || mapOpen) return;
+            // v2.80: no freezing capture/faint/exit演出 (or the
+            // breath-listen) by opening the map over it.
+            if (captureBusy || faintBusy || doorOpening
+                || hidePhase != 0) return;
+            if (mapPanel == null) return; // v2.53
             mapOpen = true;
             moveVec = Vector2.zero;
             moveFinger = -1; lookFinger = -1;
-            joyBase.SetActive(false); joyKnob.SetActive(false);
-            takeBtn.SetActive(false);
+            if (joyBase != null) joyBase.SetActive(false);
+            if (joyKnob != null) joyKnob.SetActive(false);
+            if (takeBtn != null) takeBtn.SetActive(false);
             RefreshMap();
             mapPanel.SetActive(true);
             mapPanel.transform.SetAsLastSibling();
-            fpsText.transform.SetAsLastSibling();
+            if (fpsText != null) fpsText.transform.SetAsLastSibling();
             Time.timeScale = 0f; // she does not move while you read the map
         }
 
@@ -489,8 +525,8 @@ namespace LaowuTrial
         {
             if (!mapOpen) return;
             mapOpen = false;
-            mapPanel.SetActive(false);
-            if (state == State.Playing) Time.timeScale = 1f;
+            if (mapPanel != null) mapPanel.SetActive(false); // v2.53
+            if (state != State.Paused) Time.timeScale = 1f; // v2.53 never leave frozen
         }
     }
 
@@ -564,6 +600,7 @@ namespace LaowuTrial
             {
                 if (!showAll && (i >= visited.Length || !visited[i])) continue;
                 var z = rects[i];
+                if (z == null || z.Length < 4 || float.IsNaN(z[0] + z[1] + z[2] + z[3])) continue; // v2.53
                 bool room = isRoom != null && i < isRoom.Count && isRoom[i];
                 // faint ink wash inside what has been walked
                 var wash = room ? new Color(0.35f, 0.22f, 0.10f, 0.16f)

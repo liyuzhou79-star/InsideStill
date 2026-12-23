@@ -87,6 +87,8 @@ namespace LaowuTrial
             public bool witnessed;     // she saw the player enter this time
             public bool breathSurvived; // v2.7 held breath through her listen
             public bool checkRolled, checkWill; // repeat-use memory roll, once per hide
+            public int doorAnimGen; // v2.98 latest door anim wins
+            public float doorOpen01; // v3.16 current openness
         }
         List<HideSpot> hideSpots = new List<HideSpot>();
         HideSpot currentSpot;
@@ -99,6 +101,7 @@ namespace LaowuTrial
         GameObject breathBtnGo, breathMeterGo;
         UnityEngine.UI.Image breathMeterImg;
         UnityEngine.UI.Text breathLabel;
+        RectTransform breathMeterRt; float breathUiAt; // v3.02
         bool breathHeld, breathFailed;
         float breathMeter = 1f, breathHeard;
         int lives = 3;
@@ -174,37 +177,65 @@ namespace LaowuTrial
 
         void SetCabinetDoors(HideSpot spot, float open01)
         {
+            if (spot == null) return; // v3.16
+            spot.doorOpen01 = Mathf.Clamp01(open01); // v3.16
+            if (spot.doors == null) return; // v2.63
             foreach (var o in spot.doors)
+            {
+                if (o == null || o.part == null) continue; // v2.63
                 o.part.localRotation = Quaternion.Slerp(o.closedRot, o.openRot,
                     Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(open01)));
+            }
         }
 
         // v2.7 crack the doors to a fraction (she is listening).
+        // v3.07 interrupted check: clear state AND close the
+        // listening crack, never leave a permanent door gap.
+        void CancelCabinetCheck()
+        {
+            var spot = gCheckSpot;
+            gCheckSpot = null; gCheckWitnessed = false;
+            if (spot != null && !captureBusy)
+                StartCoroutine(AnimateCabinetDoors(spot, false, 0.45f));
+        }
+
         IEnumerator AnimateCabinetDoorsTo(HideSpot spot, float target01, float dur)
         {
-            float t = 0f;
+            if (spot == null) yield break; // v2.63
+            int gen = ++spot.doorAnimGen; // v2.98
+            dur = Mathf.Max(0.01f, dur); // v2.63 no div-zero loop
+            float t = 0f; float from01 = spot.doorOpen01; // v3.16
             while (t < 1f)
             {
+                if (gen != spot.doorAnimGen) yield break;
                 t += Time.deltaTime / dur;
-                SetCabinetDoors(spot, Mathf.Lerp(0f, target01,
+                SetCabinetDoors(spot, Mathf.Lerp(from01, target01,
                     Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(t))));
                 yield return null;
             }
-            SetCabinetDoors(spot, target01);
+            if (gen == spot.doorAnimGen) SetCabinetDoors(spot, target01);
         }
 
         IEnumerator AnimateCabinetDoors(HideSpot spot, bool open, float dur)
         {
-            float t = 0f;
+            if (spot == null) yield break; // v2.63
+            int gen = ++spot.doorAnimGen; // v2.98
+            dur = Mathf.Max(0.01f, dur); // v2.63
+            float t = 0f; float from01 = spot.doorOpen01; // v3.16
+            float to01 = open ? 1f : 0f;
             while (t < 1f)
             {
+                if (gen != spot.doorAnimGen) yield break;
                 if (captureBusy && !open) yield break;
                 t += Time.deltaTime / dur;
-                SetCabinetDoors(spot, open ? t : 1f - t);
+                SetCabinetDoors(spot, Mathf.Lerp(from01, to01,
+                    Mathf.Clamp01(t))); // v3.16
                 yield return null;
             }
+            if (gen != spot.doorAnimGen) yield break;
             SetCabinetDoors(spot, open ? 1f : 0f);
-            foreach (var o in spot.doors) o.opened = open;
+            if (spot.doors != null) // v2.63
+                foreach (var o in spot.doors) if (o != null) o.opened = open;
         }
 
         // Did she see the player slip into this cabinet? Sight line to
@@ -214,7 +245,7 @@ namespace LaowuTrial
         // before it auto-extinguished decides how obvious you were.
         bool GhostSeesHideEntry(HideSpot spot)
         {
-            if (ghostT == null) return false;
+            if (ghostT == null || spot == null) return false; // v2.63
             bool grace = playStartTime >= 0f && Time.time - playStartTime < Diff.graceSeconds;
             Vector3 eye = ghostT.position + Vector3.up * 1.55f;
             Vector3 target = spot.centre + spot.front * 0.5f + Vector3.up * 1.25f;
@@ -234,7 +265,7 @@ namespace LaowuTrial
         // you slip in. Either way she knows, opens it, catches you.
         bool GhostSawHideEntryNow(HideSpot spot)
         {
-            if (ModGhostIgnore) return false;
+            if (ModGhostIgnore || spot == null || cc == null) return false; // v2.63
             if (GhostSeesHideEntry(spot)) return true;
             if (gState != GhostState.Chase || ghostT == null) return false;
             if (gSeesCache) return true;
@@ -249,6 +280,7 @@ namespace LaowuTrial
         // the memory window (or third time ever) is risky.
         bool RepeatRisk(HideSpot spot)
         {
+            if (spot == null) return false; // v2.63
             return spot.useCount >= 2
                 && (spot.useCount >= 3 || spot.lastGap < Diff.cabinetMemorySeconds);
         }
@@ -279,7 +311,7 @@ namespace LaowuTrial
 
         void EnterCabinet(HideSpot spot)
         {
-            if (hidePhase != 0 || captureBusy || state != State.Playing) return;
+            if (spot == null || hidePhase != 0 || captureBusy || state != State.Playing) return; // v2.46
             StartCoroutine(EnterCabinetRoutine(spot));
         }
 
@@ -293,11 +325,12 @@ namespace LaowuTrial
             spot.checkRolled = false; spot.checkWill = false;
             spot.breathSurvived = false; // v2.7
             breathMeter = 1f; breathHeard = 0f; breathFailed = false; breathHeld = false;
-            flashWasOn = flash.enabled;
-            flash.enabled = false; // auto off the moment you hide
+            flashWasOn = flash != null && flash.enabled; // v2.63
+            if (flash != null) flash.enabled = false; // auto off on hide
             crouch = false;
             moveVec = Vector2.zero;
-            joyBase.SetActive(false); joyKnob.SetActive(false);
+            if (joyBase != null) joyBase.SetActive(false); // v2.63
+            if (joyKnob != null) joyKnob.SetActive(false);
             bool lockedOn = AnyGhostChase() || MaxGhostAlert() >= 0.85f; // v2.18
             GhostNoise(spot.exit, 5.5f); // v1.6 hide creak // creak: she may come look
             bool saw1 = GhostSawHideEntryNow(spot); // v2.17
@@ -315,6 +348,7 @@ namespace LaowuTrial
             PlayPositional(creakClip, spot.centre + Vector3.up * 1.1f,
                 0.50f, 1.5f, 18f, 0.95f, false);
             hideYaw = Mathf.Atan2(spot.front.x, spot.front.z) * Mathf.Rad2Deg;
+            if (cc == null) { hidePhase = 0; currentSpot = null; yield break; } // v2.63
             Vector3 from = cc.transform.position;
             Vector3 to = spot.inside + Vector3.up * 0.05f;
             float fromYaw = yaw, fromPitch = pitch;
@@ -322,7 +356,10 @@ namespace LaowuTrial
             float t = 0f;
             while (t < 1f)
             {
-                if (captureBusy) yield break;
+                // v2.63: interrupted entry must not wedge
+                // hidePhase=1 with cc disabled forever; the
+                // capture flow owns position from here.
+                if (captureBusy) { cc.enabled = true; hidePhase = 0; yield break; }
                 t += Time.deltaTime / 0.75f;
                 float k = Mathf.Clamp01(t);
                 SetCabinetDoors(spot, Mathf.Clamp01(k / 0.55f)); // doors first
@@ -347,9 +384,10 @@ namespace LaowuTrial
                 }
                 yield return null;
             }
-            foreach (var o in spot.doors) o.opened = true;
+            if (spot.doors != null) // v2.63
+                foreach (var o in spot.doors) if (o != null) o.opened = true;
             yield return AnimateCabinetDoors(spot, false, 0.45f);
-            if (captureBusy) yield break;
+            if (captureBusy) { if (cc != null) cc.enabled = true; hidePhase = 0; yield break; } // v2.63
             hidePhase = 2;
             runHides++; AddLifetime("laowu_stat_hides"); // v1.7
             Debug.Log("[LaowuTrial] v0.9 hidden in " + spot.name
@@ -358,7 +396,7 @@ namespace LaowuTrial
 
         void ExitCabinet()
         {
-            if (hidePhase != 2 || captureBusy) return;
+            if (hidePhase != 2 || captureBusy || currentSpot == null) return; // v2.46
             StartCoroutine(ExitCabinetRoutine());
         }
 
@@ -370,21 +408,22 @@ namespace LaowuTrial
                 0.50f, 1.5f, 18f, 1.05f, false);
             GhostNoise(spot.exit, 5.5f); // v1.6 hide creak
             yield return AnimateCabinetDoors(spot, true, 0.4f);
+            if (cc == null) { hidePhase = 0; currentSpot = null; yield break; } // v2.63
             Vector3 from = cc.transform.position;
             Vector3 to = spot.exit + Vector3.up * 0.05f;
             float t = 0f;
             while (t < 1f)
             {
-                if (captureBusy) yield break;
+                if (captureBusy) { cc.enabled = true; hidePhase = 0; yield break; } // v2.63
                 t += Time.deltaTime / 0.5f;
                 cc.transform.position = Vector3.Lerp(from, to,
                     Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(t)));
                 yield return null;
             }
             yield return AnimateCabinetDoors(spot, false, 0.4f);
-            if (captureBusy) yield break;
+            if (captureBusy) { if (cc != null) cc.enabled = true; hidePhase = 0; yield break; } // v2.63
             cc.enabled = true;
-            flash.enabled = hasFlashlight && flashWasOn; // v2.18.1
+            if (flash != null) flash.enabled = hasFlashlight && flashWasOn; // v2.63
             currentSpot = null;
             hidePhase = 0;
         }
@@ -444,10 +483,10 @@ namespace LaowuTrial
         void UpdateBreathHold()
         {
             bool active = BreathListenActive;
-            if (breathBtnGo != null)
-            {
+            if (breathBtnGo != null && breathBtnGo.activeSelf != active)
+            { // v2.41 only on change
                 breathBtnGo.SetActive(active);
-                breathMeterGo.SetActive(active);
+                if (breathMeterGo != null) breathMeterGo.SetActive(active);
             }
             if (!active)
             {
@@ -477,16 +516,21 @@ namespace LaowuTrial
                     Debug.Log("[LaowuTrial] v2.7 breath failed: heard");
                 }
             }
-            if (breathMeterImg != null)
-            {
-                var frt = breathMeterImg.GetComponent<RectTransform>();
-                frt.sizeDelta = new Vector2(460f * Mathf.Clamp01(breathMeter), 22f);
+            if (breathMeterImg != null && Time.time >= breathUiAt)
+            { breathUiAt = Time.time + 0.05f; // v3.02 ~20Hz
+                if (breathMeterRt == null) // v2.41 cache
+                    breathMeterRt = breathMeterImg.GetComponent<RectTransform>();
+                breathMeterRt.sizeDelta =
+                    new Vector2(460f * Mathf.Clamp01(breathMeter), 22f);
                 breathMeterImg.color = breathMeter < 0.25f
                     ? new Color(0.80f, 0.20f, 0.16f, 0.95f)
                     : new Color(0.75f, 0.72f, 0.65f, 0.95f);
             }
             if (breathLabel != null)
-                breathLabel.text = breathHeld ? "屏息中…" : "按住屏息";
+            {
+                string bt = breathHeld ? "屏息中…" : "按住屏息";
+                if (breathLabel.text != bt) breathLabel.text = bt; // v2.41
+            }
         }
 
         void HideBreathUI()
@@ -501,6 +545,7 @@ namespace LaowuTrial
         {
             if (ModInvincible || ModGhostIgnore) return; // v2.11
             if (captureBusy || doorOpening || state != State.Playing) return; // v2.0 exit演出
+            EndLightEvent(); // v3.28 capture baseline light, not flicker-dark
             captureBusy = true;
             if (ghost2Snap != null && ghost2Snap.ghostT != null)
                 ghost2Snap.ghostT.gameObject.SetActive(false); // v2.18 other twin out of the shot
@@ -538,11 +583,11 @@ namespace LaowuTrial
         IEnumerator CaughtAudioRoutine()
         {
             yield return new WaitForSecondsRealtime(0.45f);
-            int idx = PlayerPrefs.GetInt("laowu_caught_scream_idx", 0);
-            PlayerPrefs.SetInt("laowu_caught_scream_idx", idx + 1);
+            int idx = PlayerPrefs.GetInt("laowu_caught_scream_idx", 0) & 0x7fffffff; // v2.63
+            PlayerPrefs.SetInt("laowu_caught_scream_idx", (idx + 1) % 100000);
             PlayerPrefs.Save();
             var clip = playerScreams != null && playerScreams.Length > 0
-                ? playerScreams[idx % playerScreams.Length] : null;
+                ? playerScreams[(idx & 0x7fffffff) % playerScreams.Length] : null; // v2.39
             if (clip != null)
             {
                 PlaySfx(clip, 0.95f);
@@ -574,10 +619,10 @@ namespace LaowuTrial
             gDeathTwitch = true; // high-frequency head twitch
             gSpeed = 0f;
             if (ghostCc != null) ghostCc.enabled = false;
-            bool flashWas = flash.enabled;
-            float flashInt = flash.intensity;
+            bool flashWas = flash != null && flash.enabled; // v2.63
+            float flashInt = flash != null ? flash.intensity : setFlashIntensity;
             Color ambWas = RenderSettings.ambientLight;
-            flash.enabled = true; // her face lit, sputtering
+            if (flash != null) flash.enabled = true; // her face lit
             float flickAt = 0f, flickK = 1f;
             // Phase 1: face close-up, lights flicker (~1.7s).
             float t = 0f;
@@ -596,18 +641,20 @@ namespace LaowuTrial
                         ? Random.Range(0.02f, 0.25f)
                         : Random.Range(0.55f, 1.15f);
                 }
-                flash.intensity = setFlashIntensity * flickK;
+                if (flash != null) flash.intensity = setFlashIntensity * flickK; // v2.63
                 RenderSettings.ambientLight =
                     ambWas * Mathf.Lerp(0.25f, 1f, flickK);
                 if (hangLights != null)
                     for (int i = 0; i < hangLights.Length; i++)
-                        if (hangLights[i] != null)
+                        if (hangLights[i] != null && hangBase != null
+                            && i < hangBase.Length) // v2.63
                             hangLights[i].intensity = hangBase[i] * flickK;
                 UpdateGhostBody(udt);
                 yield return null;
             }
             // Phase 2: gradient fade to black over her face.
-            if (blackFade != null)
+            if (blackFade != null
+                && blackFade.GetComponent<Image>() != null) // v2.63
             {
                 blackFade.SetActive(true);
                 var img = blackFade.GetComponent<Image>();
@@ -625,7 +672,7 @@ namespace LaowuTrial
                         flickK = Random.value < 0.5f
                             ? Random.Range(0.02f, 0.3f)
                             : Random.Range(0.5f, 1f);
-                        flash.intensity =
+                        if (flash != null) flash.intensity = // v2.63
                             setFlashIntensity * flickK * (1f - a);
                         RenderSettings.ambientLight =
                             ambWas * Mathf.Lerp(0.25f, 1f, flickK) * (1f - a);
@@ -636,12 +683,12 @@ namespace LaowuTrial
             }
             // Restore every light exactly; fade layer stays black
             // until the death menu reveal below.
-            flash.enabled = flashWas;
-            flash.intensity = flashInt;
+            if (flash != null) { flash.enabled = flashWas; flash.intensity = flashInt; } // v2.63
             RenderSettings.ambientLight = ambWas;
             if (hangLights != null)
                 for (int i = 0; i < hangLights.Length; i++)
-                    if (hangLights[i] != null)
+                    if (hangLights[i] != null && hangBase != null
+                        && i < hangBase.Length) // v2.63
                         hangLights[i].intensity = hangBase[i];
         }
 
@@ -655,6 +702,7 @@ namespace LaowuTrial
             PlaceGhostCloseUp(1.05f);
             if (blackFade == null) yield break;
             var img = blackFade.GetComponent<Image>();
+            if (img == null) { blackFade.SetActive(false); yield break; } // v2.63
             float ft = 0f;
             while (ft < 1f)
             {
@@ -706,12 +754,12 @@ namespace LaowuTrial
             // v2.17 face close-up + flicker + gradient fade.
             // (Scream already fired in OnPlayerCaught.)
             yield return DeathCloseUpRoutine();
-            caughtTitle.text = "你死亡了";
+            if (caughtTitle != null) caughtTitle.text = "你死亡了"; // v2.63
             if (lives > 0)
             {
-                caughtSub.text = "她抓到你了 · 还剩 " + lives + " 条命";
-                caughtStats.text = "旧书 " + booksGot + "/8 · 用时 " + FormatTime(runTime);
-                caughtBtn.SetActive(false);
+                if (caughtSub != null) caughtSub.text = "她抓到你了 · 还剩 " + lives + " 条命"; // v2.63
+                if (caughtStats != null) caughtStats.text = "旧书 " + booksGot + "/8 · 用时 " + FormatTime(runTime);
+                if (caughtBtn != null) caughtBtn.SetActive(false);
                 if (caughtMenuBtn != null) caughtMenuBtn.SetActive(false);
                 SetState(State.Caught);
                 yield return DeathMenuRevealRoutine();
@@ -727,9 +775,9 @@ namespace LaowuTrial
             }
             else
             {
-                caughtSub.text = "游戏结束 · " + Diff.name + "难度";
+                if (caughtSub != null) caughtSub.text = "游戏结束 · " + Diff.name + "难度"; // v2.63
                 FinalizeRun(false); // v1.7 fills caughtStats + records
-                caughtBtn.SetActive(true);
+                if (caughtBtn != null) caughtBtn.SetActive(true);
                 if (caughtMenuBtn != null) caughtMenuBtn.SetActive(true);
                 SetState(State.GameOver);
                 yield return DeathMenuRevealRoutine();
@@ -760,16 +808,21 @@ namespace LaowuTrial
             breathMeter = 1f; breathHeard = 0f; breathFailed = false;
             playerFloor = 1; ghostFloor = 1; // v2.16 audit: hall is B1
             RestoreFlashlight217(); // v2.17 death -> handheld normal
-            cc.enabled = false;
-            cc.transform.position = HallSpawn;
+            if (cc != null) // v2.63
+            {
+                cc.enabled = false;
+                cc.transform.position = HallSpawn;
+                cc.enabled = true;
+            }
             yaw = 0f; pitch = 0f; // face north (map1 exit / map2 cellar)
             crouch = false;
             moveVec = Vector2.zero; moveFinger = -1; lookFinger = -1;
-            joyBase.SetActive(false); joyKnob.SetActive(false);
-            cc.enabled = true;
-            flash.enabled = true; // v2.18.1 death/respawn: handheld normal (RestoreFlashlight217)
+            if (joyBase != null) joyBase.SetActive(false); // v2.63
+            if (joyKnob != null) joyKnob.SetActive(false);
+            if (flash != null) flash.enabled = hasFlashlight; // v2.63
             ResetGhostToSpawn();
             playStartTime = Time.time; // grace again
+            nextEventAt = -1f; // v3.31 re-arm random events
             SetState(State.Playing);
         }
     }

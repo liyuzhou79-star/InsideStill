@@ -6,7 +6,7 @@ namespace LaowuTrial
     // v0.8 ONE ghost. Mint "Ghost Woman in White Dress" CC0 static model;
     // all behaviour here. She walks the corridor/room graph (map v4
     // nodes), hears noise, sees with FOV + alert build-up, chases fair
-    // (always >= 0.35 m/s slower than player sprint 4.7), searches
+    // (capped 4.90; extreme can catch a straight sprint), searches
     // last-known within a budget, gives up to patrol. Never teleports
     // (v1.6 stuck recovery walks out), feet on floor, pushes unlocked
     // doors, cannot enter a still-locked room.
@@ -24,7 +24,7 @@ namespace LaowuTrial
         Transform ghostT, ghostModel;
         CharacterController ghostCc;
         float playStartTime = -1f;
-        float gYaw, gSpeed, gVy, gAlert, gReactUntil, gLookUntil, gLookBaseYaw;
+        float gYaw, gSpeed, gVy, gAlert, gReactUntil, gLookUntil, gLookBaseYaw, gLookStart; // v2.97
         float gRepathAt, gNoiseAt, gBreathAt, gStuckCheckAt, gDoorWaitUntil, gNoDirectUntil;
         Vector3 gLastKnown, gTargetPos, gStuckPos;
         bool gHasLastKnown;
@@ -36,6 +36,12 @@ namespace LaowuTrial
         // v2.2 body: taller, smooth vertex-weight deformation of
         // the static CC0 mesh (skirt/hair/arms/head), head twitch.
         const float GhostHeight = 2.05f; // v2.18.1 taller, both twins equal
+        // v3.40 FACING ERADICATION: model front already faces
+        // root +Z (deform assumes it: hair at -z, reach +z).
+        // The old 180 "correction" WAS the backwards walk:
+        // device 3.39 menu root faced camera, visual showed
+        // her back. Single constant, every writer uses it.
+        const float GhostModelYaw = 0f;
         Mesh gGhostMesh; Transform gMeshT;
         Vector3[] gBaseVerts, gGhostSpace;
         List<Vector3> gDeformVerts;
@@ -60,7 +66,8 @@ namespace LaowuTrial
         // catches you (no breath-hold escape); death close-up
         // drives high-frequency head twitch; lose-sight pursuit
         // sweep points around the predicted last-known.
-        bool gCheckWitnessed, gDeathTwitch;
+        bool gCheckWitnessed, gDeathTwitch, gLureChase; // v2.93
+        Vector3 gLureTarget; float gLureUntil; bool gHasLure; // v3.38
         float gCabinetPromptAt = -99f, gPursuitAt;
         int gPursuitStep;
         // v1.6 fairness state
@@ -84,6 +91,7 @@ namespace LaowuTrial
 
         // ---- graph (map v4 coords; unity x=mx-36, z=35.5-my) ----
         List<Vector3> gNodes = new List<Vector3>();
+        float[] pathDist; int[] pathPrev; bool[] pathDone; // v2.56 FindPath scratch
         List<List<(int to, int door)>> gEdges = new List<List<(int, int)>>();
         Dictionary<string, int> gNodeByKey = new Dictionary<string, int>();
         // door map coords -> index into doors[] (filled in InitGhost)
@@ -292,17 +300,19 @@ namespace LaowuTrial
 
         bool DoorBlockedForGhost(int doorIdx)
         {
-            if (doorIdx < 0) return false;
+            if (doors == null || doorIdx < 0 || doorIdx >= doors.Length
+                || doors[doorIdx].pivot == null) return false; // v2.51
             var d = doors[doorIdx];
             return d.locked && !d.unlocked; // she cannot enter locked rooms
         }
 
         int NearestNode(Vector3 p)
         {
+            if (gNodes == null || gNodes.Count == 0) return -1; // v2.45
             int best = 0; float bd = float.MaxValue;
             for (int i = 0; i < gNodes.Count; i++)
             {
-                float d = Vector3.Distance(p, gNodes[i]);
+                float d = (p - gNodes[i]).sqrMagnitude; // v2.56 no sqrt
                 if (d < bd) { bd = d; best = i; }
             }
             return best;
@@ -316,20 +326,32 @@ namespace LaowuTrial
         {
             int start = NearestNode(from);
             int goal = NearestNode(target);
-            var dist = new float[gNodes.Count];
-            var prev = new int[gNodes.Count];
-            var done = new bool[gNodes.Count];
-            for (int i = 0; i < dist.Length; i++) { dist[i] = float.MaxValue; prev[i] = -1; }
+            if (start < 0 || goal < 0) // v2.45 empty graph: no path, no crash
+                return new List<Vector3>();
+            // v2.56 reused scratch: patrol sampling runs FindPath
+            // 28x per pick, arrays must not churn GC each time.
+            if (pathDist == null || pathDist.Length < gNodes.Count)
+            {
+                pathDist = new float[gNodes.Count];
+                pathPrev = new int[gNodes.Count];
+                pathDone = new bool[gNodes.Count];
+            }
+            var dist = pathDist; var prev = pathPrev; var done = pathDone;
+            System.Array.Clear(done, 0, gNodes.Count);
+            for (int i = 0; i < gNodes.Count; i++) { dist[i] = float.MaxValue; prev[i] = -1; } // v2.56 scratch may be longer
             dist[start] = 0f;
             for (int iter = 0; iter < gNodes.Count; iter++)
             {
                 int u = -1; float bd = float.MaxValue;
-                for (int i = 0; i < dist.Length; i++)
+                for (int i = 0; i < gNodes.Count; i++)
                     if (!done[i] && dist[i] < bd) { bd = dist[i]; u = i; }
                 if (u < 0) break;
                 done[u] = true;
+                if (u == goal) break; // v2.56 popped goal: dist final
+                if (u >= gEdges.Count || gEdges[u] == null) continue; // v2.45
                 foreach (var e in gEdges[u])
                 {
+                    if (e.to < 0 || e.to >= gNodes.Count) continue; // v2.45
                     if (DoorBlockedForGhost(e.door)) continue;
                     // v2.2 never path into the spawn safe zone
                     // (leaving it is allowed if she somehow is in).
@@ -348,7 +370,7 @@ namespace LaowuTrial
                 // Target unreachable (e.g. inside a locked room): go to
                 // the reachable node closest to it and search there.
                 float bd = float.MaxValue;
-                for (int i = 0; i < dist.Length; i++)
+                for (int i = 0; i < gNodes.Count; i++)
                     if (dist[i] < float.MaxValue)
                     {
                         float d = Vector3.Distance(gNodes[i], target);
@@ -370,15 +392,32 @@ namespace LaowuTrial
             return rev;
         }
 
+        // v3.12 wall-collider cache: name read once per collider
+        readonly System.Collections.Generic.Dictionary<int, bool>
+            wallColCache = new System.Collections.Generic.Dictionary<int, bool>();
+        bool IsWallCollider(Collider c)
+        {
+            if (c == null) return false;
+            int id = c.GetInstanceID();
+            bool v;
+            if (wallColCache.TryGetValue(id, out v)) return v;
+            string n = c.gameObject.name;
+            v = n.StartsWith("Wall") || n.StartsWith("Door")
+                || n.StartsWith("Lintel") || n.StartsWith("B2Wall")
+                || n.StartsWith("B2Lintel");
+            if (wallColCache.Count < 4096) wallColCache[id] = v;
+            return v;
+        }
+
         bool WallBetween(Vector3 a, Vector3 b)
         {
+            float len = Vector3.Distance(a, b); // v2.41 no negative range
+            if (len <= 0.2f) return false;
             int hitCount = Physics.RaycastNonAlloc(a, (b - a).normalized,
-                rayBuf, Vector3.Distance(a, b) - 0.15f);
+                rayBuf, len - 0.15f);
             for (int hi = 0; hi < hitCount; hi++)
             {
-                string n = rayBuf[hi].collider.gameObject.name;
-                if (n.StartsWith("Wall") || n.StartsWith("Door") || n.StartsWith("Lintel") || n.StartsWith("B2Wall") || n.StartsWith("B2Lintel"))
-                    return true;
+                if (IsWallCollider(rayBuf[hi].collider)) return true; // v3.12
             }
             return false;
         }
@@ -389,26 +428,45 @@ namespace LaowuTrial
         int WallCountBetween(Vector3 a, Vector3 b)
         {
             float len = Vector3.Distance(a, b);
+            if (len <= 0.2f) return 0; // v2.41
             int hitCount = Physics.RaycastNonAlloc(a, (b - a).normalized,
                 rayBuf, len - 0.15f);
-            var hits = new List<float>();
+            // v2.41: reuse a static scratch buffer, no List per call
+            // (hearing checks run on noise events for both twins).
+            if (wallHitBuf == null || wallHitBuf.Length < rayBuf.Length)
+                wallHitBuf = new float[rayBuf.Length];
+            int hn = 0;
             for (int hi = 0; hi < hitCount; hi++)
             {
-                string n = rayBuf[hi].collider.gameObject.name;
-                if (n.StartsWith("Wall") || n.StartsWith("Door") || n.StartsWith("Lintel") || n.StartsWith("B2Wall") || n.StartsWith("B2Lintel"))
-                    hits.Add(rayBuf[hi].distance);
+                if (IsWallCollider(rayBuf[hi].collider)) // v3.12
+                    wallHitBuf[hn++] = rayBuf[hi].distance;
             }
-            hits.Sort();
+            System.Array.Sort(wallHitBuf, 0, hn);
             int walls = 0; float last = -10f;
-            foreach (float d in hits)
-                if (d - last > 0.4f) { walls++; last = d; }
+            for (int i = 0; i < hn; i++)
+                if (wallHitBuf[i] - last > 0.4f) { walls++; last = wallHitBuf[i]; }
             return walls;
+        }
+
+        readonly System.Collections.Generic.Dictionary<int, bool>
+            pickupColCache = new System.Collections.Generic.Dictionary<int, bool>();
+        bool IsPickupCollider(Collider c) // v3.13
+        {
+            if (c == null) return false;
+            int id = c.GetInstanceID(); bool v;
+            if (pickupColCache.TryGetValue(id, out v)) return v;
+            string n = c.gameObject.name;
+            v = n.StartsWith("Book") || n.StartsWith("Key");
+            if (pickupColCache.Count < 1024) pickupColCache[id] = v;
+            return v;
         }
 
         bool SightBlocked(Vector3 a, Vector3 b, Transform ignoreRoot = null)
         {
+            float len = Vector3.Distance(a, b); // v2.41
+            if (len <= 0.15f) return false;
             int hitCount = Physics.RaycastNonAlloc(a, (b - a).normalized,
-                rayBuf, Vector3.Distance(a, b) - 0.1f);
+                rayBuf, len - 0.1f);
             for (int hi = 0; hi < hitCount; hi++)
             {
                 var hit = rayBuf[hi];
@@ -416,8 +474,7 @@ namespace LaowuTrial
                 if (ghost2Snap != null && hit.collider == ghost2Snap.ghostCc) continue; // v2.18
                 if (ignoreRoot != null && (hit.collider.transform == ignoreRoot
                     || hit.collider.transform.IsChildOf(ignoreRoot))) continue;
-                string n = hit.collider.gameObject.name;
-                if (n.StartsWith("Book") || n.StartsWith("Key")) continue;
+                if (IsPickupCollider(hit.collider)) continue; // v3.13
                 return true;
             }
             return false;
@@ -484,6 +541,8 @@ namespace LaowuTrial
             if (mf == null || mf.sharedMesh == null)
                 return new Bounds(ghostT.position, Vector3.zero);
             var verts = mf.sharedMesh.vertices;
+            if (verts == null || verts.Length == 0) // v3.35
+                return new Bounds(ghostT.position, Vector3.zero);
             var t = mf.transform;
             var b = new Bounds(t.TransformPoint(verts[0]), Vector3.zero);
             for (int i = 1; i < verts.Length; i++)
@@ -493,12 +552,9 @@ namespace LaowuTrial
         void InitGhostBody()
         {
             if (ghostModel == null) return;
-            // v2.18.1 device bug: model front faces -Z while gYaw
-            // moves her along +Z, so she walked backwards. Turn
-            // the MODEL 180 (not gYaw/AI) before bounds/deform
-            // basis are measured, so head-lock, reach, hair and
-            // outline all stay in the corrected frame. Clone
-            // (double fear) goes through here too.
+            // v3.40: NO model flip. Front = root +Z; gYaw/AI,
+            // head-lock, reach, hair, outline all one frame.
+            // Clone (double fear) goes through here too.
             var umf = ghostModel.GetComponentInChildren<MeshFilter>(true);
             if (umf != null && ghostPristineMesh != null)
             {
@@ -507,7 +563,7 @@ namespace LaowuTrial
                 umf.transform.localRotation = ghostPristineMeshRot;
                 umf.sharedMesh = ghostPristineMesh;
             }
-            ghostModel.localRotation = Quaternion.Euler(0f, 180f, 0f);
+            ghostModel.localRotation = Quaternion.Euler(0f, GhostModelYaw, 0f);
             // v2.18.2: measure REAL vertices, never renderer
             // bounds -- the deform mesh bounds are inflated
             // 1.8x for culling, and measuring those shrank the
@@ -602,7 +658,7 @@ namespace LaowuTrial
             ghostModel.localPosition = gModelBasePos + Vector3.up * bob;
             ghostModel.localRotation = Quaternion.Euler(
                 1.5f + gReach * 6f + Mathf.Sin(gBobPhase) * 1.2f * moveAmp,
-                180f, // v2.18.1 model front correction, keep every frame
+                GhostModelYaw, // v3.40 front=root forward, every frame
                 Mathf.Sin(gBobPhase) * 2.6f * moveAmp);
             if (gGhostMesh == null || Time.time < gDeformAt) return;
             // v2.9 audit perf: skip 14.7k-vertex deform when far
@@ -613,7 +669,13 @@ namespace LaowuTrial
             if (state == State.Playing && cc != null && !gDeathTwitch
                 && Vector3.Distance(ghostT.position, cc.transform.position) > 24f)
             { gDeformAt = Time.time + 0.5f; return; }
-            gDeformAt = Time.time + (gDeathTwitch ? 1f / 60f : 1f / 30f);
+            // v3.01 distance tier + twin stagger (half period)
+            float deformHz = gDeathTwitch ? 60f // v3.02 menu back to 30
+                : cc != null && Vector3.Distance(ghostT.position,
+                    cc.transform.position) > 12f ? 15f : 30f;
+            if (gDeathTwitch) deformHz = 60f;
+            gDeformAt = Time.time + 1f / deformHz
+                + (ghostT.GetInstanceID() & 1) * 0.5f / deformHz;
             // Head twitch schedule + envelope.
             if (Time.time >= gTwitchAt)
             {
@@ -771,6 +833,8 @@ namespace LaowuTrial
             gAlert = 0f; gSpeed = 0f; gHasLastKnown = false;
             gHeadLockYaw = 0f; gHeadLockNod = 0f; gLastSeenAt = -99f; gPlayerVel = Vector3.zero; // v2.11
             gSearchQueue.Clear(); gCheckSpot = null; gReactUntil = 0f;
+            if (gDoorsToClose != null) gDoorsToClose.Clear(); // v3.20
+            ghostFollowWaits = 0; // v3.20
             gCheckWitnessed = false; gDeathTwitch = false; // v2.17
             ghostFloor = 1; ghostFollowAt = -1f; // v2.18
             gStamina = Diff.chaseStaminaSeconds; gExhaustCooldownUntil = 0f;
@@ -822,17 +886,23 @@ namespace LaowuTrial
 
         void SetPathTo(Vector3 target)
         {
+            if (ghostT == null) return; // v2.45 twin not built yet
             // v2.16 audit: never path through the void between
             // floors. B2 is offset x+115, y=-4.2.
             bool targetB2 = IsInB2(target); // v2.17 B2 under entrance
             if (targetB2 && ghostFloor == 2) { SetB2PathTo(target); return; }
             if (targetB2 != (ghostFloor == 2))
             {
-                ghostFloor = targetB2 ? 2 : 1;
-                ghostCc.enabled = false;
-                ghostT.position = targetB2 ? stairBottomPos : stairTopPos; // v2.17 stair mouths
-                ghostCc.enabled = true;
-                if (targetB2) { SetB2PathTo(target); return; }
+                // v3.10 no instant teleport: head to own stair
+                // mouth, follow timer (UpdateGhostFloor) does
+                // the stair crossing after its delay.
+                if (ghostFollowAt <= 0f)
+                    ghostFollowAt = Time.time + 3.5f;
+                gLastKnown = target; gHasLastKnown = true;
+                Vector3 mouth = ghostFloor == 2
+                    ? stairBottomPos : stairTopPos;
+                if (ghostFloor == 2) { SetB2PathTo(mouth); return; }
+                target = mouth;
             }
             gTargetPos = target;
             gPath = FindPath(ghostT.position, target);
@@ -845,17 +915,45 @@ namespace LaowuTrial
         // give-up patrol leaves the last-known area entirely.
         void PickPatrolTarget(float minFromLastKnown = 0f, float minFromHall = 0f)
         {
-            if (ghostFloor == 2) // v2.16 audit: patrol B2 itself
+            gLureChase = false; // v2.93
+            if (ghostT == null) return; // v2.51 twin not built yet
+            if (ghostFloor == 2)
             {
-                gState = GhostState.Patrol;
-                SetB2PathTo(PickB2PatrolPoint()); // v2.18
-                gLastWpDist = 999f;
-                return;
+                // v2.93 she never patrols B2 on her own: after a
+                // B2 lure/chase she heads back to B1 (only while
+                // the player is not down here watching her).
+                bool playerDownHere = playerFloor == 2 && cc != null
+                    && Vector3.Distance(ghostT.position,
+                        cc.transform.position) < 20f;
+                // v2.97: never materialise at the B1 stair mouth
+                // in front of a player standing right there.
+                if (!playerDownHere && playerFloor == 1 && cc != null
+                    && Vector3.Distance(stairTopPos,
+                        cc.transform.position) < 12f)
+                    playerDownHere = true; // stay in B2, retry later
+                if (!playerDownHere)
+                {
+                    ghostFloor = 1;
+                    if (ghostCc != null) ghostCc.enabled = false;
+                    ghostT.position = stairTopPos;
+                    if (ghostCc != null) ghostCc.enabled = true;
+                    // fall through to B1 patrol pick below
+                }
+                else
+                {
+                    gState = GhostState.Patrol;
+                    SetB2PathTo(PickB2PatrolPoint());
+                    gLastWpDist = 999f;
+                    ghostFloorTimer = 6f; // retry leaving soon
+                    return;
+                }
             }
             // v2.2 whole-map roam: sample candidates across the
             // map, prefer far ones in a different quadrant than
             // last time, never the spawn safe zone. (minFromHall
             // kept for callers; the hall itself is in the zone.)
+            if (gNodes == null || gNodes.Count == 0)
+            { gState = GhostState.Patrol; return; } // v2.51 empty graph
             Vector3 bestP = Vector3.zero; List<Vector3> bestPath = null;
             float bestScore = -1f; int bestQuad = -1;
             for (int tries = 0; tries < 28; tries++)
@@ -904,8 +1002,30 @@ namespace LaowuTrial
                 gLastWpDist = 999f;
                 return;
             }
+            // v2.98 deterministic fallback: farthest reachable
+            // node, never a fixed centre she may already stand on
+            // (arrive -> Look -> resample-fail loop).
+            Vector3 fbP = Vector3.zero; List<Vector3> fbPath = null;
+            float fbD = -1f;
+            foreach (var cand in gNodes)
+            {
+                if (InSpawnZone(cand)) continue;
+                float dd = Vector3.Distance(cand, ghostT.position);
+                if (dd <= fbD || dd < 7f) continue;
+                var pp = FindPath(ghostT.position, cand);
+                if (pp.Count == 0
+                    || Vector3.Distance(pp[pp.Count - 1], cand) > 1.5f)
+                    continue;
+                fbD = dd; fbP = cand; fbPath = pp;
+            }
             gState = GhostState.Patrol;
-            SetPathTo(currentMap == 1 ? M(29f, 24f) : M(36f, 20f));
+            if (fbPath != null)
+            {
+                gTargetPos = fbP; gPath = fbPath; gPathIdx = 0;
+                gStuckPos = ghostT.position;
+                gStuckCheckAt = Time.time + 1.2f; gLastWpDist = 999f;
+            }
+            else SetPathTo(currentMap == 1 ? M(29f, 24f) : M(36f, 20f));
         }
 
         // v1.6 give up cleanly: alert drops to a residue (not zero,
@@ -924,11 +1044,13 @@ namespace LaowuTrial
             gState = GhostState.Look;
             gAfterLook = after;
             gLookUntil = Time.time + seconds;
-            gLookBaseYaw = gYaw;
+            gLookBaseYaw = gYaw; gLookStart = Time.time; // v2.97
         }
 
         void StartChase(Vector3 playerPos)
         {
+            gLureChase = false; // v2.93
+            if (ghostT == null) return; // v2.51
             gCheckSpot = null; gCheckWitnessed = false;
             bool fresh = gState != GhostState.Chase;
             gState = GhostState.Chase;
@@ -963,6 +1085,7 @@ namespace LaowuTrial
         // and leave the area; noise extensions diminish (GhostNoise).
         void StartSearch(bool exhausted = false)
         {
+            if (ghostT == null) return; // v2.51
             // v0.9: lost you near a cabinet you keep using (or were
             // seen entering)? She checks the cabinet before nodes.
             if (!exhausted && MaybeCheckCabinet(
@@ -986,13 +1109,14 @@ namespace LaowuTrial
                 var queue = new List<Vector3>();
                 if (!InSpawnZone(gSearchAnchor)) queue.Add(gSearchAnchor);
                 Vector3 right = ghostT.right; right.y = 0f; right.Normalize();
-                foreach (float sideSign in new[] { -1f, 1f })
+                for (int sideI = 0; sideI < 2; sideI++) { float sideSign = sideI == 0 ? -1f : 1f; // v2.56
                 {
                     Vector3 want = gSearchAnchor + right * sideSign * 3f;
                     Vector3 bestCand = Vector3.zero; float bestD = 999f;
                     foreach (var cand in gNodes)
                     {
                         if (InSpawnZone(cand)) continue;
+                        if (IsInB2(cand) != (ghostFloor == 2)) continue; // v2.97 no cross-floor search nodes
                         if (Vector3.Distance(cand, gSearchAnchor) > 4.8f) continue;
                         float sideDot = Vector3.Dot(cand - gSearchAnchor, right);
                         if (sideSign < 0f ? sideDot > -0.8f : sideDot < 0.8f) continue;
@@ -1005,11 +1129,11 @@ namespace LaowuTrial
                         bestD = d; bestCand = cand;
                     }
                     if (bestD < 900f) queue.Add(bestCand);
-                }
+                } }
                 if (queue.Count > 0 && !InSpawnZone(gSearchAnchor))
                     queue.Add(gSearchAnchor); // come back, linger once more
                 gSearchQueue = queue;
-                gSearchNodesLeft = queue.Count;
+                gSearchNodesLeft = Mathf.Min(gSearchNodesLeft, queue.Count); // v3.34 difficulty budget
             }
             if (gSearchQueue.Count == 0) { GiveUpAndLeave(); return; }
             SetPathTo(gSearchQueue[0]);
@@ -1036,6 +1160,10 @@ namespace LaowuTrial
             float d = Vector3.Distance(ghostT.position, pos);
             int walls = WallCountBetween(ghostT.position + Vector3.up * 1.4f,
                 pos + Vector3.up * 1.2f);
+            // v2.89 the floor slab muffles too (was not counted:
+            // B2 pickup noise read as a near B1 sound).
+            bool crossFloorNoise = IsInB2(pos) != (ghostFloor == 2);
+            if (crossFloorNoise) walls += 2;
             float muffle = Mathf.Max(WallHearFloor, Mathf.Pow(WallHearMul, walls));
             float effRadius = radius * Diff.hearMul * muffle;
             if (d > effRadius) return;
@@ -1056,9 +1184,10 @@ namespace LaowuTrial
             {
                 Vector2 off = Random.insideUnitCircle * uncertainty;
                 // v2.16 audit: B2 noise stays in B2 (no B1 node snap)
-                approx = IsInB2(pos)
-                    ? pos + new Vector3(off.x, 0f, off.y)
-                    : gNodes[NearestNode(pos + new Vector3(off.x, 0f, off.y))];
+                int approxNode = IsInB2(pos) ? -1
+                    : NearestNode(pos + new Vector3(off.x, 0f, off.y));
+                approx = approxNode >= 0 ? gNodes[approxNode] // v2.51 was gNodes[-1]
+                    : pos + new Vector3(off.x, 0f, off.y);
                 // v2.9 audit: never investigate into the spawn
                 // safe zone (she would stall at its edge).
                 if (pos.x <= 100f && InSpawnZone(approx))
@@ -1076,7 +1205,7 @@ namespace LaowuTrial
             {
                 // No wallhack tracking: only a clear close sound
                 // refreshes where she thinks you are.
-                if (certainty >= 0.45f)
+                if (certainty >= 0.45f && !crossFloorNoise) // v2.89 no cross-slab pinpoint
                 { gLastKnown = approx; gHasLastKnown = true; }
                 return;
             }
@@ -1090,7 +1219,8 @@ namespace LaowuTrial
                     gSearchExtendCount++;
                     gSearchDeadline = Mathf.Min(gSearchHardDeadline,
                         gSearchDeadline + ext);
-                    gLastKnown = approx; gHasLastKnown = true;
+                    if (!crossFloorNoise) // v2.89
+                    { gLastKnown = approx; gHasLastKnown = true; }
                     gAlert = Mathf.Max(gAlert, 0.45f + 0.3f * certainty);
                 }
                 return;
@@ -1106,10 +1236,17 @@ namespace LaowuTrial
                 if (gFaintNoiseScore < 0.45f) return;
                 gFaintNoiseScore = 0f;
             }
-            gLastKnown = approx; gHasLastKnown = true;
             gAlert = Mathf.Max(gAlert, 0.35f + 0.35f * certainty);
+            gLureChase = false; // v2.96 plain noise != trash chase speed
             gState = GhostState.Investigate;
-            SetPathTo(approx);
+            // v2.89 cross-floor: check her own stair mouth, never
+            // teleport through the slab to the exact spot (that
+            // bypassed the v2.83 follow delay / unseen switch).
+            Vector3 noiseTarget = crossFloorNoise
+                ? (ghostFloor == 2 ? stairBottomPos : stairTopPos)
+                : approx;
+            gLastKnown = noiseTarget; gHasLastKnown = true;
+            SetPathTo(noiseTarget);
         }
 
         // v1.6 effective sight range: flashlight/dark/crouch scale
@@ -1118,7 +1255,7 @@ namespace LaowuTrial
         {
             float range = Diff.sightRange;
             if (crouch) range *= CrouchSightMul;
-            range *= flash.enabled ? FlashSightMul : DarkSightMul;
+            range *= flash != null && flash.enabled ? FlashSightMul : DarkSightMul; // v2.51
             return Mathf.Min(SightHardCap, range);
         }
 
@@ -1136,13 +1273,15 @@ namespace LaowuTrial
                 / Mathf.Max(0.01f, 1f - Diff.fovCos));
             rate *= 0.20f + 0.80f * centre; // peripheral falloff
             if (crouch) rate *= 0.55f;
-            rate *= flash.enabled ? FlashSightMul : DarkSightMul;
-            if (seeDist < PointBlankRange) return 5f;
+            rate *= flash != null && flash.enabled ? FlashSightMul : DarkSightMul; // v2.51
+            if (seeDist < PointBlankRange && facing > 0f) return 5f; // v2.97 behind her is not instant-full
             return Mathf.Min(AlertRateCap, rate);
         }
 
         bool CanSeePlayer(Vector3 p, out float dist, out float facing)
         {
+            dist = 999f; facing = 0f;
+            if (ghostT == null) return false; // v2.51
             Vector3 eye = ghostT.position + Vector3.up * 1.74f;
             Vector3 chest = p + Vector3.up * (crouch ? 0.75f : 1.25f);
             Vector3 to = chest - eye; to.y = 0;
@@ -1163,9 +1302,15 @@ namespace LaowuTrial
         // step by step instead of dropped when a wall/spawn zone
         // cuts it, so she pursues as far along your heading as
         // the cellar allows.
+        Vector3 predCache; float predCacheAt = -9f;
+        int predCacheGhost; Vector3 predCacheKey; // v3.00
         Vector3 PredictedLastKnown()
         {
-            if (!gHasLastKnown) return ghostT.position;
+            if (!gHasLastKnown) return ghostT != null ? ghostT.position : gLastKnown; // v2.51
+            int gid = ghostT != null ? ghostT.GetInstanceID() : 0;
+            if (gid == predCacheGhost && predCacheKey == gLastKnown
+                && Time.time - predCacheAt < 0.1f)
+                return predCache; // v3.00 10Hz, was multi-raycast/frame
             float since = Mathf.Max(0f, Time.time - gLastSeenAt);
             float reach = 2.6f * (1f - Mathf.Exp(-since / 2.6f));
             Vector3 delta = gPlayerVel * reach; delta.y = 0f;
@@ -1178,8 +1323,12 @@ namespace LaowuTrial
                 if (InSpawnZone(pred)) continue;
                 if (WallBetween(gLastKnown + Vector3.up * 1.2f,
                         pred + Vector3.up * 1.2f)) continue;
+                predCache = pred; predCacheAt = Time.time;
+                predCacheGhost = gid; predCacheKey = gLastKnown;
                 return pred;
             }
+            predCache = gLastKnown; predCacheAt = Time.time;
+            predCacheGhost = gid; predCacheKey = gLastKnown;
             return gLastKnown;
         }
 
@@ -1187,16 +1336,19 @@ namespace LaowuTrial
         // window is still running: keep pursuing - sweep onward
         // along your last heading, fanning left/right, instead
         // of standing still or dropping into local search early.
+        static readonly float[] PursuitFan =
+            { 0f, 55f, -55f, 110f, -110f, 160f, -160f }; // v2.56
         void PursuitSweep(Vector3 pred, bool pathDone)
         {
+            if (ghostT == null) return; // v2.51
             if (Time.time < gPursuitAt && !pathDone) return;
             gPursuitAt = Time.time + 1.1f;
             Vector3 dir = gPlayerVel; dir.y = 0f;
             if (dir.magnitude < 0.5f) dir = ghostT.forward;
             dir.Normalize();
-            float[] fan = { 0f, 55f, -55f, 110f, -110f, 160f, -160f };
-            float ang = fan[gPursuitStep % fan.Length] * Mathf.Deg2Rad;
-            gPursuitStep++;
+            float[] fan = PursuitFan; // v2.56 static, no alloc per sweep
+            float ang = fan[((gPursuitStep % fan.Length) + fan.Length) % fan.Length] * Mathf.Deg2Rad; // v2.51 wrap-safe
+            gPursuitStep = (gPursuitStep + 1) % 100000;
             float ca = Mathf.Cos(ang), sa = Mathf.Sin(ang);
             Vector3 sweep = new Vector3(
                 dir.x * ca + dir.z * sa, 0f, -dir.x * sa + dir.z * ca);
@@ -1226,7 +1378,8 @@ namespace LaowuTrial
                 + Mathf.Sin(Time.time * 0.7f + gChaseVarSeed) * 0.06f;
             if (booksGot >= 8) target *= 1.03f;
             target = Mathf.Clamp(target,
-                Diff.chaseSpeed - 0.20f, Diff.chaseSpeed + 0.35f);
+                Diff.chaseSpeed - 0.20f,
+                Mathf.Min(Diff.chaseSpeed + 0.35f, 4.90f)); // v3.09 hard cap
             gChaseSpeedSmooth = gChaseSpeedSmooth <= 0f ? target
                 : Mathf.MoveTowards(gChaseSpeedSmooth, target, dt * 0.8f);
             return gChaseSpeedSmooth;
@@ -1240,7 +1393,10 @@ namespace LaowuTrial
             // is frozen - the capture routine owns her position;
             // only the living body (twitch) keeps running. Cross
             // flow untouched: she still leaves via ResetGhostToSpawn.
-            if (captureBusy)
+            // v2.85: exit演出 too - she used to chase up the
+            // stairs / through the slammed door, breathing
+            // behind it while the win settle played.
+            if (captureBusy || doorOpening)
             {
                 gSpeed = 0f;
                 UpdateGhostBody(dt);
@@ -1421,9 +1577,26 @@ namespace LaowuTrial
                     if (arrived) StartLook(booksGot >= 8 ? Random.Range(0.5f, 1.1f) : Random.Range(1.5f, 3f), GhostState.Patrol); // v2.6 roams more
                     break;
                 case GhostState.Investigate:
-                    targetSpeed = Diff.investigateSpeed * (booksGot >= 8 ? 1.08f : 1f);
-                    if (arrived && !MaybeCheckCabinet(ghostT.position, 4.5f))
-                        StartLook(2.5f, GhostState.Patrol);
+                    // v2.93 trash lure: chase speed until she
+                    // reaches the can, then look/search as usual.
+                    targetSpeed = gLureChase
+                        ? ChaseSpeedNow(distToPlayer, dt)
+                        : Diff.investigateSpeed * (booksGot >= 8 ? 1.08f : 1f);
+                    if (arrived && ghostFollowAt <= 0f)
+                    {
+                        // v3.38 path ended far from the noise
+                        // (empty/blocked path): repath to the
+                        // lure target instead of giving up into
+                        // patrol - she must actually arrive.
+                        Vector3 ld = gLureTarget - ghostT.position; ld.y = 0f;
+                        if (gHasLure && Time.time < gLureUntil
+                            && ld.magnitude > 2.5f
+                            && IsInB2(gLureTarget) == (ghostFloor == 2))
+                            SetPathTo(gLureTarget);
+                        else if (!MaybeCheckCabinet(ghostT.position, 4.5f))
+                        { gLureChase = false; gHasLure = false;
+                          StartLook(2.5f, GhostState.Patrol); }
+                    }
                     break;
                 case GhostState.Chase:
                     targetSpeed = ChaseSpeedNow(distToPlayer, dt); // v2.11
@@ -1609,7 +1782,7 @@ namespace LaowuTrial
                     break;
                 case GhostState.Look:
                     targetSpeed = 0f;
-                    gYaw = gLookBaseYaw + Mathf.Sin(Time.time * 1.6f) * 55f;
+                    gYaw = gLookBaseYaw + Mathf.Sin((Time.time - gLookStart) * 1.6f) * 55f; // v2.97 no entry snap
                     if (Time.time >= gLookUntil)
                     {
                         if (gAfterLook == GhostState.Search) gState = GhostState.Search;
@@ -1625,9 +1798,11 @@ namespace LaowuTrial
             {
                 foreach (var dn in gDoorNodes)
                 {
+                    if (doors == null || dn.idx < 0 || dn.idx >= doors.Length
+                        || doors[dn.idx].pivot == null) continue; // v2.51
                     var d = doors[dn.idx];
                     if (d.locked && !d.unlocked) continue;
-                    if (Vector3.Distance(ghostT.position, dn.pos) > 1.6f) continue;
+                    if ((ghostT.position - dn.pos).sqrMagnitude > 2.56f) continue; // v3.00
                     if (d.opened && !d.moving)
                     {
                         if (!gDoorsToClose.Contains(dn.idx))
@@ -1686,13 +1861,14 @@ namespace LaowuTrial
                 {
                     float wantYaw = Mathf.Atan2(to.x, to.z) * Mathf.Rad2Deg;
                     float turnRate = gState == GhostState.Chase ? 180f : 130f; // v1.6
-                    float before = gYaw;
                     gYaw = Mathf.MoveTowardsAngle(gYaw, wantYaw, turnRate * dt);
                     float angErr = Mathf.Abs(Mathf.DeltaAngle(gYaw, wantYaw));
                     if (angErr > 70f) targetSpeed *= 0.25f;
-                    wish = ghostT.forward;
-                    if (Mathf.Abs(Mathf.DeltaAngle(before, gYaw)) > 0.01f && targetSpeed == 0f)
-                        wish = Vector3.zero;
+                    // v2.93 walk INTO the waypoint, not along the
+                    // still-turning body facing - the old wish
+                    // ground her into walls at every corner.
+                    wish = to.normalized;
+                    if (targetSpeed == 0f) wish = Vector3.zero;
                 }
             }
             // Checking a cabinet: stand and face it while doors open.
@@ -1733,6 +1909,29 @@ namespace LaowuTrial
                         Mathf.Atan2(wish.x, wish.z) * Mathf.Rad2Deg, 200f * dt);
             }
 
+            // v2.93 wall slide: probe ahead, deflect along the
+            // wall face instead of pressing into it for seconds.
+            if (wish.sqrMagnitude > 0.01f && targetSpeed > 0f
+                && Physics.Raycast(ghostT.position + Vector3.up * 1.2f,
+                    wish, out var wallHit, 0.8f)
+                && wallHit.collider != null && !wallHit.collider.isTrigger)
+            {
+                string hn = wallHit.collider.gameObject.name;
+                if (!hn.StartsWith("Door") && hn != "Player"
+                    && !hn.StartsWith("Ghost"))
+                {
+                    Vector3 n = wallHit.normal; n.y = 0f;
+                    if (n.sqrMagnitude > 0.01f)
+                    {
+                        n.Normalize();
+                        Vector3 slide = wish - n * Vector3.Dot(wish, n);
+                        if (slide.sqrMagnitude < 0.04f)
+                            slide = Vector3.Cross(Vector3.up, n)
+                                * (Vector3.Dot(Vector3.Cross(Vector3.up, n), wish) >= 0f ? 1f : -1f);
+                        wish = slide.normalized;
+                    }
+                }
+            }
             // v2.2 hard guard: never step into the spawn zone.
             if (!InSpawnZone(ghostT.position)
                 && InSpawnZone(ghostT.position + wish * 0.9f))
@@ -1819,8 +2018,11 @@ namespace LaowuTrial
                     }
                     else if (gStuckLevel == 2)
                     {
+                        int backNode = NearestNode(ghostT.position); // v2.45
                         Vector3 back = gPrevWaypoint.sqrMagnitude > 0.01f
-                            ? gPrevWaypoint : gNodes[NearestNode(ghostT.position)];
+                            ? gPrevWaypoint
+                            : backNode >= 0 ? gNodes[backNode]
+                            : ghostT.position - ghostT.forward;
                         Vector3 toBack = back - ghostT.position; toBack.y = 0f;
                         if (toBack.magnitude < 0.4f)
                             toBack = -ghostT.forward;
@@ -1909,6 +2111,7 @@ namespace LaowuTrial
             public float gReactUntil;
             public float gLookUntil;
             public float gLookBaseYaw;
+            public float gLookStart; // v3.20
             public float gRepathAt;
             public float gNoiseAt;
             public float gBreathAt;
@@ -1953,6 +2156,7 @@ namespace LaowuTrial
             public float gBlacklistUntil;
             public float ghostFloorTimer;
             public float ghostFollowAt;
+            public int ghostFollowWaits; // v3.11
             public float gStepDist;
             public Vector3 gLastKnown;
             public Vector3 gTargetPos;
@@ -1973,6 +2177,8 @@ namespace LaowuTrial
             public bool gSeesCache;
             public bool gCheckWitnessed;
             public bool gDeathTwitch;
+            public bool gLureChase; // v2.93
+            public Vector3 gLureTarget; public float gLureUntil; public bool gHasLure; // v3.38
             public bool gPrevInit;
             public int gPathIdx;
             public int gLastPatrolQuadrant;
@@ -2011,6 +2217,7 @@ namespace LaowuTrial
             s.gReactUntil = gReactUntil;
             s.gLookUntil = gLookUntil;
             s.gLookBaseYaw = gLookBaseYaw;
+            s.gLookStart = gLookStart; // v3.20
             s.gRepathAt = gRepathAt;
             s.gNoiseAt = gNoiseAt;
             s.gBreathAt = gBreathAt;
@@ -2055,6 +2262,7 @@ namespace LaowuTrial
             s.gBlacklistUntil = gBlacklistUntil;
             s.ghostFloorTimer = ghostFloorTimer;
             s.ghostFollowAt = ghostFollowAt;
+            s.ghostFollowWaits = ghostFollowWaits; // v3.11
             s.gStepDist = gStepDist;
             s.gLastKnown = gLastKnown;
             s.gTargetPos = gTargetPos;
@@ -2075,6 +2283,8 @@ namespace LaowuTrial
             s.gSeesCache = gSeesCache;
             s.gCheckWitnessed = gCheckWitnessed;
             s.gDeathTwitch = gDeathTwitch;
+            s.gLureChase = gLureChase;
+            s.gLureTarget = gLureTarget; s.gLureUntil = gLureUntil; s.gHasLure = gHasLure;
             s.gPrevInit = gPrevInit;
             s.gPathIdx = gPathIdx;
             s.gLastPatrolQuadrant = gLastPatrolQuadrant;
@@ -2110,6 +2320,7 @@ namespace LaowuTrial
             gReactUntil = s.gReactUntil;
             gLookUntil = s.gLookUntil;
             gLookBaseYaw = s.gLookBaseYaw;
+            gLookStart = s.gLookStart; // v3.20
             gRepathAt = s.gRepathAt;
             gNoiseAt = s.gNoiseAt;
             gBreathAt = s.gBreathAt;
@@ -2154,6 +2365,7 @@ namespace LaowuTrial
             gBlacklistUntil = s.gBlacklistUntil;
             ghostFloorTimer = s.ghostFloorTimer;
             ghostFollowAt = s.ghostFollowAt;
+            ghostFollowWaits = s.ghostFollowWaits; // v3.11
             gStepDist = s.gStepDist;
             gLastKnown = s.gLastKnown;
             gTargetPos = s.gTargetPos;
@@ -2174,6 +2386,8 @@ namespace LaowuTrial
             gSeesCache = s.gSeesCache;
             gCheckWitnessed = s.gCheckWitnessed;
             gDeathTwitch = s.gDeathTwitch;
+            gLureChase = s.gLureChase;
+            gLureTarget = s.gLureTarget; gLureUntil = s.gLureUntil; gHasLure = s.gHasLure;
             gPrevInit = s.gPrevInit;
             gPathIdx = s.gPathIdx;
             gLastPatrolQuadrant = s.gLastPatrolQuadrant;
@@ -2186,12 +2400,17 @@ namespace LaowuTrial
             ghostFloor = s.ghostFloor;
             gStepIdx = s.gStepIdx;
         }
+        GhostSnap swapSnap; // v2.56 ping-pong, zero alloc per swap
         void SwapGhosts()
         {
-            var cur = new GhostSnap();
+            if (ghost2Snap == null) return;
+            if (swapSnap == null) swapSnap = new GhostSnap();
+            var cur = swapSnap;
             SaveGhostTo(cur);
-            LoadGhostFrom(ghost2Snap);
+            var old = ghost2Snap;
+            LoadGhostFrom(old);
             ghost2Snap = cur;
+            swapSnap = old;
             activeGhostIdx = 1 - activeGhostIdx;
         }
         bool AnyGhostChase() => gState == GhostState.Chase
@@ -2202,7 +2421,7 @@ namespace LaowuTrial
         {
             float d = ghostT != null
                 ? Vector3.Distance(ghostT.position, p) : 999f;
-            if (Ghost2On)
+            if (Ghost2On && ghost2Snap.ghostT != null) // v2.51
                 d = Mathf.Min(d,
                     Vector3.Distance(ghost2Snap.ghostT.position, p));
             return d;
@@ -2212,6 +2431,8 @@ namespace LaowuTrial
         // just not the same corner she is in).
         Vector3 PickB2PatrolPoint()
         {
+            if (B2PatrolPts == null || B2PatrolPts.Length == 0)
+                return ghostT != null ? ghostT.position : Vector3.zero; // v2.51
             Vector3 best = B2PatrolPts[Random.Range(0, B2PatrolPts.Length)];
             float bestScore = -1f;
             for (int i = 0; i < 10; i++)
@@ -2219,7 +2440,8 @@ namespace LaowuTrial
                 Vector3 cand = B2PatrolPts[Random.Range(0, B2PatrolPts.Length)];
                 float score = Random.Range(0f, 6f)
                     + Vector3.Distance(cand, ghostT.position) * 0.3f;
-                if (Ghost2On && ghost2Snap.ghostFloor == 2)
+                if (Ghost2On && ghost2Snap.ghostFloor == 2
+                    && ghost2Snap.ghostT != null) // v2.51
                 {
                     score += Vector3.Distance(cand,
                         ghost2Snap.ghostT.position) * 1.2f;
@@ -2235,6 +2457,12 @@ namespace LaowuTrial
         // her at a different doorway, patrol the whole map.
         void EnsureSecondGhost()
         {
+            // v2.57: a dead twin (destroyed clone) must not block
+            // rebuilding forever; only rebuild while fields hold
+            // ghost 1, never mid-capture swap.
+            if (ghost2Snap != null && ghost2Snap.ghostT == null
+                && activeGhostIdx == 0 && !captureBusy)
+                ghost2Snap = null;
             if (ghost2Snap != null || ghostT == null) return;
             var clone = Instantiate(ghostT.gameObject);
             clone.name = "Ghost2";
@@ -2299,8 +2527,13 @@ namespace LaowuTrial
             Debug.Log("[LaowuTrial] v2.18 doubleFear=" + on);
         }
         // Both ghosts, same code path, one after the other.
+        float dualRetryAt;
         void UpdateGhosts(Vector3 p, float planar, bool sprint)
         {
+            if (runDoubleFear && !Ghost2On && !captureBusy
+                && activeGhostIdx == 0 && Time.time >= dualRetryAt)
+            { dualRetryAt = Time.time + 2f; EnsureSecondGhost(); } // v2.57
+            if (lookBack) { UpdateLookBack(p); return; } // v2.95
             UpdateGhost(p, planar, sprint);
             if (!Ghost2On || captureBusy) return;
             SwapGhosts();
@@ -2308,17 +2541,17 @@ namespace LaowuTrial
             // Caught by ghost 2: stay swapped, fields = catcher,
             // death/cross routines own her; Reset restores ghost 1.
             if (!captureBusy) SwapGhosts();
-            // v2.19 facing unify: whichever twin the fields
-            // hold, BOTH models keep the 180 front correction
+            // v3.40 facing unify: whichever twin the fields
+            // hold, BOTH models keep GhostModelYaw
             // every frame (pitch/roll from the body update).
-            ForceGhostFacing(ghostModel);
-            if (Ghost2On) ForceGhostFacing(ghost2Snap.ghostModel);
+            ForceGhostFacing(ghostModel); ghostT.rotation=Quaternion.Euler(0,gYaw,0); // v2.30 root sync
+            if (Ghost2On) { ForceGhostFacing(ghost2Snap.ghostModel); ghost2Snap.ghostT.rotation=Quaternion.Euler(0,ghost2Snap.gYaw,0); }
         }
         static void ForceGhostFacing(Transform model)
         {
             if (model == null) return;
             Vector3 e = model.localRotation.eulerAngles;
-            model.localRotation = Quaternion.Euler(e.x, 180f, e.z);
+            model.localRotation = Quaternion.Euler(e.x, GhostModelYaw, e.z);
         }
     }
 }

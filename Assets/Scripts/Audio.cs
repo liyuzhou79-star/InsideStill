@@ -25,11 +25,16 @@ namespace LaowuTrial
         float duckSmooth = 1f, ambDuckSmooth = 1f;
         float duckUntil = -1f, duckAmount = 0.15f;
         float gStepDist; int gStepIdx;
+        bool audioInitDone; // v2.69
         Vector3 gPrevPos; bool gPrevInit;
 
         // Called from Awake after clips are loaded.
         void InitAudio()
         {
+            if (audioInitDone) return; // v2.69 double lowpass/ambLow stack
+            if (sfxSrc == null || breathSrc == null || bgmSrc == null
+                || ambSrc == null) return; // v2.54
+            audioInitDone = true;
             sfxSrc.volume = 1f;           // scales below are effective volumes
             sfxSrc.spatialBlend = 0f;
             breathSrc.volume = 0.75f;     // scare breathing, close to ear
@@ -46,6 +51,7 @@ namespace LaowuTrial
             // different offset, pitched down and lowpassed into a deep
             // room tone under the piano + pad. No new asset.
             ambLowSrc = MakeSource(0.022f, true);
+            if (ambLowSrc == null) return; // v2.69
             ambLowSrc.clip = ambSrc.clip;
             ambLowSrc.pitch = 0.75f;
             ambLowSrc.spatialBlend = 0f;
@@ -58,18 +64,26 @@ namespace LaowuTrial
             }
 
             chaseBreathSrc = MakeSource(0f, true);
+            if (chaseBreathSrc == null) return; // v2.69
             chaseBreathSrc.clip = breathingClip;
             chaseBreathSrc.pitch = 1.06f;
             chaseBreathSrc.spatialBlend = 0f;
             Debug.Log("[LaowuTrial] v1.1 audio init bgm=" + (bgmSrc.clip != null)
                 + " amb=" + (ambSrc.clip != null)
-                + " steps=" + (steps != null && steps[0] != null));
+                + " steps=" + (steps != null && steps.Length > 0 && steps[0] != null)); // v2.54
         }
 
         // Scare trigger fired: pull music/ambient down so the trigger
         // is never covered, then let UpdateAudio ease it back.
         void DuckFor(float seconds, float amount = 0.15f)
         {
+            if (float.IsNaN(seconds) || float.IsNaN(amount)
+                || float.IsInfinity(seconds) || float.IsInfinity(amount))
+                return; // v2.69
+            if (float.IsNaN(duckUntil)) duckUntil = -1f;
+            if (float.IsNaN(duckAmount)) duckAmount = 0.15f;
+            seconds = Mathf.Clamp(seconds, 0f, 30f);
+            amount = Mathf.Clamp01(amount);
             if (Time.time < duckUntil) duckAmount = Mathf.Min(duckAmount, amount);
             else duckAmount = amount;
             duckUntil = Mathf.Max(duckUntil, Time.time + seconds);
@@ -80,11 +94,16 @@ namespace LaowuTrial
         // multiplies the base levels; master volume is AudioListener.
         void UpdateAudio()
         {
-            if (bgmSrc == null) return;
-            float dt = Mathf.Max(Time.unscaledDeltaTime, 0.0001f);
+            if (bgmSrc == null || ambSrc == null) return; // v2.54
+            // v2.69 NaN smooth/music-vol poisoned every volume forever
+            if (float.IsNaN(duckSmooth) || float.IsInfinity(duckSmooth)) duckSmooth = 1f;
+            if (float.IsNaN(ambDuckSmooth) || float.IsInfinity(ambDuckSmooth)) ambDuckSmooth = 1f;
+            float musicVol = SafeFloat(setMusicVol, 1f, 0f, 1f);
+            float dt = Mathf.Clamp(Time.unscaledDeltaTime, 0.0001f, 0.1f);
+            if (float.IsNaN(dt)) dt = 0.016f;
             bool menuLike = state == State.Menu || state == State.Won
                 || state == State.GameOver;
-            float bgmBase = menuLike ? 0.26f : 0.18f;
+            float bgmBase = menuLike ? 0.55f : 0.38f; // v2.93 piano audible (was buried)
             float ambBase = menuLike ? 0.09f : 0.06f;
             float lowBase = menuLike ? 0.022f : 0.045f;
 
@@ -111,10 +130,14 @@ namespace LaowuTrial
             duckSmooth = Mathf.Lerp(duckSmooth, bgmDuck, kB);
             ambDuckSmooth = Mathf.Lerp(ambDuckSmooth, ambDuck, kA);
 
-            bgmSrc.volume = bgmBase * setMusicVol * duckSmooth;
-            ambSrc.volume = ambBase * setMusicVol * ambDuckSmooth;
+            bgmSrc.volume = bgmBase * musicVol * Mathf.Clamp01(duckSmooth); // v2.69
+            // v2.93 piano must actually be heard: if it ever
+            // stopped (intro pause race etc.) restart it.
+            if (bgmSrc.clip != null && !bgmSrc.isPlaying
+                && !introActive219) bgmSrc.Play();
+            ambSrc.volume = ambBase * musicVol * Mathf.Clamp01(ambDuckSmooth);
             if (ambLowSrc != null)
-                ambLowSrc.volume = lowBase * setMusicVol * ambDuckSmooth;
+                ambLowSrc.volume = lowBase * musicVol * Mathf.Clamp01(ambDuckSmooth);
             // Inside a cabinet the outside world is muffled, music too.
             float lpTarget = hidePhase == 2 ? 700f : 22000f;
             float kLp = 1f - Mathf.Exp(-dt * 5f);
@@ -128,7 +151,10 @@ namespace LaowuTrial
             if (chaseBreathSrc != null && chaseBreathSrc.clip != null)
             {
                 float target = 0f;
-                if (state == State.Playing && ghostT != null && cc != null
+                // v2.77: no chase breathing over map/capture/faint
+                if (state == State.Playing && !mapOpen
+                    && !captureBusy && !faintBusy && !doorOpening
+                    && ghostT != null && cc != null
                     && (AnyGhostChase() || booksGot >= 8))
                 {
                     float d = NearestGhostDist(cc.transform.position); // v2.18
@@ -137,6 +163,8 @@ namespace LaowuTrial
                         : d < 13f ? Mathf.Lerp(0.34f, 0.10f, d / 13f) : 0f; // v2.6
                 }
                 float k = 1f - Mathf.Exp(-dt * 3f);
+                if (float.IsNaN(chaseBreathSrc.volume)) chaseBreathSrc.volume = 0f; // v2.69
+                if (float.IsNaN(target)) target = 0f;
                 chaseBreathSrc.volume = Mathf.Lerp(chaseBreathSrc.volume, target, k);
                 if (target > 0.01f && !chaseBreathSrc.isPlaying) chaseBreathSrc.Play();
                 else if (target <= 0.01f && chaseBreathSrc.volume < 0.02f
@@ -149,9 +177,10 @@ namespace LaowuTrial
         void PlaySfx(AudioClip clip, float vol, float pitch = 1f, float pan = 0f)
         {
             if (clip == null || sfxSrc == null) return;
-            sfxSrc.pitch = pitch;
-            sfxSrc.panStereo = pan;
-            sfxSrc.PlayOneShot(clip, vol);
+            if (float.IsNaN(vol) || float.IsNaN(pitch) || float.IsNaN(pan)) return; // v2.54
+            sfxSrc.pitch = Mathf.Clamp(pitch, 0.1f, 3f);
+            sfxSrc.panStereo = Mathf.Clamp(pan, -1f, 1f);
+            sfxSrc.PlayOneShot(clip, Mathf.Clamp01(vol));
         }
 
         // Player footsteps: crouch near-silent, sprint loudest (matches
@@ -159,6 +188,7 @@ namespace LaowuTrial
         void PlayPlayerStep(bool crouching, bool sprinting)
         {
             if (steps == null || steps.Length == 0) return;
+            stepIdx = ((stepIdx % 100000) + 100000) % 100000; // v2.54 wrap
             var clip = steps[stepIdx % steps.Length];
             float pan = (stepIdx % 2 == 0) ? -0.12f : 0.12f;
             stepIdx++;
@@ -170,6 +200,9 @@ namespace LaowuTrial
         // source (the door panel itself) do not count.
         int OcclusionWalls(Vector3 pos)
         {
+            if (camT == null || rayBuf == null) return 0; // v2.69
+            if (float.IsNaN(pos.x) || float.IsNaN(pos.y) || float.IsNaN(pos.z))
+                return 0; // v2.69 NaN raycast
             Vector3 from = camT.position;
             float dist = Vector3.Distance(from, pos);
             if (dist < 0.5f) return 0;
@@ -179,10 +212,14 @@ namespace LaowuTrial
             for (int hi = 0; hi < hitCount; hi++)
             {
                 var hit = rayBuf[hi];
+                if (hit.collider == null) continue; // v2.69
                 if (hit.distance > dist - 0.35f) continue;
                 string n = hit.collider.gameObject.name;
                 if (n.StartsWith("Wall") || n.StartsWith("Door")
-                    || n.StartsWith("Lintel"))
+                    || n.StartsWith("Lintel") || n.StartsWith("B2Wall")
+                    || n.StartsWith("B2Lintel") || n.StartsWith("B2HallDoorWall")
+                    || n.StartsWith("B2Stair") || n == "Floor"
+                    || n == "B2Floor" || n == "B2Ceil") // v3.14
                 {
                     walls++;
                     if (walls >= 2) break;
@@ -199,14 +236,36 @@ namespace LaowuTrial
             bool occlude = true)
         {
             if (clip == null) return;
+            if (float.IsNaN(vol) || float.IsNaN(pitch)
+                || float.IsInfinity(vol) || float.IsInfinity(pitch)) return; // v2.69
+            if (float.IsNaN(pos.x) || float.IsNaN(pos.y) || float.IsNaN(pos.z)) return;
+            if (float.IsNaN(minDist) || float.IsInfinity(minDist)) minDist = 2f;
+            if (float.IsNaN(maxDist) || float.IsInfinity(maxDist)) maxDist = 28f;
+            vol = Mathf.Clamp01(vol); pitch = Mathf.Clamp(pitch, 0.1f, 3f);
+            minDist = Mathf.Clamp(minDist, 0.1f, 50f);
+            maxDist = Mathf.Clamp(maxDist, minDist + 0.1f, 100f);
             int walls = occlude ? OcclusionWalls(pos) : 0;
             if (occlude && hidePhase == 2) walls = Mathf.Min(walls + 1, 2);
             float volScale = walls == 0 ? 1f : walls == 1 ? 0.55f : 0.30f;
             // v2.9 pooled source + its own lowpass (one per object).
             int slot = -1;
             for (int i = 0; i < posPool.Count; i++)
-                if (Time.time >= posPool[i].freeAt && !posPool[i].src.isPlaying)
+                // v2.77: pool clock is unscaled - clips keep
+                // playing through pause/map while Time.time froze,
+                // so slots stayed locked and sounds got dropped.
+                if (posPool[i].src != null
+                    && Time.unscaledTime >= posPool[i].freeAt
+                    && !posPool[i].src.isPlaying) // v2.39
                 { slot = i; break; }
+            if (slot < 0) // v2.54 recycle a destroyed slot, else pool dies full
+                for (int i = 0; i < posPool.Count; i++)
+                    if (posPool[i].src == null)
+                    {
+                        var go2 = new GameObject("PositionalSound");
+                        var s2 = go2.AddComponent<AudioSource>();
+                        var lp2 = go2.AddComponent<AudioLowPassFilter>();
+                        posPool[i] = (s2, lp2, 0f); slot = i; break;
+                    }
             if (slot < 0 && posPool.Count < 14)
             {
                 var go = new GameObject("PositionalSound");
@@ -229,10 +288,13 @@ namespace LaowuTrial
             src.dopplerLevel = 0f; src.reverbZoneMix = 0.6f; // v2.27 echo space
             src.spread = 10f;
             src.loop = false;
-            entry.lp.cutoffFrequency = walls == 0 ? 22000f
-                : walls == 1 ? 850f : 550f;
-            posPool[slot] = (src, entry.lp,
-                Time.time + clip.length / Mathf.Max(pitch, 0.1f) + 0.3f);
+            if (entry.lp != null) entry.lp.cutoffFrequency =
+                walls == 0 ? 22000f : walls == 1 ? 850f : 550f; // v2.39
+            float clipLen = float.IsNaN(clip.length) || clip.length < 0f
+                ? 1f : Mathf.Min(clip.length, 120f); // v2.69
+            posPool[slot] = (src, entry.lp, // v2.77 unscaled
+                Time.unscaledTime
+                + clipLen / Mathf.Max(pitch, 0.1f) + 0.3f);
             src.Play();
         }
 
@@ -243,6 +305,7 @@ namespace LaowuTrial
         // choice IS the occlusion here, so no extra lowpass on top.
         void PlayGhostBreath(Vector3 pos)
         {
+            if (camT == null) return; // v2.39
             float dist = Vector3.Distance(camT.position, pos);
             bool echo = OcclusionWalls(pos) > 0 || dist > 11f;
             float vol = echo ? 1.0f : 0.9f;
@@ -258,11 +321,15 @@ namespace LaowuTrial
         void UpdateGhostAudio()
         {
             if (ghostT == null || steps == null || steps.Length == 0) return;
+            if (float.IsNaN(gStepDist) || float.IsInfinity(gStepDist)) gStepDist = 0f; // v2.69
+            if (float.IsNaN(gSpeed)) return;
             Vector3 pos = ghostT.position;
+            if (float.IsNaN(pos.x) || float.IsNaN(pos.z)) return; // v2.69
             if (!gPrevInit) { gPrevPos = pos; gPrevInit = true; return; }
             Vector3 delta = pos - gPrevPos;
             delta.y = 0f;
             gPrevPos = pos;
+            if (delta.magnitude > 2.5f) { gStepDist = 0f; return; } // v2.54 teleport/reset: no phantom step
             if (state != State.Playing || gSpeed < 0.3f) return;
             gStepDist += delta.magnitude;
             bool chase = gState == GhostState.Chase;
@@ -272,6 +339,7 @@ namespace LaowuTrial
             gStepDist = 0f;
             if (cc != null
                 && Vector3.Distance(pos, cc.transform.position) > 24f) return;
+            gStepIdx = ((gStepIdx % 100000) + 100000) % 100000; // v2.54
             var clip = steps[gStepIdx++ % steps.Length];
             float vol = chase ? 0.65f
                 : gState == GhostState.Patrol ? 0.35f : 0.45f;

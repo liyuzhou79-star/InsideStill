@@ -11,6 +11,7 @@ namespace LaowuTrial
     public partial class Game
     {
         // ---------- settings (persisted, applied live) ----------
+        static readonly string[] QualityNames = { "流畅", "均衡", "精美" }; // v2.40
         int setFpsCap = 60;
         float setSens = 1f; int setQuality = 1; // v2.26 0流畅1均衡2精美          // look sensitivity multiplier
         float setMasterVol = 1f;
@@ -20,6 +21,12 @@ namespace LaowuTrial
         float setFlashAngle = 58f;
         bool setFlashDefaultOn = true;
 
+        // v2.62: Mathf.Clamp(NaN) is NaN - corrupt prefs must
+        // be sanitized BEFORE clamping or they poison look/mix.
+        static float SafeFloat(float v, float fallback, float lo, float hi)
+            => float.IsNaN(v) || float.IsInfinity(v)
+                ? fallback : Mathf.Clamp(v, lo, hi);
+
         void LoadSettings()
         {
             setFpsCap = PlayerPrefs.GetInt("laowu_fps_cap", 60);
@@ -27,12 +34,12 @@ namespace LaowuTrial
             // corrupt value must not reach targetFrameRate.
             if (setFpsCap != 30 && setFpsCap != 60 && setFpsCap != 90 && setFpsCap != 120)
                 setFpsCap = 60;
-            setSens = Mathf.Clamp(PlayerPrefs.GetFloat("laowu_sens", 1f), 0.5f, 2f); setQuality = Mathf.Clamp(PlayerPrefs.GetInt("laowu_quality",1),0,2);
-            setMasterVol = Mathf.Clamp01(PlayerPrefs.GetFloat("laowu_vol_master", 1f));
-            setMusicVol = Mathf.Clamp01(PlayerPrefs.GetFloat("laowu_vol_music", 1f));
-            setFlashIntensity = Mathf.Clamp(PlayerPrefs.GetFloat("laowu_flash_intensity", 55f), 20f, 95f);
-            setFlashRange = Mathf.Clamp(PlayerPrefs.GetFloat("laowu_flash_range", 20f), 10f, 30f);
-            setFlashAngle = Mathf.Clamp(PlayerPrefs.GetFloat("laowu_flash_angle", 58f), 38f, 78f);
+            setSens = SafeFloat(PlayerPrefs.GetFloat("laowu_sens", 1f), 1f, 0.5f, 2f); setQuality = Mathf.Clamp(PlayerPrefs.GetInt("laowu_quality",1),0,2);
+            setMasterVol = SafeFloat(PlayerPrefs.GetFloat("laowu_vol_master", 1f), 1f, 0f, 1f); // v2.62
+            setMusicVol = SafeFloat(PlayerPrefs.GetFloat("laowu_vol_music", 1f), 1f, 0f, 1f);
+            setFlashIntensity = SafeFloat(PlayerPrefs.GetFloat("laowu_flash_intensity", 55f), 55f, 20f, 95f);
+            setFlashRange = SafeFloat(PlayerPrefs.GetFloat("laowu_flash_range", 20f), 20f, 10f, 30f);
+            setFlashAngle = SafeFloat(PlayerPrefs.GetFloat("laowu_flash_angle", 58f), 58f, 38f, 78f);
             setFlashDefaultOn = PlayerPrefs.GetInt("laowu_flash_default", 1) != 0;
             selectedDifficulty = Mathf.Clamp(
                 PlayerPrefs.GetInt("laowu_difficulty", 1), 0, DifficultyPresets.Length - 1);
@@ -41,22 +48,61 @@ namespace LaowuTrial
             RefreshSaveInfo();
         }
 
+        float settingsSaveAt = -1f; // v2.43 slider-save debounce
+        void PersistSettingsSoon()
+        { settingsSaveAt = Time.unscaledTime + 0.6f; }
+        void FlushSettingsSave()
+        {
+            if (settingsSaveAt < 0f
+                || Time.unscaledTime < settingsSaveAt) return;
+            settingsSaveAt = -1f;
+            ApplySettings(true);
+        }
         void ApplySettings(bool persist)
         {
+            // v2.62: sanitize again at apply/persist time (slider
+            // callbacks write these fields directly).
+            setSens = SafeFloat(setSens, 1f, 0.5f, 2f);
+            setMasterVol = SafeFloat(setMasterVol, 1f, 0f, 1f);
+            setMusicVol = SafeFloat(setMusicVol, 1f, 0f, 1f);
+            setFlashIntensity = SafeFloat(setFlashIntensity, 55f, 20f, 95f);
+            setFlashRange = SafeFloat(setFlashRange, 20f, 10f, 30f);
+            setFlashAngle = SafeFloat(setFlashAngle, 58f, 38f, 78f);
+            if (setFpsCap != 30 && setFpsCap != 60
+                && setFpsCap != 90 && setFpsCap != 120) setFpsCap = 60;
+            setQuality = Mathf.Clamp(setQuality, 0,
+                Mathf.Min(2, Mathf.Max(0,
+                    QualitySettings.names.Length - 1))); // v2.72 label=3 tiers
+            // v2.72: quality must apply on startup too, not only
+            // when persisting (saved tier was ignored every launch).
+            if (QualitySettings.GetQualityLevel() != setQuality)
+                QualitySettings.SetQualityLevel(setQuality, true);
+            QualitySettings.vSyncCount = 0; // v3.24 fps cap must win
             Application.targetFrameRate = setFpsCap;
             AudioListener.volume = setMasterVol;
+            if (dripSrc != null) dripSrc.volume = 0.55f * setMusicVol; // v3.30
             // v1.1 bgm/ambient levels + ducking owned by UpdateAudio
             // (Audio.cs); setMusicVol multiplies there.
             if (flash != null)
             {
-                flash.intensity = setFlashIntensity;
+                // v2.92 staged menu keeps its weak 16 face light;
+                // a settings slider must not blast it to 55.
+                flash.intensity = state == State.Menu && menuStaged && !menuTransition
+                    ? 16f : setFlashIntensity;
                 flash.range = setFlashRange;
                 flash.spotAngle = setFlashAngle;
                 flash.innerSpotAngle = setFlashAngle * 0.55f;
             }
+            if (tableFlash != null) // v2.72 table lamp follows settings
+            {
+                tableFlash.intensity = setFlashIntensity;
+                tableFlash.range = setFlashRange;
+                tableFlash.spotAngle = setFlashAngle;
+                tableFlash.innerSpotAngle = setFlashAngle * 0.55f;
+            }
             if (!persist) return;
             PlayerPrefs.SetInt("laowu_fps_cap", setFpsCap);
-            PlayerPrefs.SetFloat("laowu_sens", setSens); PlayerPrefs.SetInt("laowu_quality", setQuality); QualitySettings.SetQualityLevel(setQuality, true);
+            PlayerPrefs.SetFloat("laowu_sens", setSens); PlayerPrefs.SetInt("laowu_quality", setQuality); // v2.72 applied above
             PlayerPrefs.SetFloat("laowu_vol_master", setMasterVol);
             PlayerPrefs.SetFloat("laowu_vol_music", setMusicVol);
             PlayerPrefs.SetFloat("laowu_flash_intensity", setFlashIntensity);
@@ -96,9 +142,13 @@ namespace LaowuTrial
         {
             if (!runActive || lives <= 0) return;
             if (state == State.Won || state == State.GameOver) return;
-            int bookMask = 0, keyMask = 0;
-            for (int i = 0; i < 8; i++) if (collectedBooks[i]) bookMask |= 1 << i;
-            for (int i = 0; i < 4; i++) if (collectedKeys[i]) keyMask |= 1 << i;
+            int bookMask = 0, keyMask = 0; // v2.57 length guards
+            for (int i = 0; i < 8 && collectedBooks != null
+                && i < collectedBooks.Length; i++)
+                if (collectedBooks[i]) bookMask |= 1 << i;
+            for (int i = 0; i < 4 && collectedKeys != null
+                && i < collectedKeys.Length; i++)
+                if (collectedKeys[i]) keyMask |= 1 << i;
             int triggerMask = (screamDone ? 1 : 0) | (babyCryDone ? 2 : 0)
                 | (stingerDone ? 4 : 0) | (ghostDone ? 8 : 0) | (babyCry2Done ? 16 : 0);
             var unlocked = new System.Collections.Generic.List<string>();
@@ -108,8 +158,8 @@ namespace LaowuTrial
             PlayerPrefs.SetInt(RunKey("laowu_save_exists"), 1);
             PlayerPrefs.SetInt(RunKey("laowu_save_books"), bookMask);
             PlayerPrefs.SetInt(RunKey("laowu_save_keys"), keyMask);
-            PlayerPrefs.SetInt(RunKey("laowu_save_keys_held"), keysHeld);
-            PlayerPrefs.SetInt(RunKey("laowu_save_lives"), lives);
+            PlayerPrefs.SetInt(RunKey("laowu_save_keys_held"), Mathf.Clamp(keysHeld, 0, 4)); // v2.57
+            PlayerPrefs.SetInt(RunKey("laowu_save_lives"), Mathf.Clamp(lives, 0, 5)); // v2.57
             PlayerPrefs.SetInt(RunKey("laowu_save_difficulty"), DifficultyIndex());
             PlayerPrefs.SetInt(RunKey("laowu_save_triggers"), triggerMask);
             PlayerPrefs.SetString(RunKey("laowu_save_unlocked"), string.Join(",", unlocked));
@@ -118,10 +168,11 @@ namespace LaowuTrial
             // hall-only visited - progress continues, no softlock.
             // v1.7: run stats ride along; a v1.6 save has none and
             // continues from 0 without losing progress.
-            PlayerPrefs.SetFloat(RunKey("laowu_save_time"), runTime);
-            PlayerPrefs.SetInt(RunKey("laowu_save_caught"), runCaught);
-            PlayerPrefs.SetInt(RunKey("laowu_save_hides"), runHides);
-            PlayerPrefs.SetInt(RunKey("laowu_save_preset"), presetIndex);
+            PlayerPrefs.SetFloat(RunKey("laowu_save_time"), float.IsNaN(runTime) || float.IsInfinity(runTime) ? 0f : Mathf.Clamp(runTime, 0f, 359999f)); // v2.57
+            PlayerPrefs.SetInt(RunKey("laowu_save_caught"), Mathf.Clamp(runCaught, 0, 9999)); // v2.57
+            PlayerPrefs.SetInt(RunKey("laowu_save_hides"), Mathf.Clamp(runHides, 0, 9999)); // v2.57
+            PlayerPrefs.SetInt(RunKey("laowu_save_preset"),
+                Mathf.Clamp(presetIndex, 0, 5)); // v2.62 six presets
             PlayerPrefs.SetInt(RunKey("laowu_save_hasmap"), hasMap ? 1 : 0);
             PlayerPrefs.SetString(RunKey("laowu_save_visited"), VisitedToString());
             // v2.16 audit: 2.13-2.15 progress must survive continue
@@ -132,9 +183,11 @@ namespace LaowuTrial
             PlayerPrefs.SetInt(RunKey("laowu_save_radio"), radioDone ? 1 : 0);
             PlayerPrefs.SetInt(RunKey("laowu_save_crowbar"), hasCrowbar ? 1 : 0);
             PlayerPrefs.SetInt(RunKey("laowu_save_crowbartaken"), crowbarTaken ? 1 : 0);
-            PlayerPrefs.SetInt(RunKey("laowu_save_boards"), boardsLeft);
+            PlayerPrefs.SetInt(RunKey("laowu_save_boards"), Mathf.Clamp(boardsLeft, 0, 2)); // v2.57
             PlayerPrefs.SetInt(RunKey("laowu_save_b2paper"), b2PaperTaken ? 1 : 0);
             PlayerPrefs.SetInt(RunKey("laowu_save_double"), runDoubleFear ? 1 : 0); // v2.18
+            PlayerPrefs.SetInt(RunKey("laowu_save_nightmare"), nightmare ? 1 : 0); // v3.06
+            PlayerPrefs.SetInt(RunKey("laowu_save_lookback"), lookBack ? 1 : 0); // v3.06
             PlayerPrefs.SetInt(RunKey("laowu_save_flash"), hasFlashlight ? 1 : 0); // v2.18.1
             PlayerPrefs.SetString(RunKey("laowu_save_b2visited"),
                 b2Visited == null ? "" : string.Join("", System.Array.ConvertAll(b2Visited, b => b ? "1" : "0")));
@@ -147,6 +200,7 @@ namespace LaowuTrial
 
         int DifficultyIndex()
         {
+            if (string.IsNullOrEmpty(Diff.name)) return 1; // v2.62
             for (int i = 0; i < DifficultyPresets.Length; i++)
                 if (DifficultyPresets[i].name == Diff.name) return i;
             return 1;
@@ -163,7 +217,12 @@ namespace LaowuTrial
 
         void OnApplicationPause(bool paused)
         {
-            if (paused && runActive
+            if (!paused) return;
+            // v2.62: flush a debounced slider change before the
+            // OS can kill us inside the 0.6s window.
+            if (settingsSaveAt >= 0f)
+            { settingsSaveAt = -1f; ApplySettings(true); }
+            if (runActive
                 && (state == State.Playing || state == State.Paused))
                 SaveProgress();
         }
@@ -177,7 +236,7 @@ namespace LaowuTrial
         // ---------- menu flow ----------
         GameObject settingsPanel, aboutPanel, pausePanel;
         Button continueBtn, startBtn, flashDefaultBtn;
-        Text continueLabel, startLabel, menuNote, pauseNote, flashDefaultLabel;
+        Text continueLabel, startLabel, menuNote, pauseNote, flashDefaultLabel, qualityLabel; // v2.51 qualityLabel was never declared (2.35)
         Button[] difficultyBtns = new Button[4];
         Button[] fpsBtns = new Button[4];
         Slider sensSlider, masterSlider, musicSlider, flashIntSlider, flashRangeSlider, flashAngleSlider;
@@ -201,15 +260,20 @@ namespace LaowuTrial
             {
                 PlayerPrefs.SetInt("laowu_pending_continue", 0);
                 PlayerPrefs.Save();
-                ContinueGameReal(); // cross-map continue lands here
-                return;
+                RefreshSaveInfo();
+                // v2.44: save died between scenes (cleared / lives 0):
+                // fall through to the staged menu instead of returning
+                // into a scene with no menu and no run.
+                if (saveExists) { ContinueGameReal(); return; }
             }
             RefreshSaveInfo();
             if (!saveExists)
             {
                 int other = 1 - selectedMap;
                 if (PlayerPrefs.GetInt(MapKey("laowu_save_exists", other), 0) != 0)
-                { selectedMap = other; RefreshSaveInfo(); }
+                { selectedMap = other;
+                  PlayerPrefs.SetInt("laowu_map", selectedMap); // v3.03 persist flip
+                  PlayerPrefs.Save(); RefreshSaveInfo(); }
             }
             RefreshMenuLabels();
             StageMenu(); // v2.3 ghost in the doorway, camera push-in
@@ -225,10 +289,13 @@ namespace LaowuTrial
             if (selectedMap != currentMap)
             {
                 PlayerPrefs.SetInt("laowu_pending_newgame", selectedDifficulty);
+                PlayerPrefs.SetInt("laowu_map", selectedMap); // v3.03
                 PlayerPrefs.Save();
                 SceneManager.LoadScene(selectedMap);
                 return;
             }
+            selectedDifficulty = Mathf.Clamp(selectedDifficulty,
+                0, DifficultyPresets.Length - 1); // v2.49
             Diff = DifficultyPresets[selectedDifficulty];
             PlayerPrefs.SetInt("laowu_difficulty", selectedDifficulty);
             PlayerPrefs.Save();
@@ -264,9 +331,10 @@ namespace LaowuTrial
             AddLifetime("laowu_stat_starts_" + selectedDifficulty);
             ResetTableFlashlight218(); // v2.18.1 no handheld until pickup
             playStartTime = Time.time;
-            SetRunDoubleFear(doubleFear); // v2.18
+            SetRunDoubleFear(doubleFear);
             ResetGhostToSpawn();
             UpdateCount();
+            SpawnNightmareBlood(); ApplyNightmare(); // v2.38 all start paths
             SetState(State.Playing);
             SaveProgress(); // a fresh save exists from the first second
             Debug.Log("[LaowuTrial] v1.9 new game map=" + currentMap
@@ -280,6 +348,7 @@ namespace LaowuTrial
             if (selectedMap != currentMap)
             {
                 PlayerPrefs.SetInt("laowu_pending_continue", 1);
+                PlayerPrefs.SetInt("laowu_map", selectedMap); // v3.03
                 PlayerPrefs.Save();
                 SceneManager.LoadScene(selectedMap);
                 return;
@@ -316,10 +385,20 @@ namespace LaowuTrial
                 }
             }
             string unlocked = PlayerPrefs.GetString(SelKey("laowu_save_unlocked"), "");
-            if (unlocked.Length > 0)
-                foreach (var name in unlocked.Split(','))
+            if (unlocked.Length > 0 && doors != null) // v2.44 null/empty guard
+                foreach (var raw in unlocked.Split(','))
+                {
+                    string name = raw.Trim();
+                    if (name.Length == 0) continue;
                     for (int i = 0; i < doors.Length; i++)
-                        if (doors[i].name == name) doors[i].unlocked = true;
+                        if (doors[i].name == name) // v2.51 tuple entry
+                            doors[i].unlocked = true;
+                }
+            // v2.44: held keys can be fewer than collected (spent on
+            // locks) but never more; a corrupt/old save must not mint keys.
+            int keysCollected = 0;
+            for (int i = 0; i < 4; i++) if (collectedKeys[i]) keysCollected++;
+            keysHeld = Mathf.Clamp(keysHeld, 0, keysCollected);
             // v1.3: lay out the saved preset first, then hide what
             // was already collected (above). Old saves default to
             // preset 0 / no map / hall-only visited.
@@ -346,6 +425,10 @@ namespace LaowuTrial
             crowbarTaken = PlayerPrefs.GetInt(SelKey("laowu_save_crowbartaken"), 0) != 0;
             boardsLeft = Mathf.Clamp(PlayerPrefs.GetInt(SelKey("laowu_save_boards"), 2), 0, 2);
             b2PaperTaken = PlayerPrefs.GetInt(SelKey("laowu_save_b2paper"), 0) != 0;
+            // v2.44: holding an item implies it was taken; normalize
+            // an inconsistent save so the world copy cannot duplicate it.
+            if (hasCross) crossTaken = true;
+            if (hasCrowbar) crowbarTaken = true;
             if (crossTaken && crossGo != null) crossGo.SetActive(false);
             if (crowbarTaken && crowbarGo != null) crowbarGo.SetActive(false);
             if (b2PaperTaken && b2Paper != null) b2Paper.SetActive(false);
@@ -353,22 +436,29 @@ namespace LaowuTrial
                 for (int i = 0; i < exitBoards.Length; i++)
                     if (exitBoards[i] != null) exitBoards[i].SetActive(i < boardsLeft);
             string b2v = PlayerPrefs.GetString(SelKey("laowu_save_b2visited"), "");
-            if (b2Visited != null && b2v.Length == b2Visited.Length)
-                for (int i = 0; i < b2Visited.Length; i++) b2Visited[i] = b2v[i] == '1';
+            if (b2Visited != null) // v2.53 common prefix, not all-or-nothing
+                for (int i = 0; i < Mathf.Min(b2v.Length, b2Visited.Length); i++)
+                    b2Visited[i] = b2v[i] == '1';
             playerFloor = 1; ghostFloor = 1;
             runActive = true;
             // v1.7: run stats continue where they left off.
-            runTime = Mathf.Max(0f, PlayerPrefs.GetFloat(SelKey("laowu_save_time"), 0f));
-            runCaught = Mathf.Max(0, PlayerPrefs.GetInt(SelKey("laowu_save_caught"), 0));
-            runHides = Mathf.Max(0, PlayerPrefs.GetInt(SelKey("laowu_save_hides"), 0));
+            float savedTime = PlayerPrefs.GetFloat(SelKey("laowu_save_time"), 0f);
+            // v2.44: NaN/Inf in a damaged save poisons rating + HUD forever.
+            runTime = float.IsNaN(savedTime) || float.IsInfinity(savedTime)
+                ? 0f : Mathf.Clamp(savedTime, 0f, 359999f);
+            runCaught = Mathf.Clamp(PlayerPrefs.GetInt(SelKey("laowu_save_caught"), 0), 0, 9999);
+            runHides = Mathf.Clamp(PlayerPrefs.GetInt(SelKey("laowu_save_hides"), 0), 0, 9999);
             statsFinalized = false;
             statsAutosaveAt = Time.time + 30f;
             ApplyContinueFlashlight218(PlayerPrefs.GetInt(SelKey("laowu_save_flash"), 1) != 0); // v2.18.1
             playStartTime = Time.time;
             doubleFear = PlayerPrefs.GetInt(SelKey("laowu_save_double"), 0) != 0; // v2.18
             SetRunDoubleFear(doubleFear);
+            nightmare = PlayerPrefs.GetInt(SelKey("laowu_save_nightmare"), 0) != 0; // v3.08
+            lookBack = PlayerPrefs.GetInt(SelKey("laowu_save_lookback"), 0) != 0; // v3.08
             ResetGhostToSpawn();
             UpdateCount();
+            SpawnNightmareBlood(); ApplyNightmare(); // v2.38 all start paths
             RefreshMenuLabels();
             SetState(State.Playing);
             Debug.Log("[LaowuTrial] v1.9 continue map=" + currentMap + " preset=" + presetIndex + " hasMap=" + hasMap + " books=" + booksGot + "/8 keysHeld="
@@ -398,6 +488,11 @@ namespace LaowuTrial
         void OpenPause()
         {
             if (state != State.Playing) return;
+            // v2.76: no pausing through capture/faint/exit演出
+            // (froze the coroutine; save+menu dodged the result)
+            // or while reading the map (already frozen).
+            if (captureBusy || faintBusy || doorOpening
+                || mapOpen) return;
             if (pauseNote != null)
                 pauseNote.text = Diff.name + "难度 · 书 " + booksGot + "/8 · 钥匙 "
                     + keysHeld + " · 命 " + lives + " · 用时 " + FormatTime(runTime);
@@ -407,6 +502,7 @@ namespace LaowuTrial
 
         void OpenSettings(bool fromPause)
         {
+            if (settingsPanel == null) return; // v2.49
             settingsFromPause = fromPause;
             RefreshSettingsUI();
             settingsPanel.SetActive(true);
@@ -416,6 +512,7 @@ namespace LaowuTrial
 
         void CloseSettings()
         {
+            settingsSaveAt = 0f; FlushSettingsSave(); // v2.43
             settingsPanel.SetActive(false);
             if (settingsFromPause && state == State.Paused && pausePanel != null)
                 pausePanel.transform.SetAsLastSibling();
@@ -423,6 +520,7 @@ namespace LaowuTrial
 
         void OpenAbout()
         {
+            if (aboutPanel == null) return; // v2.49
             aboutPanel.SetActive(true);
             aboutPanel.transform.SetAsLastSibling();
             if (fpsText != null) fpsText.transform.SetAsLastSibling();
@@ -432,12 +530,16 @@ namespace LaowuTrial
         void HandleBackKey()
         {
             if (!Input.GetKeyDown(KeyCode.Escape)) return;
+            if (introActive219) { introSkip219 = true; return; } // v2.91 skip intro, don't quit
             if (flowModPanel != null && flowModPanel.activeSelf)
-            { flowModPanel.SetActive(false); flowDiffPanel.SetActive(true); flowDiffPanel.transform.SetAsLastSibling(); }
+            { flowModPanel.SetActive(false);
+              if (flowDiffPanel != null) { flowDiffPanel.SetActive(true); flowDiffPanel.transform.SetAsLastSibling(); } }
             else if (flowDiffPanel != null && flowDiffPanel.activeSelf)
-            { flowDiffPanel.SetActive(false); flowMapPanel.SetActive(true); flowMapPanel.transform.SetAsLastSibling(); }
+            { flowDiffPanel.SetActive(false);
+              if (flowMapPanel != null) { flowMapPanel.SetActive(true); flowMapPanel.transform.SetAsLastSibling(); } } // v2.49
             else if (flowMapPanel != null && flowMapPanel.activeSelf)
-                flowMapPanel.SetActive(false);
+            { flowMapPanel.SetActive(false);
+              if (menuPanel != null) menuPanel.SetActive(true); } // v2.49 back restores menu (button already did)
             else if (mapOpen) CloseMap();
             else if (settingsPanel != null && settingsPanel.activeSelf) CloseSettings();
             else if (aboutPanel != null && aboutPanel.activeSelf) aboutPanel.SetActive(false);
@@ -451,22 +553,26 @@ namespace LaowuTrial
         {
             if (continueBtn == null) return;
             continueBtn.interactable = saveExists;
-            continueBtn.GetComponent<Image>().color = saveExists
+            var contImg = continueBtn.GetComponent<Image>(); // v2.64
+            if (contImg != null) contImg.color = saveExists
                 ? new Color(0.10f, 0.10f, 0.12f, 0.78f)
                 : new Color(0f, 0f, 0f, 0.30f);
-            continueLabel.text = "继续游戏";
-            continueLabel.color = saveExists
-                ? new Color(0.92f, 0.90f, 0.85f) : new Color(0.55f, 0.53f, 0.50f);
+            if (continueLabel != null) // v2.64
+            {
+                continueLabel.text = "继续游戏";
+                continueLabel.color = saveExists
+                    ? new Color(0.92f, 0.90f, 0.85f) : new Color(0.55f, 0.53f, 0.50f);
+            }
             // v1.9: both maps start directly; save/note follow the
             // selected map (the other map's save is never touched).
-            startLabel.text = "开始新游戏";
-            for (int i = 0; i < mapBtns.Length; i++)
-                if (mapBtns[i] != null)
+            if (startLabel != null) startLabel.text = "开始新游戏"; // v2.64
+            for (int i = 0; mapBtns != null && i < mapBtns.Length; i++)
+                if (mapBtns[i] != null && mapBtns[i].GetComponent<Image>() != null)
                     mapBtns[i].GetComponent<Image>().color = i == selectedMap
                         ? new Color(0.45f, 0.10f, 0.10f, 0.85f)
                         : new Color(0f, 0f, 0f, 0.45f);
-            for (int i = 0; i < difficultyBtns.Length; i++)
-                if (difficultyBtns[i] != null)
+            for (int i = 0; difficultyBtns != null && i < difficultyBtns.Length; i++) // v2.64
+                if (difficultyBtns[i] != null && difficultyBtns[i].GetComponent<Image>() != null)
                     difficultyBtns[i].GetComponent<Image>().color = i == selectedDifficulty
                         ? new Color(0.45f, 0.10f, 0.10f, 0.85f)
                         : new Color(0f, 0f, 0f, 0.45f);
@@ -475,33 +581,33 @@ namespace LaowuTrial
         void RefreshSettingsUI()
         {
             int[] caps = { 30, 60, 90, 120 };
-            for (int i = 0; i < fpsBtns.Length; i++)
-                if (fpsBtns[i] != null)
+            for (int i = 0; fpsBtns != null && i < fpsBtns.Length
+                && i < caps.Length; i++) // v2.64
+                if (fpsBtns[i] != null && fpsBtns[i].GetComponent<Image>() != null)
                     fpsBtns[i].GetComponent<Image>().color = caps[i] == setFpsCap
                         ? new Color(0.45f, 0.10f, 0.10f, 0.85f)
                         : new Color(0f, 0f, 0f, 0.45f);
-            if (sensSlider != null)
-            {
-                sensSlider.SetValueWithoutNotify(setSens);
-                masterSlider.SetValueWithoutNotify(setMasterVol);
-                musicSlider.SetValueWithoutNotify(setMusicVol);
-                flashIntSlider.SetValueWithoutNotify(setFlashIntensity);
-                flashRangeSlider.SetValueWithoutNotify(setFlashRange);
-                flashAngleSlider.SetValueWithoutNotify(setFlashAngle);
-            }
+            // v2.64: each slider guarded on its own (was: sens
+            // present + any other missing = crash opening settings)
+            if (sensSlider != null) sensSlider.SetValueWithoutNotify(setSens);
+            if (masterSlider != null) masterSlider.SetValueWithoutNotify(setMasterVol);
+            if (musicSlider != null) musicSlider.SetValueWithoutNotify(setMusicVol);
+            if (flashIntSlider != null) flashIntSlider.SetValueWithoutNotify(setFlashIntensity);
+            if (flashRangeSlider != null) flashRangeSlider.SetValueWithoutNotify(setFlashRange);
+            if (flashAngleSlider != null) flashAngleSlider.SetValueWithoutNotify(setFlashAngle);
             UpdateSettingsLabels();
         }
 
         void UpdateSettingsLabels()
-        {
+        { if(qualityLabel!=null) qualityLabel.text=QualityNames[Mathf.Clamp(setQuality,0,2)]; // v2.40
             if (sensVal == null) return;
-            sensVal.text = setSens.ToString("0.00") + " 倍";
-            masterVal.text = Mathf.RoundToInt(setMasterVol * 100f) + "%";
-            musicVal.text = Mathf.RoundToInt(setMusicVol * 100f) + "%";
-            flashIntVal.text = Mathf.RoundToInt(setFlashIntensity).ToString();
-            flashRangeVal.text = Mathf.RoundToInt(setFlashRange) + " 米";
-            flashAngleVal.text = Mathf.RoundToInt(setFlashAngle) + "°";
-            flashDefaultLabel.text = setFlashDefaultOn ? "开" : "关";
+            sensVal.text = SafeFloat(setSens, 1f, 0.5f, 2f).ToString("0.00") + " 倍"; // v2.64
+            if (masterVal != null) masterVal.text = Mathf.RoundToInt(SafeFloat(setMasterVol,1f,0f,1f) * 100f) + "%";
+            if (musicVal != null) musicVal.text = Mathf.RoundToInt(SafeFloat(setMusicVol,1f,0f,1f) * 100f) + "%";
+            if (flashIntVal != null) flashIntVal.text = Mathf.RoundToInt(SafeFloat(setFlashIntensity,55f,20f,95f)).ToString();
+            if (flashRangeVal != null) flashRangeVal.text = Mathf.RoundToInt(SafeFloat(setFlashRange,20f,10f,30f)) + " 米";
+            if (flashAngleVal != null) flashAngleVal.text = Mathf.RoundToInt(SafeFloat(setFlashAngle,58f,38f,78f)) + "°";
+            if (flashDefaultLabel != null) flashDefaultLabel.text = setFlashDefaultOn ? "开" : "关"; // v2.51
         }
 
         // ---------- UI construction ----------
@@ -536,7 +642,8 @@ namespace LaowuTrial
                 new Vector2(560, 84), QuitGame, 42, true);
             // v2.11 clean menu: map/difficulty/Mod are picked
             // in the start flow, not piled on the main menu.
-            MakeText(m, "版本 2.29", 23, new Vector2(1f, 0f),
+            MakeText(m, "版本 " + Application.version // v2.87 was hardcoded 2.78
+                , 23, new Vector2(1f, 0f),
                 new Vector2(-430, 44), new Vector2(820, 38), TextAnchor.MiddleRight);
             RefreshMenuLabels();
         }
@@ -554,7 +661,7 @@ namespace LaowuTrial
         // at her. Restored exactly when the run starts.
         void StageMenu()
         {
-            if (ghostT == null || cc == null) return;
+            if (ghostT == null || cc == null || camT == null) return; // v2.64
             menuStaged = true;
             menuT = 0f;
             Vector3 ghostPos;
@@ -564,7 +671,7 @@ namespace LaowuTrial
                 menuCamFrom = M(21f, 57.3f); menuCamTo = M(21f, 60.1f);
                 ghostPos = M(21f, 63.35f); menuDoorPos = M(21f, 64f);
                 menuYawBase = 180f; gYaw = 0f;
-                doorPivot.transform.rotation = Quaternion.Euler(0, 105f, 0);
+                if (doorPivot != null) doorPivot.transform.rotation = Quaternion.Euler(0, 105f, 0); // v2.64
             }
             else
             {
@@ -572,9 +679,9 @@ namespace LaowuTrial
                 menuCamFrom = M(36f, 11.1f); menuCamTo = M(36f, 8.3f);
                 ghostPos = M(36f, 4.65f); menuDoorPos = M(36f, 4f);
                 menuYawBase = 0f; gYaw = 180f;
-                doorPivot.transform.rotation = Quaternion.Euler(0, -105f, 0);
+                if (doorPivot != null) doorPivot.transform.rotation = Quaternion.Euler(0, -105f, 0); // v2.64
             }
-            ghostCc.enabled = false;
+            if (ghostCc != null) ghostCc.enabled = false; // v2.64
             ghostT.position = ghostPos + Vector3.up * 0.02f;
             ghostT.rotation = Quaternion.Euler(0, gYaw, 0);
             gSpeed = 0f;
@@ -589,8 +696,7 @@ namespace LaowuTrial
             camT.localPosition = new Vector3(0f, 1.62f, 0f);
             camT.localRotation = Quaternion.Euler(pitch, 0, 0);
             // Weak flashlight on her; settings value restored on start.
-            flash.enabled = true;
-            flash.intensity = 16f;
+            if (flash != null) { flash.enabled = true; flash.intensity = 16f; } // v2.64
             // Distant dripping from beyond the doorway (CC0).
             if (dripSrc == null)
             {
@@ -602,7 +708,7 @@ namespace LaowuTrial
                     dripSrc = go.AddComponent<AudioSource>();
                     dripSrc.clip = clip;
                     dripSrc.loop = true;
-                    dripSrc.volume = 0.55f;
+                    dripSrc.volume = 0.55f * setMusicVol; // v3.30
                     dripSrc.spatialBlend = 1f;
                     dripSrc.minDistance = 2f;
                     dripSrc.maxDistance = 22f;
@@ -619,7 +725,7 @@ namespace LaowuTrial
 
         void UpdateMenuCamera()
         {
-            if (!menuStaged || menuTransition) return;
+            if (!menuStaged || menuTransition || cc == null || camT == null) return; // v2.64
             menuT += Time.unscaledDeltaTime;
             // v2.23 one-take dolly: corner -> turn -> arrive, smooth
             // translation only (no walking bob), speed slightly up.
@@ -641,37 +747,40 @@ namespace LaowuTrial
             UpdateGhostBody(Time.unscaledDeltaTime);
         }
 
-        GameObject menuGhost2; bool menuGhost2In;
-        void MenuDualGhost(bool on) // v2.25 faint second ghost walk in/out
+        Coroutine menuDualCo; // v3.15
+        void MenuDualGhost(bool on) // v2.30 real Ghost2, same AI/body
         {
-            if (!menuStaged || ghostModel == null) return;
-            if (menuGhost2 == null)
-            {
-                menuGhost2 = Instantiate(ghostModel.gameObject);
-                foreach (var c in menuGhost2.GetComponentsInChildren<Collider>(true)) Destroy(c);
-                foreach (var r in menuGhost2.GetComponentsInChildren<Renderer>(true))
-                    foreach (var m in r.materials) { m.SetFloat("_Surface",1f); m.EnableKeyword("_SURFACE_TYPE_TRANSPARENT"); if(m.HasProperty("_BaseColor")){var col=m.GetColor("_BaseColor");col.a=0.55f;m.SetColor("_BaseColor",col);} }
-            }
-            StartCoroutine(MenuDualRoutine(on));
-            // v2.25 dual fear heartbeat in menu, through entry, fade 3s in game
-            if (heartSrc != null) { if (on) { heartSrc.volume=0.55f; if(!heartSrc.isPlaying) heartSrc.Play(); } else heartSrc.Stop(); }
+            if (!menuStaged) return;
+            EnsureSecondGhost();
+            if (ghost2Snap == null || ghost2Snap.ghostT == null) return;
+            if (menuDualCo != null) StopCoroutine(menuDualCo); // v3.15
+            menuDualCo = StartCoroutine(MenuDualRoutine(on));
+            menuHeartOn = on; if (on) heartVol = Mathf.Max(heartVol, 0.55f); // v2.48 single writer
         }
         System.Collections.IEnumerator MenuDualRoutine(bool on)
         {
+            if (ghost2Snap == null || ghost2Snap.ghostT == null
+                || ghostT == null) yield break; // v2.64
+            var g2 = ghost2Snap.ghostT;
             Vector3 side = Vector3.Cross(Vector3.up,(menuDoorPos-menuCamTo).normalized);
-            Vector3 beside = ghostT.position + side*1.25f;
-            Vector3 off = beside + side*6f;
-            menuGhost2.SetActive(true);
+            Vector3 beside = ghostT.position + side*1.25f; beside.y = ghostT.position.y;
+            Vector3 off = beside + side*6f; off.y = ghostT.position.y;
+            g2.gameObject.SetActive(true);
+            if (ghost2Snap.ghostCc != null) ghost2Snap.ghostCc.enabled = false;
             Vector3 from = on ? off : beside, to = on ? beside : off;
-            menuGhost2.transform.position = from;
+            g2.position = from;
             float t=0f;
-            while(t<1f){ t+=Time.unscaledDeltaTime/2.2f; float k=Mathf.Clamp01(t);
-                menuGhost2.transform.position=Vector3.Lerp(from,to,k*k*(3f-2f*k));
-                Vector3 face=(on?beside-side*6f:off)-menuGhost2.transform.position; face.y=0f;
-                if(face.sqrMagnitude>0.01f) menuGhost2.transform.rotation=Quaternion.LookRotation(face)*Quaternion.Euler(0,180f,0);
+            while(t<1f){ if(g2==null) yield break; // v2.64
+                t+=Time.unscaledDeltaTime/2.2f; float k=Mathf.Clamp01(t);
+                g2.position=Vector3.Lerp(from,to,k*k*(3f-2f*k));
+                Vector3 face=(on?-side:side);
+                if(face.sqrMagnitude>0.001f) g2.rotation=Quaternion.LookRotation(face); // v2.64
+                ForceGhostFacing(ghost2Snap.ghostModel);
                 yield return null; }
-            if(!on) menuGhost2.SetActive(false);
-            else menuGhost2.transform.rotation=Quaternion.Euler(0,gYaw,0);
+            if(g2==null) yield break; // v2.64
+            if(!on) g2.gameObject.SetActive(false);
+            else { g2.rotation=Quaternion.Euler(0,gYaw,0); ghost2Snap.gYaw=gYaw; }
+            if (ghost2Snap.ghostCc != null) ghost2Snap.ghostCc.enabled = true;
         }
         void StartNewGame()
         {
@@ -696,8 +805,9 @@ namespace LaowuTrial
         // begins at the hall spawn with everything restored.
         System.Collections.IEnumerator MenuEnterRoutine(bool cont)
         {
+            if (menuDualCo != null) { StopCoroutine(menuDualCo); menuDualCo = null; } // v3.15
             menuTransition = true;
-            menuPanel.SetActive(false);
+            if (menuPanel != null) menuPanel.SetActive(false); // v3.15
             if (dripSrc != null) dripSrc.Stop();
             gTwitchStart = Time.time; // she reacts as you approach
             Vector3 from = cc.transform.position;
@@ -745,8 +855,9 @@ namespace LaowuTrial
             menuStaged = false; if (menuFill != null) menuFill.enabled = false; // v2.23 fill removed in game
             menuTransition = false;
             ApplySettings(false); // flashlight back to settings
-            if (cont) ContinueGameReal(); else StartNewGameReal();
-            if (doubleFear && heartSrc != null) StartCoroutine(FadeMenuHeart());
+            if (cont) ContinueGameReal(); else StartNewGameReal(); SpawnNightmareBlood(); ApplyNightmare();
+            menuHeartOn = false; // v2.48 beat fades via UpdateCrossFx envelope
+            if (doubleFear) { menuHeartUntil = Time.time + 4.5f; heartVol = Mathf.Max(heartVol, 0.55f); }
             // Fade back in on the hall.
             float ft = 0f;
             while (ft < 1f)
@@ -924,29 +1035,29 @@ namespace LaowuTrial
 
             sensVal = SettingsRow(content, "视角灵敏度", -280);
             sensSlider = MakeSlider(content, -280, 0.5f, 2f, setSens,
-                v => { setSens = v; ApplySettings(true); UpdateSettingsLabels(); });
+                v => { setSens = v; ApplySettings(false); PersistSettingsSoon(); UpdateSettingsLabels(); });
 
             masterVal = SettingsRow(content, "总音量", -420);
             masterSlider = MakeSlider(content, -420, 0f, 1f, setMasterVol,
-                v => { setMasterVol = v; ApplySettings(true); UpdateSettingsLabels(); });
+                v => { setMasterVol = v; ApplySettings(false); PersistSettingsSoon(); UpdateSettingsLabels(); });
 
             musicVal = SettingsRow(content, "音乐音量", -560);
             musicSlider = MakeSlider(content, -560, 0f, 1f, setMusicVol,
-                v => { setMusicVol = v; ApplySettings(true); UpdateSettingsLabels(); });
+                v => { setMusicVol = v; ApplySettings(false); PersistSettingsSoon(); UpdateSettingsLabels(); });
             MakeText(content, "音乐含背景钢琴与环境声；总音量管全部声音", 26,
                 new Vector2(0.5f, 1f), new Vector2(90, -638), new Vector2(900, 42));
 
             flashIntVal = SettingsRow(content, "手电亮度", -750);
             flashIntSlider = MakeSlider(content, -750, 20f, 95f, setFlashIntensity,
-                v => { setFlashIntensity = v; ApplySettings(true); UpdateSettingsLabels(); });
+                v => { setFlashIntensity = v; ApplySettings(false); PersistSettingsSoon(); UpdateSettingsLabels(); });
 
             flashRangeVal = SettingsRow(content, "手电照射距离", -890);
             flashRangeSlider = MakeSlider(content, -890, 10f, 30f, setFlashRange,
-                v => { setFlashRange = v; ApplySettings(true); UpdateSettingsLabels(); });
+                v => { setFlashRange = v; ApplySettings(false); PersistSettingsSoon(); UpdateSettingsLabels(); });
 
             flashAngleVal = SettingsRow(content, "手电光束角度", -1030);
             flashAngleSlider = MakeSlider(content, -1030, 38f, 78f, setFlashAngle,
-                v => { setFlashAngle = v; ApplySettings(true); UpdateSettingsLabels(); });
+                v => { setFlashAngle = v; ApplySettings(false); PersistSettingsSoon(); UpdateSettingsLabels(); });
             MakeText(content, "手电强弱只改画面；开着灯更容易被她发现，关灯更难", 26,
                 new Vector2(0.5f, 1f), new Vector2(90, -1108), new Vector2(980, 42));
 
@@ -957,16 +1068,38 @@ namespace LaowuTrial
                 () => { setFlashDefaultOn = !setFlashDefaultOn; ApplySettings(true); UpdateSettingsLabels(); }, 38);
             flashDefaultLabel = flashDefaultBtn.GetComponentInChildren<Text>();
 
+            MakeText(content, "画质", 36, new Vector2(0.5f, 1f), new Vector2(-470, -1310), new Vector2(380, 56), TextAnchor.MiddleLeft);
+            var qBtn = MakeButton(content, "均衡", new Vector2(0.5f, 1f), new Vector2(90, -1310), new Vector2(300, 84),
+                () => { setQuality = (setQuality + 1) % 3; ApplySettings(true); UpdateSettingsLabels(); }, 38); // v2.43 label was stale
+            qualityLabel = qBtn.GetComponentInChildren<Text>(); UpdateSettingsLabels();
             MakeButton(content, "恢复默认设置", new Vector2(0.5f, 1f),
                 new Vector2(90, -1400), new Vector2(460, 96),
                 () =>
                 {
                     setFpsCap = 60; setSens = 1f; setMasterVol = 1f; setMusicVol = 1f;
                     setFlashIntensity = 55f; setFlashRange = 20f; setFlashAngle = 58f;
-                    setFlashDefaultOn = true;
+                    setFlashDefaultOn = true; setQuality = 1; // v2.43 was missing
                     ApplySettings(true); RefreshSettingsUI();
                 }, 38);
             RefreshSettingsUI();
+        }
+
+        // v2.55: size scroll content from the text's real laid-out
+        // height so the last lines are reachable, not clipped.
+        void FitScrollContent(Transform content, Text t, float minH)
+        {
+            if (content == null || t == null) return;
+            Canvas.ForceUpdateCanvases();
+            float need = t.preferredHeight + 90f;
+            float h = Mathf.Max(minH, need);
+            var crt = content.GetComponent<RectTransform>();
+            if (crt != null) crt.sizeDelta = new Vector2(0f, h);
+            var trt = t.GetComponent<RectTransform>();
+            if (trt != null)
+            {
+                trt.sizeDelta = new Vector2(trt.sizeDelta.x, h - 60f);
+                trt.anchoredPosition = new Vector2(0f, -h * 0.5f);
+            }
         }
 
         void BuildAbout(Transform root)
@@ -978,10 +1111,11 @@ namespace LaowuTrial
             t.horizontalOverflow = HorizontalWrapMode.Wrap;
             t.verticalOverflow = VerticalWrapMode.Overflow;
             t.lineSpacing = 1.25f;
+            FitScrollContent(content, t, 3300f); // v2.55 scroll reaches last line
         }
 
-        const string AboutText =
-            "静谧之中 · 版本 2.29\n\n她在门后等你。不要出声，不要回头，\n书页翻动的声音，就是她走近的声音。\n\n" +
+        static string AboutText => // v2.87 getter: Application.version is illegal in a static initializer
+            "静谧之中 · 版本 " + Application.version + "\n\n她在门后等你。不要出声，不要回头，\n书页翻动的声音，就是她走近的声音。\n\n" +
             "你在地窖里醒来。集齐 8 本旧书，打开大厅的出口大门逃出去" +
             "（「地窖」出口在大厅北墙；「深窖」大厅在南边、" +
             "出口在南墙、出生朝北）。" +
@@ -1021,7 +1155,9 @@ namespace LaowuTrial
             "  https://mint.gg/free-3d-models/ghost-woman-in-white-dress\n" +
             "· 地图羊皮纸 large parchment texture（Luke.RUSTLTD）：CC0\n" +
             "  https://opengameart.org/node/8797\n" +
-            "· 血迹贴花（johndh）：CC-BY 3.0；血迹贴花 blood-hi（ExileGL）：CC0\n" +
+            "· 血迹贴花（johndh）：CC-BY 3.0；blood-hi（ExileGL）：CC0\n" +
+            "· 血迹 Splat Pack（Kenney）/Liquid Splatter（AlejandroHaibi）\n" +
+            "  Blood splat（TobiasM）/SplatTexture（Alexander123）：CC0\n" +
             "  https://opengameart.org/content/splatter-pack\n" +
             "  https://opengameart.org/content/blood-splatter\n" +
             "· 背景钢琴：Salamander Grand Piano 采样（Alexander Holm），CC-BY 3.0\n" +

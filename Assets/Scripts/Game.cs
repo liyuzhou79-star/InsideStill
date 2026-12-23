@@ -20,7 +20,7 @@ namespace LaowuTrial
         class CrateState { public string name; public Transform root, pivot; public Vector3 axis; public bool opened, opening; public Collider col; }
         System.Collections.Generic.List<CrateState> crates = new System.Collections.Generic.List<CrateState>();
         // v0.5 openable cabinet doors / drawers (model's own nodes)
-        class Openable { public Transform root, part; public bool isDrawer, opened, moving;
+        class Openable { public Transform root, part; public Renderer rend; public bool isDrawer, opened, moving; // v2.42 rend cached
             public Quaternion closedRot, openRot; public Vector3 closedPos, openPos; public GameObject item; }
         System.Collections.Generic.List<Openable> openables = new System.Collections.Generic.List<Openable>();
         GameObject[] books;
@@ -49,6 +49,7 @@ namespace LaowuTrial
         int fpsFrames; float fpsWindow, interactTimer;
         GameObject[] allObjects;
         readonly RaycastHit[] rayBuf = new RaycastHit[64];
+        float[] wallHitBuf; // v2.41 hearing scratch (Ghost.cs)
 
         // touch
         int moveFinger = -1, lookFinger = -1;
@@ -56,6 +57,7 @@ namespace LaowuTrial
         Vector2 mouseLast; bool mouseLook;
 
         GameObject menuPanel, winPanel, caughtPanel, hudPanel, takeBtn, joyBase, joyKnob;
+        RectTransform joyBaseRt, joyKnobRt; // v2.50 cache
         // v2.17 held crowbar + table flashlight
         GameObject dropBtn, heldCrowbar, tableFlashGo; Light tableFlash; bool hasFlashlight; Vector3 tableFlashPos; AudioClip metalClip;
         Text fpsText, hintText, countText, takeLabel;
@@ -73,10 +75,17 @@ namespace LaowuTrial
             Input.multiTouchEnabled = true;
             Screen.sleepTimeout = SleepTimeout.NeverSleep;
 
+            // v2.58: a missing scene node must never kill Awake
+            // before BuildUI (scene renders, no menu/HUD = dead).
             var player = GameObject.Find("Player");
-            cc = player.GetComponent<CharacterController>();
-            camT = Camera.main.transform;
-            flash = GameObject.Find("Flashlight").GetComponent<Light>();
+            cc = player != null
+                ? player.GetComponent<CharacterController>() : null;
+            if (cc == null) Debug.LogError("[LaowuTrial] v2.58 Player/cc missing");
+            camT = Camera.main != null ? Camera.main.transform : null;
+            if (camT == null) Debug.LogError("[LaowuTrial] v2.58 Camera.main missing");
+            var flashGo = GameObject.Find("Flashlight");
+            flash = flashGo != null ? flashGo.GetComponent<Light>() : null;
+            if (flash == null) Debug.LogError("[LaowuTrial] v2.58 Flashlight missing");
             // v0.7 complete cellar: 8 books, 4 keys, 30 room doors
             // (4 locked), discovered by name prefix from the scene.
             books = new GameObject[8];
@@ -84,10 +93,12 @@ namespace LaowuTrial
             keys = new GameObject[4];
             for (int i = 0; i < 4; i++) keys[i] = GameObject.Find("Key" + (i + 1));
             doorPivot = GameObject.Find("DoorPivot");
-            allObjects = FindObjectsByType<GameObject>(FindObjectsSortMode.None);
+            allObjects = FindObjectsByType<GameObject>(FindObjectsSortMode.None)
+                ?? System.Array.Empty<GameObject>(); // v2.58
             var doorList = new System.Collections.Generic.List<(string, Transform, bool, bool, bool, bool)>();
             foreach (var go in allObjects)
             {
+                if (go == null) continue; // v2.58
                 if (go.name.StartsWith("DoorLocked_"))
                     doorList.Add((go.name, go.transform, true, false, false, false));
                 else if (go.name.StartsWith("Door_"))
@@ -101,6 +112,7 @@ namespace LaowuTrial
             // lid top y~0.32 (raw units, crate root is uniformly scaled).
             foreach (var crateGo in allObjects) // v1.4 one scene scan, reused
             {
+                if (crateGo == null) continue; // v2.58
                 if (!crateGo.name.StartsWith("Crate_")) continue;
                 string crateName = crateGo.name;
                 Transform lid = null, latch = null;
@@ -112,6 +124,9 @@ namespace LaowuTrial
                 if (lid == null) continue;
                 var pivot = new GameObject(crateName + "LidPivot");
                 pivot.transform.position = crateGo.transform.TransformPoint(new Vector3(0, 0.32f, -0.196f));
+                // v2.99 parent to crate so grounding/B2 relocation
+                // moves lid with body (was orphaned, lid floated).
+                pivot.transform.SetParent(crateGo.transform, true);
                 lid.SetParent(pivot.transform, true);
                 if (latch != null) latch.SetParent(pivot.transform, true);
                 crates.Add(new CrateState {
@@ -125,6 +140,7 @@ namespace LaowuTrial
             // never blocks the player.
             foreach (var rootGo in allObjects)
             {
+                if (rootGo == null) continue; // v2.58
                 if (!rootGo.name.StartsWith("Drawer_")
                     && !rootGo.name.StartsWith("Painted_")) continue;
                 string rootName = rootGo.name;
@@ -132,7 +148,7 @@ namespace LaowuTrial
                 {
                     bool isDrawer = tr.name.Contains("_drawer");
                     if (!isDrawer && !tr.name.Contains("_door")) continue;
-                    var o = new Openable { root = rootGo.transform, part = tr, isDrawer = isDrawer,
+                    var o = new Openable { root = rootGo.transform, part = tr, rend = tr.GetComponent<Renderer>(), isDrawer = isDrawer,
                         closedRot = tr.localRotation, closedPos = tr.localPosition };
                     // Right-hinge doors swing +100, left-hinge -100 (outward).
                     o.openRot = o.closedRot * Quaternion.Euler(0, tr.localPosition.x > 0 ? 100f : -100f, 0);
@@ -186,6 +202,7 @@ namespace LaowuTrial
 
             LoadSettings();          // v1.0 fps/sens/volume/flashlight + save info
             ApplySettings(false);
+            InitEvents(); // v2.38 capture scene ambient before nightmare tint (BuildUI)
             BuildUI();
             InitHiding();
             UpdateCount();
@@ -195,7 +212,6 @@ namespace LaowuTrial
             InitB2(); // v2.15
             InitHeld217();
             ApplyMod(); // v2.11 outline/map reveal state
-            InitEvents();            // v1.2 phantom/random events (Events.cs)
             InitMenuFlow();          // v1.0 menu first frame (or pending replay)
         }
 
@@ -209,7 +225,10 @@ namespace LaowuTrial
             var go = new GameObject("AudioSrc");
             go.transform.SetParent(transform, false);
             var s = go.AddComponent<AudioSource>();
-            s.volume = vol; s.loop = loop; s.playOnAwake = false;
+            if (s == null) return null; // v2.71 callers already guard
+            s.volume = float.IsNaN(vol) || float.IsInfinity(vol)
+                ? 0.5f : Mathf.Clamp01(vol); // v2.58
+            s.loop = loop; s.playOnAwake = false;
             return s;
         }
 
@@ -228,12 +247,23 @@ namespace LaowuTrial
 
         Text MakeText(Transform parent, string txt, int size, Vector2 anchor, Vector2 pos, Vector2 sizeDelta, TextAnchor align = TextAnchor.MiddleCenter, bool horror = false)
         {
+            // v2.71 NaN layout values poison RectTransform (invisible
+            // text that can never come back); sanitize at the factory.
+            if (float.IsNaN(anchor.x) || float.IsNaN(anchor.y)) anchor = new Vector2(0.5f, 0.5f);
+            anchor.x = Mathf.Clamp01(anchor.x); anchor.y = Mathf.Clamp01(anchor.y);
+            if (float.IsNaN(pos.x) || float.IsNaN(pos.y)) pos = Vector2.zero;
+            if (float.IsNaN(sizeDelta.x) || float.IsNaN(sizeDelta.y)
+                || sizeDelta.x < 0f || sizeDelta.y < 0f)
+                sizeDelta = new Vector2(Mathf.Abs(sizeDelta.x), Mathf.Abs(sizeDelta.y));
+            if (float.IsNaN(sizeDelta.x)) sizeDelta.x = 200f;
+            if (float.IsNaN(sizeDelta.y)) sizeDelta.y = 60f;
+            size = Mathf.Clamp(size, 8, 200);
             var go = new GameObject("Text", typeof(RectTransform), typeof(Text));
             go.transform.SetParent(parent, false);
             var rt = go.GetComponent<RectTransform>();
             rt.anchorMin = rt.anchorMax = anchor; rt.anchoredPosition = pos; rt.sizeDelta = sizeDelta;
             var t = go.GetComponent<Text>();
-            t.font = horror ? HF() : F(); t.text = txt; t.fontSize = size; t.alignment = align;
+            t.font = horror ? HF() : F(); t.text = txt ?? ""; t.fontSize = size; t.alignment = align; // v2.71
             t.color = new Color(0.92f, 0.90f, 0.85f);
             t.raycastTarget = false;
             return t;
@@ -245,9 +275,10 @@ namespace LaowuTrial
             go.transform.SetParent(parent, false);
             var rt = go.GetComponent<RectTransform>();
             rt.anchorMin = rt.anchorMax = anchor; rt.anchoredPosition = pos; rt.sizeDelta = sizeDelta;
-            go.GetComponent<Image>().color = new Color(0f, 0f, 0f, 0.45f);
+            var btnImg = go.GetComponent<Image>(); // v2.71
+            if (btnImg != null) btnImg.color = new Color(0f, 0f, 0f, 0.45f);
             var btn = go.GetComponent<Button>();
-            btn.onClick.AddListener(onClick);
+            if (btn != null && onClick != null) btn.onClick.AddListener(onClick); // v2.71 null listener throws
             MakeText(go.transform, label, fontSize, new Vector2(0.5f, 0.5f), Vector2.zero, sizeDelta, TextAnchor.MiddleCenter, horror);
             return btn;
         }
@@ -259,7 +290,9 @@ namespace LaowuTrial
             var rt = go.GetComponent<RectTransform>();
             rt.anchorMin = Vector2.zero; rt.anchorMax = Vector2.one;
             rt.offsetMin = rt.offsetMax = Vector2.zero;
-            go.GetComponent<Image>().color = color;
+            var panelImg = go.GetComponent<Image>(); // v2.71
+            if (panelImg != null)
+                panelImg.color = float.IsNaN(color.a) ? Color.black : color;
             return go;
         }
 
@@ -277,7 +310,9 @@ namespace LaowuTrial
 
             var root = canvasGo.transform;
             fpsText = MakeText(root, "60 FPS", 26, new Vector2(0f, 1f), new Vector2(90, -34), new Vector2(170, 44), TextAnchor.MiddleLeft);
-            hintText = MakeText(root, "", 34, new Vector2(0.5f, 0.72f), Vector2.zero, new Vector2(900, 60));
+            hintText = MakeText(root, "", 34, new Vector2(0.5f, 0.72f), Vector2.zero, new Vector2(1400, 110));
+            hintText.horizontalOverflow = HorizontalWrapMode.Wrap; // v2.55 long hints wrap
+            hintText.verticalOverflow = VerticalWrapMode.Overflow;
             countText = MakeText(root, "书 0/8", 30, new Vector2(1f, 1f), new Vector2(-230, -34), new Vector2(420, 44), TextAnchor.MiddleRight);
 
             // HUD
@@ -299,9 +334,10 @@ namespace LaowuTrial
             joyKnob.GetComponent<RectTransform>().sizeDelta = new Vector2(105, 105);
             joyBase.SetActive(false); joyKnob.SetActive(false);
 
-            MakeButton(hudPanel.transform, "蹲", new Vector2(0, 0), new Vector2(120, 330), new Vector2(140, 140), () => { if (hidePhase == 0) crouch = !crouch; });
+            MakeButton(hudPanel.transform, "蹲", new Vector2(0, 0), new Vector2(120, 330), new Vector2(140, 140),
+                () => { if (hidePhase == 0 && !captureBusy && !faintBusy && !doorOpening) crouch = !crouch; }); // v2.86
             MakeButton(hudPanel.transform, "灯", new Vector2(1, 0), new Vector2(-130, 150), new Vector2(150, 150),
-                () => { if (hidePhase == 0 && hasFlashlight) flash.enabled = !flash.enabled; }); // v2.18.1: no handheld before pickup
+                () => { if (hidePhase == 0 && !captureBusy && !faintBusy && !doorOpening && hasFlashlight && flash != null) flash.enabled = !flash.enabled; }); // v2.86
             takeBtn = MakeButton(hudPanel.transform, "拿起", new Vector2(0.5f, 0), new Vector2(0, 200), new Vector2(420, 130), Interact, 42).gameObject;
             takeBtn.GetComponent<Image>().color = new Color(0f, 0f, 0f, 0.68f);
             takeLabel = takeBtn.GetComponentInChildren<Text>();
@@ -325,6 +361,8 @@ namespace LaowuTrial
             winStats = MakeText(winPanel.transform, "", 40, new Vector2(0.5f, 0.46f),
                 Vector2.zero, new Vector2(1300, 190));
             winStats.lineSpacing = 1.35f;
+            winStats.horizontalOverflow = HorizontalWrapMode.Wrap; // v2.55
+            winStats.verticalOverflow = VerticalWrapMode.Overflow;
             MakeButton(winPanel.transform, "再来一局", new Vector2(0.5f, 0.26f), new Vector2(-270, 0), new Vector2(460, 120),
                 ReplaySameDifficulty, 44);
             MakeButton(winPanel.transform, "返回主菜单", new Vector2(0.5f, 0.26f), new Vector2(270, 0), new Vector2(460, 120),
@@ -338,6 +376,8 @@ namespace LaowuTrial
             caughtStats = MakeText(caughtPanel.transform, "", 40, new Vector2(0.5f, 0.46f),
                 Vector2.zero, new Vector2(1300, 190));
             caughtStats.lineSpacing = 1.35f;
+            caughtStats.horizontalOverflow = HorizontalWrapMode.Wrap; // v2.55
+            caughtStats.verticalOverflow = VerticalWrapMode.Overflow;
             caughtBtn = MakeButton(caughtPanel.transform, "再来一局", new Vector2(0.5f, 0.26f), new Vector2(-270, 0), new Vector2(460, 120),
                 ReplaySameDifficulty, 44).gameObject;
             caughtMenuBtn = MakeButton(caughtPanel.transform, "返回主菜单", new Vector2(0.5f, 0.26f), new Vector2(270, 0), new Vector2(460, 120),
@@ -374,22 +414,36 @@ namespace LaowuTrial
             // v2.10 audit: never carry a held button across states
             // (pause while holding, lift finger, resume = stuck).
             if (s != State.Playing) { breathHeld = false; }
+            // v2.76: a finger lifted while paused/menu never gets
+            // its Ended event (HandleTouch not running) - clear
+            // touch roles or the joystick sticks on resume.
+            if (s != State.Playing)
+            {
+                moveFinger = -1; lookFinger = -1;
+                moveVec = Vector2.zero; lookSmooth = Vector2.zero;
+                if (joyBase != null) joyBase.SetActive(false);
+                if (joyKnob != null) joyKnob.SetActive(false);
+            }
             if (s != State.Playing && mapOpen)
             { mapOpen = false; if (mapPanel != null) mapPanel.SetActive(false); }
-            menuPanel.SetActive(s == State.Menu);
-            winPanel.SetActive(s == State.Won);
-            caughtPanel.SetActive(s == State.Caught || s == State.GameOver);
+            // v2.58: panels may not exist if BuildUI hiccuped;
+            // state/timeScale must still land.
+            if (menuPanel != null) menuPanel.SetActive(s == State.Menu);
+            if (winPanel != null) winPanel.SetActive(s == State.Won);
+            if (caughtPanel != null) caughtPanel.SetActive(s == State.Caught || s == State.GameOver);
             if (pausePanel != null) pausePanel.SetActive(s == State.Paused);
             Time.timeScale = s == State.Paused ? 0f : 1f;
             if (s == State.Playing && playStartTime < 0f) playStartTime = Time.time;
-            hudPanel.SetActive(s == State.Playing);
-            countText.gameObject.SetActive(s == State.Playing || s == State.Paused);
+            if (hudPanel != null) hudPanel.SetActive(s == State.Playing);
+            if (countText != null) countText.gameObject.SetActive(s == State.Playing || s == State.Paused);
         }
 
         void ShowHint(string txt, float seconds = 2.2f)
         {
-            hintText.text = txt;
-            hintUntil = Time.time + seconds;
+            if (hintText == null) return; // v2.55
+            hintText.text = txt ?? "";
+            hintUntil = Time.time + Mathf.Clamp(
+                float.IsNaN(seconds) ? 2.2f : seconds, 0.1f, 30f);
         }
 
         // Nearest interactable: book / key / door. One button, label follows.
@@ -397,6 +451,7 @@ namespace LaowuTrial
         void RefreshInteract(Vector3 p)
         {
             nearKind = null; nearIdx = -1;
+            if (takeBtn == null || takeLabel == null) return; // v2.59
             if (hidePhase == 2)
             {
                 nearKind = "exitcabinet";
@@ -414,13 +469,13 @@ namespace LaowuTrial
             // cabinet door stole the prompt from a nearer book.
             float best = 1.6f; // pickup reach; promptDist = chosen dist
             float promptDist = float.MaxValue;
-            for (int i = 0; i < books.Length; i++)
+            for (int i = 0; books != null && i < books.Length; i++) // v2.59
             {
                 if (books[i] == null || !books[i].activeSelf) continue;
                 float d = Vector3.Distance(p, books[i].transform.position);
                 if (d < best && d < promptDist && HasLineOfSight(books[i].transform.position, books[i].transform)) { promptDist = d; nearKind = "book"; nearIdx = i; }
             }
-            for (int i = 0; i < keys.Length; i++)
+            for (int i = 0; keys != null && i < keys.Length; i++) // v2.59
             {
                 if (keys[i] == null || !keys[i].activeSelf) continue;
                 float d = Vector3.Distance(p, keys[i].transform.position);
@@ -442,7 +497,11 @@ namespace LaowuTrial
             if (!hasFlashlight && tableFlashGo != null)
             {
                 float d = Vector3.Distance(p, tableFlashPos);
-                if (d < 2.0f && d < promptDist) { promptDist = d; nearKind = "flashlight"; nearIdx = 0; }
+                // v2.73: no grabbing the flashlight through a wall
+                if (d < 2.0f && d < promptDist
+                    && HasLineOfSight(tableFlashPos,
+                        tableFlashGo.transform))
+                { promptDist = d; nearKind = "flashlight"; nearIdx = 0; }
             }
             if (CrowbarAvailable() && crowbarGo != null) // v2.15
             {
@@ -451,9 +510,11 @@ namespace LaowuTrial
                     && HasLineOfSight(crowbarGo.transform.position, crowbarGo.transform))
                 { promptDist = d; nearKind = "crowbar"; nearIdx = 0; }
             }
-            foreach (var crate in crates)
+            for (int ci = 0; ci < crates.Count; ci++) // v2.42 no IndexOf
             {
-                if (crate.opened || crate.opening) continue;
+                var crate = crates[ci];
+                if (crate == null || crate.root == null
+                    || crate.opened || crate.opening) continue; // v2.59
                 Vector3 cp = crate.root.position + Vector3.up * 0.4f;
                 float d = Vector3.Distance(p, cp);
                 // v0.4.1 ROOT CAUSE of "crate cannot open": cp is INSIDE
@@ -462,7 +523,7 @@ namespace LaowuTrial
                 // opened crates were exempt). Ignore the target crate's
                 // own collider; walls/other furniture still block.
                 if (d < 2.2f && d < promptDist && HasLineOfSight(cp, crate.root))
-                { promptDist = d; nearKind = "crate"; nearIdx = crates.IndexOf(crate); }
+                { promptDist = d; nearKind = "crate"; nearIdx = ci; }
             }
             // Gothic cabinet hiding: wins over cabinet/room doors,
             // never over a book/key/crate prompt.
@@ -478,9 +539,9 @@ namespace LaowuTrial
                 for (int i = 0; i < openables.Count; i++)
                 {
                     var o = openables[i];
-                    if (o.moving) continue;
-                    var rend = o.part.GetComponent<Renderer>();
-                    Vector3 tp = rend != null ? rend.bounds.center : o.part.position;
+                    if (o == null || o.moving || o.part == null) continue; // v2.59
+                    Vector3 tp = o.rend != null ? o.rend.bounds.center
+                        : o.part.position; // v2.42 cached
                     float d = Vector3.Distance(p, tp);
                     if (d < 2.0f && d < promptDist && HasLineOfSight(tp, o.root)) { promptDist = d; nearKind = "openable"; nearIdx = i; }
                 }
@@ -488,42 +549,54 @@ namespace LaowuTrial
             // Room doors: 2.0m reach, same nearest rule (v2.0).
             if (nearKind != "crate" && nearKind != "hide")
             {
-                for (int i = 0; i < doors.Length; i++)
+                for (int i = 0; doors != null && i < doors.Length; i++) // v2.59
                 {
-                    if (doors[i].moving) continue; // v0.5 doors toggle open/close
+                    if (doors[i].moving || doors[i].pivot == null) continue; // v0.5 doors toggle open/close
                     Vector3 dp = doors[i].pivot.childCount > 0
                         ? doors[i].pivot.GetChild(0).position : doors[i].pivot.position;
                     float d = Vector3.Distance(p, dp);
-                    if (d < 2.0f && d < promptDist) { promptDist = d; nearKind = "door"; nearIdx = i; }
+                    // v2.73: no opening room doors through walls
+                    if (d < 2.0f && d < promptDist
+                        && HasLineOfSight(dp, doors[i].pivot))
+                    { promptDist = d; nearKind = "door"; nearIdx = i; }
                 }
             }
-            takeBtn.SetActive(nearKind != null);
-            if (nearKind == "hide") takeLabel.text = "躲进柜子";
-            else if (nearKind == "openable")
-                takeLabel.text = openables[nearIdx].isDrawer
+            if (takeBtn.activeSelf != (nearKind != null)) // v2.42
+                takeBtn.SetActive(nearKind != null);
+            string label = null;
+            if (nearKind == "hide") label = "躲进柜子";
+            else if (nearKind == "openable" && nearIdx >= 0
+                && nearIdx < openables.Count)
+                label = openables[nearIdx].isDrawer
                     ? (openables[nearIdx].opened ? "推回抽屉" : "拉开抽屉")
                     : (openables[nearIdx].opened ? "关上柜门" : "打开柜门");
-            else if (nearKind == "crate") takeLabel.text = "打开箱子";
-            else if (nearKind == "flashlight") takeLabel.text = "拿起手电筒";
-            else if (nearKind == "crowbar") takeLabel.text = "拿起撬杠";
-            else if (nearKind == "cross") takeLabel.text = "拿起十字架";
-            else if (nearKind == "book") takeLabel.text = "拿起旧书";
-            else if (nearKind == "key") takeLabel.text = "拿起钥匙";
-            else if (nearKind == "map") takeLabel.text = "拿起那张纸";
-            else if (nearKind == "door")
-                takeLabel.text = doors[nearIdx].locked && !doors[nearIdx].unlocked && keysHeld == 0
+            else if (nearKind == "crate") label = "打开箱子";
+            else if (nearKind == "flashlight") label = "拿起手电筒";
+            else if (nearKind == "crowbar") label = "拿起撬杠";
+            else if (nearKind == "cross") label = "拿起十字架";
+            else if (nearKind == "book") label = "拿起旧书";
+            else if (nearKind == "key") label = "拿起钥匙";
+            else if (nearKind == "map") label = "拿起那张纸";
+            else if (nearKind == "door" && nearIdx >= 0
+                && nearIdx < doors.Length)
+                label = doors[nearIdx].locked && !doors[nearIdx].unlocked && keysHeld == 0
                     ? "锁住了" : doors[nearIdx].opened ? "关门" : "开门";
+            if (label != null && takeLabel.text != label)
+                takeLabel.text = label; // v2.42 no 15Hz text reset
         }
 
         bool HasLineOfSight(Vector3 target, Transform ignoreRoot = null)
         {
+            if (camT == null) return true; // v2.59 no camera: don't block prompts
             Vector3 from = camT.position;
             Vector3 to = target + Vector3.up * 0.15f;
             // Blocked by any collider that is not the player itself and
             // not part of the target (the target point sits inside its
             // own collider, so it must never block itself).
-            int hitCount = Physics.RaycastNonAlloc(from, (to - from).normalized,
-                rayBuf, Vector3.Distance(from, to));
+            float losDist = Vector3.Distance(from, to); // v2.59
+            if (losDist < 0.001f) return true;
+            int hitCount = Physics.RaycastNonAlloc(from, (to - from) / losDist,
+                rayBuf, losDist);
             for (int hi = 0; hi < hitCount; hi++)
             {
                 var hit = rayBuf[hi];
@@ -541,14 +614,23 @@ namespace LaowuTrial
         void Interact()
         {
             interactTimer = 0f; // v1.4 prompt refreshes next frame
-            if (nearKind == "hide" && nearIdx >= 0) EnterCabinet(hideSpots[nearIdx]);
+            if (cc == null) return; // v2.59
+            // v2.80: no looting / cabinet entry mid-演出; the
+            // prompt button could still be tapped during the
+            // exit-door climb or a faint.
+            if (state != State.Playing || mapOpen || doorOpening
+                || captureBusy || faintBusy) return;
+            RefreshInteract(cc.transform.position); // v3.32 no stale target
+            if (nearKind == "hide" && nearIdx >= 0 && nearIdx < hideSpots.Count) EnterCabinet(hideSpots[nearIdx]); // v2.42
             else if (nearKind == "exitcabinet") ExitCabinet();
-            else if (nearKind == "openable" && nearIdx >= 0)
+            else if (nearKind == "openable" && nearIdx >= 0 && nearIdx < openables.Count
+                && !openables[nearIdx].moving) // v2.46
             {
                 GhostNoise(cc.transform.position, 7f); // v1.6 crate/cabinet
                 StartCoroutine(ToggleOpenable(openables[nearIdx]));
             }
-            else if (nearKind == "crate" && nearIdx >= 0)
+            else if (nearKind == "crate" && nearIdx >= 0 && nearIdx < crates.Count
+                && !crates[nearIdx].opened && !crates[nearIdx].opening) // v2.46
             {
                 GhostNoise(cc.transform.position, 7f); // v1.6 crate/cabinet
                 StartCoroutine(OpenCrate(crates[nearIdx]));
@@ -556,7 +638,9 @@ namespace LaowuTrial
             else if (nearKind == "flashlight") TakeFlashlight217();
             else if (nearKind == "crowbar") { TakeCrowbar(); ShowHeldCrowbar217(true); } // v2.15
             else if (nearKind == "cross") TakeCross(); // v2.13
-            else if (nearKind == "book" && nearIdx >= 0)
+            else if (nearKind == "book" && nearIdx >= 0 && nearIdx < books.Length
+                && books[nearIdx] != null && books[nearIdx].activeSelf
+                && !collectedBooks[nearIdx]) // v2.46 no double-count
             {
                 var b = books[nearIdx];
                 foreach (var col in b.GetComponentsInChildren<Collider>(true)) col.enabled = false;
@@ -574,13 +658,24 @@ namespace LaowuTrial
                     // v2.6 exact prompt; she only roams more and
                     // moves a touch faster, she does not get fiercer.
                     ShowHint("她貌似觉察到了什么，我要快点离开这", 4.5f);
-                    PlayGhostBreath(ghostT != null
-                        ? (Ghost2On && Vector3.Distance(ghost2Snap.ghostT.position, cc.transform.position) < Vector3.Distance(ghostT.position, cc.transform.position) ? ghost2Snap.ghostT.position : ghostT.position) + Vector3.up * 1.65f
-                        : cc.transform.position + Vector3.up * 1.6f);
+                    // v2.59: ghost2 may not be built yet; picking
+                    // the nearer twin must not crash on book 8.
+                    Transform nearGhost = ghostT;
+                    if (Ghost2On && ghost2Snap != null
+                        && ghost2Snap.ghostT != null
+                        && (nearGhost == null
+                            || Vector3.Distance(ghost2Snap.ghostT.position, cc.transform.position)
+                               < Vector3.Distance(nearGhost.position, cc.transform.position)))
+                        nearGhost = ghost2Snap.ghostT;
+                    PlayGhostBreath((nearGhost != null
+                        ? nearGhost.position : cc.transform.position)
+                        + Vector3.up * 1.65f);
                     DuckFor(4f, 0.25f);
                 }
             }
-            else if (nearKind == "key" && nearIdx >= 0)
+            else if (nearKind == "key" && nearIdx >= 0 && nearIdx < keys.Length
+                && keys[nearIdx] != null && keys[nearIdx].activeSelf
+                && !collectedKeys[nearIdx]) // v2.46 no double-count
             {
                 GhostNoise(cc.transform.position, 6f); // v1.6 pickup
                 collectedKeys[nearIdx] = true;
@@ -603,7 +698,8 @@ namespace LaowuTrial
                     0.35f, 1f, 8f, 0.9f, false);
                 SaveProgress();
             }
-            else if (nearKind == "door" && nearIdx >= 0)
+            else if (nearKind == "door" && doors != null && nearIdx >= 0 && nearIdx < doors.Length
+                && doors[nearIdx].pivot != null && !doors[nearIdx].moving) // v2.51 tuple: pivot is the null check
             {
                 var d = doors[nearIdx];
                 if (d.locked && !d.unlocked)
@@ -616,26 +712,34 @@ namespace LaowuTrial
                 }
                 bool opening = !d.opened;
                 GhostNoise(d.pivot.position, 8f); // v1.6 room door
-                if (opening) OnPlayerOpenedDoor(d.pivot.position); // v2.14 radio
+                if (opening) OnPlayerOpenedDoor(d.pivot.position, d.name); // v2.84
                 doors[nearIdx].opened = opening;
                 doors[nearIdx].moving = true;
                 StartCoroutine(SwingDoor(nearIdx, opening));
             }
-            takeBtn.SetActive(false);
+            if (takeBtn != null) takeBtn.SetActive(false); // v2.59
         }
 
         IEnumerator OpenCrate(CrateState crate)
         {
+            if (crate == null || crate.opened || crate.opening) yield break; // v2.46
             crate.opening = true;
             PlayPositional(creakClip, crate.root.position + Vector3.up * 0.4f,
                 0.50f, 1.5f, 18f, 0.8f);
             // Reveal the preset item (book or key) as the lid lifts.
             if (crateItems.TryGetValue(crate.name, out var crateItem))
             {
-                var go = crateItem.kind == "book" ? books[crateItem.idx] : keys[crateItem.idx];
-                bool got = crateItem.kind == "book"
-                    ? collectedBooks[crateItem.idx] : collectedKeys[crateItem.idx];
-                if (go != null && !got) go.SetActive(true);
+                // v2.59: preset index bounds before any array hit
+                bool isBook = crateItem.kind == "book";
+                var arr = isBook ? books : keys;
+                var gotArr = isBook ? collectedBooks : collectedKeys;
+                if (arr != null && gotArr != null && crateItem.idx >= 0
+                    && crateItem.idx < arr.Length
+                    && crateItem.idx < gotArr.Length)
+                {
+                    var go = arr[crateItem.idx];
+                    if (go != null && !gotArr[crateItem.idx]) go.SetActive(true);
+                }
             }
             float t = 0;
             // v0.5 105deg: lid leans back past vertical so the mouth is
@@ -644,6 +748,8 @@ namespace LaowuTrial
             // lid back-lean is sin(15deg)*0.70m=0.18m, never hits wall.
             while (t < 1f)
             {
+                if (crate.pivot == null) // v2.59 destroyed mid-open
+                { crate.opening = false; yield break; }
                 t += Time.deltaTime / 0.9f;
                 float ang = -105f * Mathf.SmoothStep(0, 1, Mathf.Clamp01(t));
                 crate.pivot.rotation = Quaternion.AngleAxis(ang, crate.axis);
@@ -665,9 +771,10 @@ namespace LaowuTrial
 
         IEnumerator ToggleOpenable(Openable o)
         {
+            if (o == null || o.moving || o.part == null) yield break; // v2.46
             o.moving = true;
             bool opening = !o.opened;
-            var partRend = o.part.GetComponent<Renderer>();
+            var partRend = o.rend; // v2.46 cached at build (v2.42)
             Vector3 partPos = partRend != null ? partRend.bounds.center : o.part.position;
             PlayPositional(creakClip, partPos, o.isDrawer ? 0.30f : 0.45f,
                 1.5f, 18f, o.isDrawer ? 1.15f : (opening ? 0.95f : 1.05f));
@@ -677,6 +784,7 @@ namespace LaowuTrial
             Vector3 fromP = o.part.localPosition;
             while (t < 1f)
             {
+                if (o.part == null) { o.moving = false; yield break; } // v2.59
                 t += Time.deltaTime / 0.7f;
                 float k = Mathf.SmoothStep(0, 1, Mathf.Clamp01(t));
                 if (o.isDrawer) o.part.localPosition = Vector3.Lerp(fromP, opening ? o.openPos : o.closedPos, k);
@@ -690,6 +798,8 @@ namespace LaowuTrial
         // open is -100deg yaw. Animate to the absolute target each time.
         IEnumerator SwingDoor(int idx, bool opening)
         {
+            if (doors == null || idx < 0 || idx >= doors.Length
+                || doors[idx].pivot == null) yield break; // v2.51
             var pivot = doors[idx].pivot;
             Vector3 doorPos = pivot.childCount > 0
                 ? pivot.GetChild(0).position : pivot.position;
@@ -700,11 +810,13 @@ namespace LaowuTrial
             Quaternion to = opening ? Quaternion.Euler(0, -100f, 0) : Quaternion.identity;
             while (t < 1f)
             {
+                if (pivot == null) // v2.59 destroyed mid-swing
+                { doors[idx].moving = false; yield break; }
                 t += Time.deltaTime / 1.1f;
                 pivot.rotation = Quaternion.Slerp(from, to, Mathf.SmoothStep(0, 1, Mathf.Clamp01(t)));
                 yield return null;
             }
-            pivot.rotation = to;
+            if (pivot != null) pivot.rotation = to; // v2.59
             doors[idx].moving = false;
             Vector3 latchPos = pivot.childCount > 0
                 ? pivot.GetChild(0).position : pivot.position;
@@ -716,7 +828,7 @@ namespace LaowuTrial
         // to the ear, fearful but not rapid (clip slowed to ~8s).
         void PlayBreathing()
         {
-            if (breathingClip == null) return;
+            if (breathingClip == null || breathSrc == null) return; // v2.59
             breathSrc.Stop();
             breathSrc.clip = breathingClip;
             breathSrc.Play();
@@ -745,21 +857,28 @@ namespace LaowuTrial
         void Update()
         {
             // FPS: frames / unscaled window time (menu/pause/map too).
+            // v2.96: a resume/hitch frame (>0.25s) restarts the
+            // window instead of tanking the readout to single
+            // digits while play is actually smooth.
+            if (Time.unscaledDeltaTime > 0.25f)
+            { fpsFrames = 0; fpsWindow = 0f; }
             fpsFrames++; fpsWindow += Time.unscaledDeltaTime;
             if (fpsWindow >= 0.5f)
             {
-                fpsText.text = Mathf.RoundToInt(fpsFrames / fpsWindow) + " FPS";
+                if (fpsText != null) // v2.58
+                    fpsText.text = Mathf.RoundToInt(fpsFrames / fpsWindow) + " FPS";
                 fpsFrames = 0; fpsWindow = 0f;
             }
-            if (hintText.text.Length > 0 && Time.time > hintUntil) hintText.text = "";
+            if (hintText != null && hintText.text.Length > 0 && Time.time > hintUntil) hintText.text = "";
             // v1.7 run clock: only real play counts - not menu /
             // pause / map / capture or exit-door演出.
-            if (state == State.Playing && !mapOpen && !captureBusy && !doorOpening)
+            if (state == State.Playing && !mapOpen && !captureBusy && !doorOpening && !faintBusy) // v3.33
             {
                 runTime += Time.deltaTime;
                 if (runActive && Time.time >= statsAutosaveAt)
                 { statsAutosaveAt = Time.time + 30f; SaveProgress(); }
             }
+            FlushSettingsSave(); // v2.43 debounced slider save
             UpdateAudio(); // v1.1 ducking/levels, also in menu/pause
             UpdateEvents(); // v1.2 phantom/random events + light restore
             if (state == State.Menu) UpdateMenuCamera(); // v2.3 3D menu
@@ -795,7 +914,9 @@ namespace LaowuTrial
                 hlp.y = camBaseH; hlp.x = 0f;
                 camT.localPosition = hlp;
                 interactTimer -= Time.deltaTime;
-                if (interactTimer <= 0f)
+                if (captureBusy || faintBusy) // v2.80
+                { nearKind = null; if (takeBtn != null) takeBtn.SetActive(false); }
+                else if (interactTimer <= 0f)
                 { RefreshInteract(cc.transform.position); interactTimer = 1f / 15f; }
                 UpdateBreathHold(); // v2.7
                 UpdateGhosts(cc.transform.position, 0f, false); // v2.18
@@ -808,24 +929,42 @@ namespace LaowuTrial
 
             // move (v2.0: frozen during the exit-door演出 so the
             // win settle is the only ending; look still works)
-            Vector2 input = (doorOpening || faintBusy || captureBusy) ? Vector2.zero : moveVec; // v2.16 audit
-            if (!faintBusy && !captureBusy && Input.GetKey(KeyCode.W)) input.y += 1;
-            if (!faintBusy && !captureBusy && Input.GetKey(KeyCode.S)) input.y -= 1;
-            if (!faintBusy && !captureBusy && Input.GetKey(KeyCode.A)) input.x -= 1;
-            if (!faintBusy && !captureBusy && Input.GetKey(KeyCode.D)) input.x += 1;
+            // v2.74: keyboard frozen exactly like the joystick
+            // during exit演出 / faint / capture (WASD used to walk
+            // straight through the doorOpening freeze).
+            bool moveFrozen = doorOpening || faintBusy || captureBusy;
+            Vector2 input = moveFrozen ? Vector2.zero : moveVec;
+            if (!moveFrozen && Input.GetKey(KeyCode.W)) input.y += 1;
+            if (!moveFrozen && Input.GetKey(KeyCode.S)) input.y -= 1;
+            if (!moveFrozen && Input.GetKey(KeyCode.A)) input.x -= 1;
+            if (!moveFrozen && Input.GetKey(KeyCode.D)) input.x += 1;
             input = Vector2.ClampMagnitude(input, 1f);
-            // v2.11 joystick pushed fully forward = sprint, no button/prompt
-            bool sprint = (input.y >= 0.92f || Input.GetKey(KeyCode.LeftShift)) && !crouch;
+            // v2.11 joystick pushed fully forward = sprint.
+            // v2.74: sprint is forward-only - Shift alone used to
+            // sprint backwards/strafe at 4.7 with sprint noise.
+            bool sprint = !crouch && !moveFrozen
+                && (input.y >= 0.92f
+                    || (Input.GetKey(KeyCode.LeftShift)
+                        && input.y > 0.5f));
             float speed = crouch ? 1.3f : sprint ? 4.7f : 2.7f;
             Vector3 wish = (cc.transform.right * input.x + cc.transform.forward * input.y) * speed;
-            vy = cc.isGrounded ? -1f : vy - 18f * Time.deltaTime;
+            vy = cc.isGrounded ? -1f
+                : Mathf.Max(-14f, vy - 18f * Time.deltaTime); // v2.60 fall clamp
             wish.y = vy;
+            Vector3 preMove = cc.transform.position; // v2.79
             cc.Move(wish * Time.deltaTime);
+            Vector3 moved = cc.transform.position - preMove; // v2.79
+            moved.y = 0f;
             // v2.17 void safety: never fall forever (B2 return bug)
             if (cc.transform.position.y < -6f)
             { cc.enabled = false; cc.transform.position = HallSpawn; cc.enabled = true; vy = 0f; }
 
-            float planar = new Vector2(wish.x, wish.z).magnitude;
+            // v2.79: planar is the ACTUAL horizontal speed, not
+            // the wish - pressing into a wall used to play sprint
+            // footsteps and head-bob while standing still.
+            float planar = Time.deltaTime > 0.0001f
+                ? Mathf.Min(new Vector2(wish.x, wish.z).magnitude,
+                    moved.magnitude / Time.deltaTime) : 0f;
 
             // Natural subtle head bob: gentle up-down + left-right sway as
             // feet alternate. Small amplitude, eases in/out with speed,
@@ -853,7 +992,7 @@ namespace LaowuTrial
 
             Vector3 p = cc.transform.position;
             interactTimer -= Time.deltaTime; // v1.4 15Hz prompt scan
-            if (faintBusy || captureBusy) { nearKind = null; takeBtn.SetActive(false); }
+            if (faintBusy || captureBusy || doorOpening) { nearKind = null; if (takeBtn != null) takeBtn.SetActive(false); } // v2.80
             else if (interactTimer <= 0f) { RefreshInteract(p); interactTimer = 1f / 15f; }
             UpdateVisited(p); // v1.3 plane map lights where you have been
             // Scare triggers, once per run each, player breathing,
@@ -864,6 +1003,8 @@ namespace LaowuTrial
             // sit further along the corridor or inside a room.
             // (flag, trigger map pt, source map pt, kind)
             var trigTable = currentMap == 1 ? TrigTable2 : TrigTable1;
+            if (captureBusy || faintBusy || doorOpening) // v2.80
+                trigTable = System.Array.Empty<(int,float,float,float,float,string)>();
             if (playerFloor == 2) trigTable = System.Array.Empty<(int,float,float,float,float,string)>();
             foreach (var tg in trigTable)
             {
@@ -905,8 +1046,10 @@ namespace LaowuTrial
                 Debug.Log("[LaowuTrial] v1.9 trigger map=" + currentMap
                     + " kind=" + tg.kind + " at " + tp);
             }
-            float doorDist = Vector3.Distance(p, doorPivot.transform.position + new Vector3(0.6f, 0, 0));
-            if (doorDist < 2.5f && !doorOpening)
+            float doorDist = doorPivot != null // v2.60
+                ? Vector3.Distance(p, doorPivot.transform.position + new Vector3(0.6f, 0, 0))
+                : float.MaxValue;
+            if (doorDist < 2.5f && !doorOpening && !captureBusy && !faintBusy) // v2.80
             {
                 if (boardsLeft > 0) TryPryBoard(); // v2.15 nailed boards
                 else if (booksGot >= 8) StartCoroutine(OpenDoor());
@@ -925,6 +1068,8 @@ namespace LaowuTrial
         // bright opening at the top is a plain unlit plane.
         IEnumerator OpenDoor()
         {
+            if (doorPivot == null || cc == null || camT == null)
+                yield break; // v2.60 never wedge doorOpening
             doorOpening = true;
             Vector3 doorBase = doorPivot.transform.position + new Vector3(0.6f, 0f, 0f);
             Vector3 exitPos = doorBase + Vector3.up * 1.2f;
@@ -939,6 +1084,7 @@ namespace LaowuTrial
                 currentMap == 1 ? 105f : -105f, 0);
             while (t < 1f)
             {
+                if (doorPivot == null) { doorOpening = false; yield break; } // v2.60
                 t += Time.deltaTime / 1.4f;
                 doorPivot.transform.rotation = Quaternion.Slerp(from, to, Mathf.SmoothStep(0, 1, t));
                 yield return null;
@@ -1000,17 +1146,19 @@ namespace LaowuTrial
 
         IEnumerator SlamExitDoor(Quaternion closedRot, Vector3 exitPos)
         {
+            if (doorPivot == null) yield break; // v2.60
             Quaternion openRot = doorPivot.transform.rotation;
             float t = 0f;
             while (t < 1f)
             {
+                if (doorPivot == null) yield break; // v2.60
                 t += Time.deltaTime / 0.45f;
                 float k = Mathf.Clamp01(t);
                 doorPivot.transform.rotation = Quaternion.Slerp(openRot,
                     closedRot, k * k);
                 yield return null;
             }
-            doorPivot.transform.rotation = closedRot;
+            if (doorPivot != null) doorPivot.transform.rotation = closedRot; // v2.60
             PlayPositional(doorClip, exitPos, 0.85f, 1.5f, 20f, 0.62f);
             if (steps != null && steps.Length > 0)
                 PlayPositional(steps[0], exitPos - Vector3.up, 0.5f, 1.5f, 18f, 0.5f);
@@ -1072,20 +1220,25 @@ namespace LaowuTrial
                 Mathf.Abs(side.z) > 0.5f ? 1.9f : 0.1f);
             var gcol = glow.GetComponent<Collider>();
             if (gcol != null) Destroy(gcol);
-            var gmat = new Material(Shader.Find("Universal Render Pipeline/Unlit"));
-            gmat.SetColor("_BaseColor", new Color(1.0f, 0.93f, 0.80f));
-            glow.GetComponent<Renderer>().sharedMaterial = gmat;
+            var glowShader = Shader.Find("Universal Render Pipeline/Unlit"); // v2.60
+            if (glowShader != null)
+            {
+                var gmat = new Material(glowShader);
+                gmat.SetColor("_BaseColor", new Color(1.0f, 0.93f, 0.80f));
+                glow.GetComponent<Renderer>().sharedMaterial = gmat;
+            }
         }
 
         void HandleKeyboardMouse()
         {
-            if (Input.GetKeyDown(KeyCode.C) && hidePhase == 0) crouch = !crouch;
-            if (Input.GetKeyDown(KeyCode.F) && hidePhase == 0 && hasFlashlight) flash.enabled = !flash.enabled;
-            if (Input.GetKeyDown(KeyCode.E) && takeBtn.activeSelf) Interact();
+            if (Input.GetKeyDown(KeyCode.C) && hidePhase == 0 && !captureBusy && !faintBusy && !doorOpening) crouch = !crouch; // v2.86
+            if (Input.GetKeyDown(KeyCode.F) && hidePhase == 0 && !captureBusy && !faintBusy && !doorOpening && hasFlashlight && flash != null) flash.enabled = !flash.enabled; // v2.86
+            if (Input.GetKeyDown(KeyCode.E) && takeBtn != null && takeBtn.activeSelf) Interact(); // v2.60
             // Mouse look is desktop-only: never while any finger is down.
             if (Input.touchCount > 0) { mouseLook = false; return; }
             if (Input.GetMouseButtonDown(0) && Input.mousePosition.x > Screen.width * 0.4f
-                && !EventSystem.current.IsPointerOverGameObject())
+                && (EventSystem.current == null
+                    || !EventSystem.current.IsPointerOverGameObject())) // v2.60
             { mouseLook = true; mouseLast = Input.mousePosition; }
             if (Input.GetMouseButtonUp(0)) mouseLook = false;
             if (mouseLook && Input.GetMouseButton(0))
@@ -1098,8 +1251,9 @@ namespace LaowuTrial
 
         void HandleTouch()
         {
-            foreach (var touch in Input.touches)
+            for (int ti = 0; ti < Input.touchCount; ti++) // v3.25 no alloc
             {
+                var touch = Input.GetTouch(ti);
                 bool overUI = EventSystem.current != null
                     && EventSystem.current.IsPointerOverGameObject(touch.fingerId);
                 switch (touch.phase)
@@ -1127,7 +1281,7 @@ namespace LaowuTrial
                         if (touch.fingerId == moveFinger)
                         {
                             Vector2 d = touch.position - moveOrigin;
-                            float radius = Screen.height * 0.14f;
+                            float radius = Mathf.Max(1f, Screen.height * 0.14f); // v2.60
                             Vector2 v = Vector2.ClampMagnitude(d / radius, 1f);
                             if (v.magnitude < 0.12f) v = Vector2.zero; // dead zone
                             moveVec = v;
@@ -1145,7 +1299,8 @@ namespace LaowuTrial
                         if (touch.fingerId == moveFinger)
                         {
                             moveFinger = -1; moveVec = Vector2.zero;
-                            joyBase.SetActive(false); joyKnob.SetActive(false);
+                            if (joyBase != null) joyBase.SetActive(false); // v2.60
+                            if (joyKnob != null) joyKnob.SetActive(false);
                         }
                         if (touch.fingerId == lookFinger) { lookFinger = -1; lookSmooth = Vector2.zero; }
                         break;
@@ -1158,23 +1313,40 @@ namespace LaowuTrial
         // lightly smoothed. Roll is never touched: strafe cannot tilt view.
         void ApplyLookDelta(Vector2 d, float sens)
         {
+            // v2.60: one NaN delta/sens must not poison yaw/pitch
+            // for the rest of the run.
+            if (float.IsNaN(d.x) || float.IsNaN(d.y)
+                || float.IsInfinity(d.x) || float.IsInfinity(d.y)) return;
+            float safeSens = float.IsNaN(setSens) || float.IsInfinity(setSens)
+                ? 1f : Mathf.Clamp(setSens, 0.5f, 2f);
             d = Vector2.ClampMagnitude(d, 70f);
             lookSmooth = Vector2.Lerp(lookSmooth, d, 0.55f);
-            float eff = sens * setSens; // v1.0 settings sensitivity
-            yaw += lookSmooth.x * eff;
+            float eff = sens * safeSens; // v1.0 settings sensitivity
+            yaw = Mathf.Repeat(yaw + lookSmooth.x * eff + 180f, 360f) - 180f;
             pitch = Mathf.Clamp(pitch - lookSmooth.y * eff, -75f, 75f);
+            // v3.40 look-back: measure swipe speed (deg/s) so a
+            // gentle swipe loses to her pull, a fast one escapes.
+            if (lbActive)
+                lbSwipe = Mathf.Max(lbSwipe, lookSmooth.magnitude
+                    * eff / Mathf.Max(Time.deltaTime, 0.001f));
         }
 
         void ShowJoy(Vector2 basePos, Vector2 knobPos)
         {
+            if (joyBase == null || joyKnob == null
+                || Screen.width <= 0 || Screen.height <= 0) return; // v2.60
             // screen px -> canvas reference coords (1920x1080, match 0.5)
             float scale = Mathf.Min(Screen.width / 1920f, Screen.height / 1080f);
             // CanvasScaler matchWidthOrHeight=0.5 uses geometric-ish blend; approximate with height scale
             scale = Mathf.Pow(Screen.width / 1920f, 0.5f) * Mathf.Pow(Screen.height / 1080f, 0.5f);
             Vector2 center = new Vector2(Screen.width, Screen.height) * 0.5f;
             joyBase.SetActive(true); joyKnob.SetActive(true);
-            joyBase.GetComponent<RectTransform>().anchoredPosition = (basePos - center) / scale;
-            joyKnob.GetComponent<RectTransform>().anchoredPosition = (knobPos - center) / scale;
+            if (joyBaseRt == null && joyBase != null)
+                joyBaseRt = joyBase.GetComponent<RectTransform>();
+            if (joyKnobRt == null && joyKnob != null)
+                joyKnobRt = joyKnob.GetComponent<RectTransform>();
+            if (joyBaseRt != null) joyBaseRt.anchoredPosition = (basePos - center) / scale; // v2.50
+            if (joyKnobRt != null) joyKnobRt.anchoredPosition = (knobPos - center) / scale;
         }
         // ---- v2.17 held crowbar / table flashlight ----
         void InitHeld217()
@@ -1201,9 +1373,11 @@ namespace LaowuTrial
                 : tp + Vector3.left * 3f + Vector3.down * 0.4f;
             tableFlashGo.transform.LookAt(aim);
             tableFlash = tableFlashGo.AddComponent<Light>();
-            tableFlash.type = LightType.Spot; tableFlash.spotAngle = 58f;
-            tableFlash.innerSpotAngle = 32f; tableFlash.range = 20f;
-            tableFlash.intensity = 55f; tableFlash.color = new Color(1f, 0.93f, 0.82f);
+            tableFlash.type = LightType.Spot; // v2.72 settings values
+            tableFlash.spotAngle = setFlashAngle;
+            tableFlash.innerSpotAngle = setFlashAngle * 0.55f;
+            tableFlash.range = setFlashRange;
+            tableFlash.intensity = setFlashIntensity; tableFlash.color = new Color(1f, 0.93f, 0.82f);
             tableFlash.shadows = LightShadows.None;
             // small emissive lens disc so the source is visible on the table
             var lens = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
@@ -1215,7 +1389,8 @@ namespace LaowuTrial
             var lm = new Material(Shader.Find("Universal Render Pipeline/Lit"));
             lm.color = new Color(1f, 0.95f, 0.8f); lm.SetColor("_EmissionColor", new Color(2f,1.8f,1.2f));
             lm.EnableKeyword("_EMISSION"); lens.GetComponent<Renderer>().material = lm;
-            hasFlashlight = false; flash.enabled = false; // no handheld light until pickup
+            hasFlashlight = false;
+            if (flash != null) flash.enabled = false; // v2.60 no handheld until pickup
         }
         // v2.18.1: fresh run - flashlight stays on the table,
         // player has NO handheld light until pickup. (Bug was
@@ -1224,32 +1399,38 @@ namespace LaowuTrial
         {
             hasFlashlight = false;
             if (tableFlashGo != null) tableFlashGo.SetActive(true);
-            flash.enabled = false;
+            if (flash != null) flash.enabled = false; // v2.60
         }
         public void ApplyContinueFlashlight218(bool taken)
         {
             hasFlashlight = taken;
+            ApplySettings(false); // v2.72 undo menu weak-light 16
             if (tableFlashGo != null) tableFlashGo.SetActive(!taken);
-            flash.enabled = taken && setFlashDefaultOn;
+            if (flash != null) flash.enabled = taken && setFlashDefaultOn; // v2.60
         }
         void TakeFlashlight217()
         {
+            if (hasFlashlight) return; // v2.47 no repeat pickup noise
             hasFlashlight = true;
+            ApplySettings(false); // v2.72 settings intensity, not menu 16
             if (tableFlashGo != null) tableFlashGo.SetActive(false);
-            flash.enabled = true;
+            if (flash != null) flash.enabled = true; // v2.60
             PlayPositional(pickupClip, tableFlashPos, 0.35f, 1f, 8f, 1.1f, false);
             ShowHint("拿起了手电筒", 2f);
+            SaveProgress(); // v2.47 pickup must survive quit/continue
         }
         // death/respawn: back to normal handheld state
         public void RestoreFlashlight217()
         {
-            hasFlashlight = true;
-            if (tableFlashGo != null) tableFlashGo.SetActive(false);
-            flash.enabled = true;
+            // v2.47: death restores handheld only if already taken;
+            // never taken = still on the table, no free handheld.
+            ApplySettings(false); // v2.72 death flicker/menu light undone
+            if (tableFlashGo != null) tableFlashGo.SetActive(!hasFlashlight);
+            if (flash != null) flash.enabled = hasFlashlight; // v2.60
         }
         void ShowHeldCrowbar217(bool show)
         {
-            if (show && heldCrowbar == null && crowbarGo != null)
+            if (show && heldCrowbar == null && crowbarGo != null && camT != null) // v2.60
             {
                 heldCrowbar = Instantiate(crowbarGo);
                 heldCrowbar.name = "HeldCrowbar";
@@ -1264,11 +1445,34 @@ namespace LaowuTrial
         }
         void DropCrowbar217()
         {
-            if (!hasCrowbar) return;
+            if (!hasCrowbar || cc == null) return; // v2.60
+            // v2.75: never drop from a cabinet / capture / menu
+            if (state != State.Playing || hidePhase != 0
+                || captureBusy || faintBusy || doorOpening) return;
             hasCrowbar = false; crowbarTaken = false;
             ShowHeldCrowbar217(false);
-            Vector3 dropPos = cc.transform.position + cc.transform.forward * 0.8f;
-            dropPos.y = Mathf.Max(0.12f, cc.transform.position.y + 0.12f);
+            // v2.75: clamp the drop in front of any wall - face-
+            // to-wall drops used to put the crowbar inside/behind
+            // the wall, unreachable (boards softlock).
+            float dropDist = 0.8f;
+            Vector3 rayFrom = cc.transform.position + Vector3.up * 0.5f;
+            int hitCount = Physics.RaycastNonAlloc(rayFrom,
+                cc.transform.forward, rayBuf, 0.95f);
+            for (int hi = 0; hi < hitCount; hi++)
+            {
+                if (rayBuf[hi].collider == cc) continue;
+                if (crowbarGo != null && rayBuf[hi].collider != null
+                    && rayBuf[hi].collider.transform
+                        .IsChildOf(crowbarGo.transform)) continue;
+                dropDist = Mathf.Min(dropDist,
+                    Mathf.Max(0.25f, rayBuf[hi].distance - 0.18f));
+            }
+            Vector3 dropPos = cc.transform.position
+                + cc.transform.forward * dropDist;
+            // v2.82: follow the player's floor - the old
+            // Max(0.12, ...) sent a B2 drop back up to the B1
+            // floor, unreachable (boards softlock).
+            dropPos.y = cc.transform.position.y + 0.12f;
             if (crowbarGo != null)
             {
                 crowbarGo.transform.position = dropPos;
@@ -1282,9 +1486,19 @@ namespace LaowuTrial
         }
         void UpdateHeld217()
         {
-            if (dropBtn != null) dropBtn.SetActive(hasCrowbar && state == State.Playing && hidePhase == 0);
+            bool showDrop = hasCrowbar && state == State.Playing && hidePhase == 0
+                && !captureBusy && !faintBusy && !doorOpening && !mapOpen; // v2.82
+            if (dropBtn != null && dropBtn.activeSelf != showDrop) // v2.50
+                dropBtn.SetActive(showDrop);
             if (hasCrowbar && heldCrowbar == null) ShowHeldCrowbar217(true);
-            if (heldCrowbar != null && heldCrowbar.activeSelf != hasCrowbar) heldCrowbar.SetActive(hasCrowbar);
+            // v2.75: held crowbar only in real play, not menu/
+            // pause/cabinet camera
+            bool showHeld = hasCrowbar && state == State.Playing
+                && hidePhase == 0 && !captureBusy && !faintBusy // v2.82
+                && !doorOpening && !mapOpen;
+            if (heldCrowbar != null
+                && heldCrowbar.activeSelf != showHeld)
+                heldCrowbar.SetActive(showHeld);
         }
 
     }

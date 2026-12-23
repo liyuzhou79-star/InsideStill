@@ -91,9 +91,9 @@ namespace LaowuTrial.EditorTools
 
             PlayerSettings.companyName = "Tuxun";
             PlayerSettings.productName = "老屋惊魂 Unity试玩";
-            PlayerSettings.bundleVersion = "2.16";
+            PlayerSettings.bundleVersion = "3.40";
             PlayerSettings.SetApplicationIdentifier(BuildTargetGroup.Android, "com.tuxun.laowu.unitytrial");
-            PlayerSettings.Android.bundleVersionCode = 40;
+            PlayerSettings.Android.bundleVersionCode = 167;
             PlayerSettings.SetGraphicsAPIs(BuildTarget.Android, new[] { GraphicsDeviceType.OpenGLES3 });
             PlayerSettings.SetMobileMTRendering(BuildTargetGroup.Android, false);
             PlayerSettings.Android.applicationEntry = AndroidApplicationEntry.Activity;
@@ -733,13 +733,19 @@ namespace LaowuTrial.EditorTools
         // unlocked rooms only.
         static void PlaceNoise214(int map, Transform root)
         {
+            // v2.93: 6 -> 10 cans (corridor wall spots added,
+            // offset from corridor centrelines, route stays clear)
             float[][] trashSpots = map == 1
                 ? new[]{ new[]{15.1f,30f}, new[]{35f,57.2f},
                          new[]{53f,55.2f}, new[]{6f,32.2f},
-                         new[]{39f,39.2f}, new[]{36f,14.1f} }
+                         new[]{39f,39.2f}, new[]{36f,14.1f},
+                         new[]{14.9f,25f}, new[]{47.1f,26f},
+                         new[]{25.1f,45f}, new[]{43.1f,57f} }
                 : new[]{ new[]{31f,59.2f}, new[]{49f,57.2f},
                          new[]{9f,18.2f}, new[]{44f,19.2f},
-                         new[]{20f,34.2f}, new[]{56f,39.2f} };
+                         new[]{20f,34.2f}, new[]{56f,39.2f},
+                         new[]{17.9f,28f}, new[]{36.9f,30f},
+                         new[]{54.9f,30f}, new[]{8.9f,47f} };
             int ti = 0;
             foreach (var sp in trashSpots)
                 PlaceModel(ModelPath("trashcan"), "TrashCan_" + ti++,
@@ -923,6 +929,13 @@ namespace LaowuTrial.EditorTools
                 ModelPath("wine"));
             if (prefab == null) return;
             var go = (GameObject)PrefabUtility.InstantiatePrefab(prefab);
+            // v2.51: detaching children of a prefab instance is
+            // refused ("Setting the parent... not possible"), so
+            // DestroyImmediate(go) below deleted every bottle and
+            // the shipped scene had none. Unpack first.
+            PrefabUtility.UnpackPrefabInstance(go,
+                PrefabUnpackMode.Completely,
+                InteractionMode.AutomatedAction);
             go.name = name + "_set";
             go.transform.SetParent(root, false);
             go.transform.position = pos;

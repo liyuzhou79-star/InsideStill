@@ -27,13 +27,16 @@ namespace LaowuTrial
         int selectedMap; // menu choice: 0 = 地窖, 1 = 深窖
         UnityEngine.UI.Button[] mapBtns = new UnityEngine.UI.Button[2];
         // Scene build index IS the map being played (Main=0, Main2=1).
-        int currentMap => Mathf.Clamp(
-            SceneManager.GetActiveScene().buildIndex, 0, 1);
+        int currentMapCache = -1; // v2.41 scene index never changes in-run
+        int currentMap => currentMapCache >= 0 ? currentMapCache
+            : (currentMapCache = Mathf.Clamp(
+                SceneManager.GetActiveScene().buildIndex, 0, 1));
         static string MapName(int m) => m == 1 ? "深窖" : "地窖";
         // Per-map persistence: map 1 keeps the original keys (old
         // saves/records untouched), map 2 gets laowu2_* keys.
-        static string MapKey(string key, int map) => map == 1
-            ? key.Replace("laowu_", "laowu2_") : key;
+        static string MapKey(string key, int map) => // v2.71 null key
+            string.IsNullOrEmpty(key) ? "laowu_unknown"
+            : map == 1 ? key.Replace("laowu_", "laowu2_") : key;
         string SelKey(string key) => MapKey(key, selectedMap);
         string RunKey(string key) => MapKey(key, currentMap);
         int TriggerTotal => currentMap == 1 ? 4 : 5;

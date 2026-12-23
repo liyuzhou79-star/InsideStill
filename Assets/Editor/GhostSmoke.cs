@@ -115,7 +115,8 @@ namespace LaowuTrial.EditorTools
                     }
                     heights[i] = mx - mn;
                     var model = both[i].transform.Find("GhostModel");
-                    Vector3 front = model.TransformDirection(Vector3.back);
+                    // v3.40 device-proven: visual front = model local +Z
+                    Vector3 front = model.TransformDirection(Vector3.forward);
                     front.y = 0f; front.Normalize();
                     dots[i] = Vector3.Dot(both[i].transform.forward, front);
                     Debug.Log("[LaowuTrial] v2.18.2 proof ghost" + (i+1)

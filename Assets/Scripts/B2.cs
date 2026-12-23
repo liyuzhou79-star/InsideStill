@@ -40,8 +40,10 @@ namespace LaowuTrial
         int boardsLeft = 2;
         GameObject b2Entrance, b2Exit, b2Paper, crowbarGo;
         CrateState crowbarCrate;
+        List<GameObject> crowbarSpots; // v3.18
         GameObject[] exitBoards;
         float ghostFloorTimer = 45f, pryCooldownUntil, ghostFollowAt = -1f;
+        int ghostFollowWaits; // v3.11
         readonly List<float[]> b2ZoneRects = new List<float[]>();
         readonly List<bool> b2ZoneIsRoom = new List<bool>();
         bool[] b2Visited;
@@ -168,6 +170,11 @@ namespace LaowuTrial
                     {
                         c.root = crateClone.transform;
                         c.col = crateClone.GetComponent<Collider>();
+                        // v2.99 pivot is a crate child now; rewire
+                        // to the clone's pivot, not the hidden old.
+                        foreach (var tr in crateClone.GetComponentsInChildren<Transform>(true))
+                            if (tr.name.Contains("LidPivot")) c.pivot = tr;
+                        c.axis = crateClone.transform.TransformDirection(Vector3.right);
                     }
             }
             int moved = 0;
@@ -369,20 +376,10 @@ namespace LaowuTrial
             }
 
             // Crowbar: random among crate / leaning-wall spots.
-            var spots = new List<GameObject>();
+            crowbarSpots = new List<GameObject>(); // v3.18
             foreach (var go in allObjects)
-                if (go.name.StartsWith("CrowbarSpot_")) spots.Add(go);
-            if (spots.Count > 0)
-            {
-                int pick = PresetPick(spots.Count, 5); // v2.21 preset rotation
-                for (int i = 0; i < spots.Count; i++)
-                    if (i == pick) crowbarGo = spots[i];
-                    else spots[i].SetActive(false);
-                if (crowbarGo.name.Contains("Crate"))
-                    foreach (var c in crates)
-                        if (c.name == "Crate_B2") crowbarCrate = c;
-                crowbarGo.SetActive(crowbarCrate == null);
-            }
+                if (go.name.StartsWith("CrowbarSpot_")) crowbarSpots.Add(go);
+            RepickCrowbar(); // v3.18 preset rotation
             // B2 map zones in map-space (see UpdateB2 transform).
             void Z(float x1, float y1, float x2, float y2, bool room)
             {
@@ -395,7 +392,7 @@ namespace LaowuTrial
             Z(36.35f, 16, 46, 23, true);      // storage
             Z(30, 8, 40, 15, true);           // north room
             b2Visited = new bool[b2ZoneRects.Count];
-            b2Visited[0] = true;
+            if (b2Visited.Length > 0) b2Visited[0] = true; // v2.47
             b2MapBuilt = true;
 
             // Ground every B2 prop flush by renderer bounds
@@ -419,7 +416,7 @@ namespace LaowuTrial
                 + " topZ=" + topZ + " landing=" + stairBottomPos
                 + " B2 moved=" + moved + " delta=" + delta
                 + " grounded=" + grounded
-                + " crowbarSpots=" + spots.Count);
+                + " crowbarSpots=" + crowbarSpots.Count);
         }
 
         // Cut the stair slot out of the B1 corridor floor: merged
@@ -545,6 +542,7 @@ namespace LaowuTrial
 
         void TakeCrowbar()
         {
+            if (crowbarTaken || cc == null) return; // v2.63 no repeat
             crowbarTaken = true; hasCrowbar = true;
             if (crowbarGo != null) crowbarGo.SetActive(false);
             GhostNoise(cc.transform.position, 6f);
@@ -558,12 +556,18 @@ namespace LaowuTrial
 
         void UpdateB2()
         {
-            if (state != State.Playing || cc == null) return;
+            // v2.78: map open = world frozen; no radio trigger /
+            // B2 paper pickup / floor switch while reading it.
+            if (state != State.Playing || cc == null || mapOpen) return;
             Vector3 p = cc.transform.position;
             UpdateRadioEnter(p);
             if (crowbarGo != null && !crowbarTaken)
-                crowbarGo.SetActive(crowbarCrate == null
-                    || crowbarCrate.opened);
+            {
+                bool showCrowbar = crowbarCrate == null
+                    || crowbarCrate.opened;
+                if (crowbarGo.activeSelf != showCrowbar) // v2.47 no per-frame SetActive
+                    crowbarGo.SetActive(showCrowbar);
+            }
             // Floor follows the physical walk down/up the stair.
             int floorNow = IsInB2(p) ? 2 : 1;
             if (floorNow != playerFloor)
@@ -587,7 +591,10 @@ namespace LaowuTrial
             }
             // B2 paper on the landing table.
             if (!b2PaperTaken && b2Paper != null && playerFloor == 2
-                && Vector3.Distance(p, b2Paper.transform.position) < 1.5f)
+                && !captureBusy && !faintBusy && !doorOpening // v2.88
+                && Vector3.Distance(p, b2Paper.transform.position) < 1.5f
+                && HasLineOfSight(b2Paper.transform.position,
+                    b2Paper.transform)) // v2.73 not through wall/table
             {
                 b2PaperTaken = true;
                 b2Paper.SetActive(false);
@@ -606,15 +613,22 @@ namespace LaowuTrial
                 float mx = p.x - b2DeltaX - 115f;
                 float my = 35.5f - (p.z - b2DeltaZ);
                 bool changed = false;
-                for (int i = 0; i < b2ZoneRects.Count; i++)
+                int b2Zones = b2Visited == null || b2ZoneRects == null ? 0
+                    : System.Math.Min(b2ZoneRects.Count, b2Visited.Length); // v2.63
+                for (int i = 0; i < b2Zones; i++)
                 {
                     if (b2Visited[i]) continue;
                     var z = b2ZoneRects[i];
+                    if (z == null || z.Length < 4) continue; // v2.63
                     if (mx >= z[0] - 0.25f && mx <= z[2] + 0.25f
                         && my >= z[1] - 0.25f && my <= z[3] + 0.25f)
                     { b2Visited[i] = true; changed = true; }
                 }
-                if (changed && handMap != null) handMap.SetVerticesDirty();
+                if (changed) // v2.88 B2 explored sheet must persist like B1
+                {
+                    if (handMap != null) handMap.SetVerticesDirty();
+                    if (runActive) SaveProgress();
+                }
             }
             UpdateGhostFloor(p); // v2.18 per ghost
             if (Ghost2On && activeGhostIdx == 0)
@@ -623,23 +637,47 @@ namespace LaowuTrial
 
         void UpdateGhostFloor(Vector3 p)
         {
+            if (captureBusy || faintBusy || doorOpening) return; // v2.83
             if (ghostFollowAt > 0f && Time.time >= ghostFollowAt)
             {
+                // v3.11 wait until she actually reaches her own
+                // stair mouth (max ~6s of waits, anti-stuck).
+                Vector3 ownMouth = ghostFloor == 2
+                    ? stairBottomPos : stairTopPos;
+                if (ghostT != null && ghostFloor != playerFloor
+                    && Vector3.Distance(ghostT.position, ownMouth) > 2.5f
+                    && ghostFollowWaits < 12)
+                {
+                    ghostFollowWaits++;
+                    ghostFollowAt = Time.time + 0.5f;
+                    return;
+                }
+                ghostFollowWaits = 0;
                 ghostFollowAt = -1f;
-                if (ghostFloor != playerFloor && ghostT != null)
+                // v2.83: only a live chase/investigate follows -
+                // if she gave up meanwhile she must not teleport
+                // to the player's floor knowing the exact spot.
+                if (ghostFloor != playerFloor && ghostT != null
+                    && (gState == GhostState.Chase
+                        || gState == GhostState.Investigate))
                 {
                     // She comes down/up the stair: appear at the
                     // stair entry of the player's floor (landing /
                     // top), then path normally on that floor.
                     ghostFloor = playerFloor;
-                    ghostCc.enabled = false;
+                    if (ghostCc != null) ghostCc.enabled = false; // v2.63
                     ghostT.position = playerFloor == 2
                         ? stairBottomPos : stairTopPos;
-                    ghostCc.enabled = true;
-                    if (playerFloor == 2) SetB2PathTo(p);
-                    else SetPathTo(p);
-                    gState = GhostState.Investigate;
-                    gLastKnown = p; gHasLastKnown = true;
+                    if (ghostCc != null) ghostCc.enabled = true;
+                    // v2.93 lure: path to the can (lastKnown),
+                    // chase-follow: path to the player.
+                    Vector3 dest2 = gState == GhostState.Investigate
+                        && gHasLastKnown ? gLastKnown : p;
+                    if (playerFloor == 2) SetB2PathTo(dest2);
+                    else SetPathTo(dest2);
+                    if (gState == GhostState.Chase)
+                        gState = GhostState.Investigate;
+                    if (!gLureChase) { gLastKnown = p; gHasLastKnown = true; }
                     Debug.Log("[LaowuTrial] v2.17 ghost followed via stair to floor="
                         + playerFloor);
                 }
@@ -650,16 +688,39 @@ namespace LaowuTrial
             if (ghostFloorTimer <= 0f)
             {
                 ghostFloorTimer = Random.Range(35f, 70f);
-                if (gState == GhostState.Patrol && ghostT != null
+                // v2.93: patrol NEVER goes down to B2 on its own
+                // (only a B2 trash can / chase brings her down).
+                // The timer only sends a B2-patrolling ghost back.
+                if (ghostFloor == 2 && gState == GhostState.Patrol
+                    && ghostT != null
                     && Vector3.Distance(ghostT.position, p) > 18f)
                 {
-                    ghostFloor = ghostFloor == 1 ? 2 : 1;
-                    Vector3 dest = ghostFloor == 2
+                    int nextFloor = 1;
+                    Vector3 dest = nextFloor == 2
                         ? b2HallCentre
                         : (currentMap == 1 ? M(29f, 24f) : M(36f, 20f));
-                    ghostCc.enabled = false;
+                    // v2.83: never vanish/pop in inside the
+                    // player's view - unseen + far landing only,
+                    // else retry in 5s.
+                    bool seen = false;
+                    if (camT != null && playerFloor == ghostFloor)
+                    {
+                        Vector3 toG = ghostT.position - camT.position;
+                        toG.y = 0f;
+                        Vector3 fwd = camT.forward; fwd.y = 0f;
+                        seen = toG.sqrMagnitude > 0.01f
+                            && fwd.sqrMagnitude > 0.01f
+                            && Vector3.Dot(fwd.normalized, toG.normalized) > 0.1f
+                            && !SightBlocked(camT.position,
+                                ghostT.position + Vector3.up * 1.2f);
+                    }
+                    if (seen || (playerFloor == nextFloor
+                        && Vector3.Distance(dest, p) <= 12f))
+                    { ghostFloorTimer = 5f; return; }
+                    ghostFloor = nextFloor;
+                    if (ghostCc != null) ghostCc.enabled = false; // v2.63
                     ghostT.position = dest;
-                    ghostCc.enabled = true;
+                    if (ghostCc != null) ghostCc.enabled = true;
                     gState = GhostState.Patrol;
                     if (ghostFloor == 2)
                         SetB2PathTo(PickB2PatrolPoint()); // v2.18
@@ -670,15 +731,37 @@ namespace LaowuTrial
             }
         }
 
+        void RepickCrowbar() // v3.18 follows preset like cross
+        {
+            if (crowbarSpots == null || crowbarSpots.Count == 0) return;
+            if (hasCrowbar) return;
+            crowbarCrate = null;
+            int pick = PresetPick(crowbarSpots.Count, 5);
+            for (int i = 0; i < crowbarSpots.Count; i++)
+            {
+                if (crowbarSpots[i] == null) continue;
+                if (i == pick) crowbarGo = crowbarSpots[i];
+                else crowbarSpots[i].SetActive(false);
+            }
+            if (crowbarGo == null) return;
+            if (crowbarGo.name.Contains("Crate"))
+                foreach (var c in crates)
+                    if (c.name == "Crate_B2") crowbarCrate = c;
+            crowbarGo.SetActive(!crowbarTaken
+                && (crowbarCrate == null || crowbarCrate.opened));
+        }
+
         // Pry one exit board with the crowbar.
         bool TryPryBoard()
         {
-            if (boardsLeft <= 0) return false;
+            if (boardsLeft <= 0 || cc == null) return false; // v2.63
             if (Time.time < pryCooldownUntil) return true;
             pryCooldownUntil = Time.time + 1.4f;
             if (!hasCrowbar) { ShowHint("钉死了"); return true; }
             boardsLeft--;
-            var board = exitBoards[boardsLeft];
+            // v2.39: save/board array mismatch must not crash prying.
+            var board = exitBoards != null && boardsLeft < exitBoards.Length
+                ? exitBoards[boardsLeft] : null;
             if (board != null) StartCoroutine(BoardFall(board));
             PlayPositional(creakClip, cc.transform.position,
                 0.8f, 2f, 20f, 0.6f);
@@ -690,11 +773,13 @@ namespace LaowuTrial
 
         IEnumerator BoardFall(GameObject board)
         {
+            if (board == null) yield break; // v2.63
             Vector3 start = board.transform.position;
             Quaternion rot0 = board.transform.rotation;
             float t = 0f;
             while (t < 1f)
             {
+                if (board == null) yield break; // v2.63
                 t += Time.deltaTime / 0.7f;
                 float k = Mathf.Clamp01(t);
                 board.transform.position = start
@@ -703,7 +788,7 @@ namespace LaowuTrial
                     * Quaternion.Euler(70f * k, 0f, 12f * k);
                 yield return null;
             }
-            board.SetActive(false);
+            if (board != null) board.SetActive(false); // v2.63
         }
 
         // Map auto-switch by floor (called from RefreshMap).

@@ -19,6 +19,7 @@ namespace LaowuTrial
     public partial class Game
     {
         static bool introPlayed219;
+        bool introActive219, introSkip219; // v2.91 back key skips, never quits
 
         // layer boxes in approved-logo source coords (2192x976)
         static readonly float[][] IntroBoxes =
@@ -38,7 +39,8 @@ namespace LaowuTrial
             StartCoroutine(IntroRoutine219());
         }
 
-        static float Clamp01(float v) => Mathf.Clamp01(v);
+        static float Clamp01(float v) => // v2.71 NaN easing = NaN scale
+            float.IsNaN(v) || float.IsInfinity(v) ? 0f : Mathf.Clamp01(v);
         static float EaseOutQuint(float t) => 1f - Mathf.Pow(1f - t, 5f);
         static float EaseOutCubic(float t) => 1f - Mathf.Pow(1f - t, 3f);
         static float EaseInOut(float t) => t * t * (3f - 2f * t);
@@ -76,6 +78,7 @@ namespace LaowuTrial
             var tuG = MakeGroup("IntroTu", new Vector2(960f, 540f));
 
             var imgs = new Image[6];
+            int layersLoaded = 0; // v2.58
             for (int i = 0; i < 6; i++)
             {
                 var tex = Resources.Load<Texture2D>("Intro/layer" + i);
@@ -96,7 +99,16 @@ namespace LaowuTrial
                 img.sprite = Sprite.Create(tex, new Rect(0, 0, tex.width, tex.height),
                     new Vector2(0.5f, 0.5f), 100f);
                 img.raycastTarget = false;
-                imgs[i] = img;
+                imgs[i] = img; layersLoaded++; // v2.58
+            }
+
+            // v2.58: no layers = no intro; never black-block the
+            // staged menu for 10s over missing resources.
+            if (layersLoaded == 0)
+            {
+                Destroy(overlay);
+                Debug.LogError("[LaowuTrial] v2.58 intro layers missing, skipped");
+                yield break;
             }
 
             // bottom-centre Unity official icon, small, fades along
@@ -126,15 +138,26 @@ namespace LaowuTrial
                 src = MakeSource(0.9f, false);
                 src.clip = clip; src.Play();
             }
+            // v2.58: only resume what was actually playing.
+            bool bgmWas = bgmSrc != null && bgmSrc.isPlaying;
+            bool ambWas = ambSrc != null && ambSrc.isPlaying;
+            bool lowWas = ambLowSrc != null && ambLowSrc.isPlaying; // v3.21
+            bool dripWas = dripSrc != null && dripSrc.isPlaying; // v3.21
             if (bgmSrc != null) bgmSrc.Pause();
             if (ambSrc != null) ambSrc.Pause();
+            if (ambLowSrc != null) ambLowSrc.Pause(); // v3.21
+            if (dripSrc != null) dripSrc.Pause(); // v3.21
 
             float t0 = Time.realtimeSinceStartup;
             bool skipped = false;
+            introActive219 = true; introSkip219 = false; // v2.91
             while (true)
             {
+                if (overlay == null || xunG == null || tuG == null)
+                    break; // v2.58 destroyed mid-intro: safe exit
                 float t = Time.realtimeSinceStartup - t0;
-                if (t > 0.5f && (Input.GetMouseButtonDown(0) || Input.touchCount > 0))
+                if (t > 0.5f && (Input.GetMouseButtonDown(0) || Input.touchCount > 0
+                    || introSkip219)) // v2.91
                     skipped = true;
                 if (skipped || t >= 10.0f) break;
 
@@ -203,10 +226,13 @@ namespace LaowuTrial
                 yield return null;
             }
 
+            introActive219 = false; introSkip219 = false; // v2.91
             if (src != null) { src.Stop(); Destroy(src.gameObject); }
-            Destroy(overlay);
-            if (bgmSrc != null && bgmSrc.clip) bgmSrc.UnPause();
-            if (ambSrc != null && ambSrc.clip) ambSrc.UnPause();
+            if (overlay != null) Destroy(overlay); // v2.58
+            if (bgmWas && bgmSrc != null && bgmSrc.clip) bgmSrc.UnPause();
+            if (ambWas && ambSrc != null && ambSrc.clip) ambSrc.UnPause();
+            if (lowWas && ambLowSrc != null && ambLowSrc.clip) ambLowSrc.UnPause(); // v3.21
+            if (dripWas && dripSrc != null && dripSrc.clip && menuStaged) dripSrc.UnPause(); // v3.21
             Debug.Log("[LaowuTrial] v2.19 intro done skipped=" + skipped);
         }
     }

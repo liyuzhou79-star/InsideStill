@@ -1,6 +1,6 @@
-# 素材署名
+# 素材署名（Unity 试玩版）
 
-全部素材为现成作品，逐项来源与许可证如下；审计结论与不随仓分发的两份素材见 [ASSETS.md](ASSETS.md)。
+全部为人类现成素材，无自生成图片/模型/家具/贴图，无 AI 生成素材。
 
 | 素材 | 来源 | 许可证 |
 |---|---|---|
@@ -27,7 +27,7 @@
 | 轮椅/复古油灯 | Poly Haven (wheelchair_01, vintage_oil_lamp) | CC0 |
 | 玩家喘气 Scared Breathing 2（TheCurlyOne，放慢+淡出处理，v0.5） | https://freesound.org/people/TheCurlyOne/sounds/434548/ | CC0 |
 | 鬼呼吸 Ghost breath（qubodup，原声只加回声，v0.7 触发4） | https://opengameart.org/content/ghost-breath | CC0 |
-| 女鬼 Ghost Woman in White Dress（长发白裙） | Mint https://mint.gg/free-3d-models/ghost-woman-in-white-dress | 来源页标注 CC0；出处无法独立核实，原文件不随仓库分发，见 ASSETS.md |
+| 女鬼 Ghost Woman in White Dress（长发白裙，v0.8 一只鬼） | Mint https://mint.gg/free-3d-models/ghost-woman-in-white-dress | CC0 1.0 Universal |
 | 地图羊皮纸 large parchment texture（Luke.RUSTLTD，v2.1 手绘地图纸面，缩图进包） | https://opengameart.org/node/8797 | CC0 |
 | 标题字体 香萃潮汐宋 W40（Miiiller，子集化菜单/标题字） | https://github.com/Miiiller/Xiangcui-Chaoxisong | SIL OFL 1.1 |
 | 主菜单滴水 Droplets in a cave（iampagan，截段） | https://freesound.org/people/iampagan/sounds/177031/ | CC0 |
@@ -45,3 +45,9 @@
 | Planks 025 A | ambientCG | CC0 | https://ambientcg.com/view?id=Planks025A |
 | Thick Fog 浓雾贴图（LFA，v2.20 幻象雾墙） | https://opengameart.org/content/thick-fog | CC0 |
 | Smoke Vapor Particles 烟雾粒子（Fupi，v2.20 幻象雾团） | https://opengameart.org/content/smoke-vapor-particles | CC0 |
+| 血迹 Splat Pack（Kenney，v2.93 噩梦/普通血瓦片 12 种） | https://opengameart.org/content/splat-pack | CC0 |
+| 血迹 Liquid Splatter（AlejandroHaibi，v2.93） | https://opengameart.org/content/liquid-splatter-pixel-texture | CC0 |
+| 血迹 Blood splat（TobiasM，v2.93） | https://opengameart.org/content/blood-splat | CC0 |
+| 血迹 SplatTexture（Alexander123，v2.93） | https://opengameart.org/content/splattexture | CC0 |
+
+- Nightmare blood v2.94: ambientCG Leaking001-008 decals (CC0, https://ambientcg.com) dyed dark dried blood, feathered alpha; johndh splatter CC-BY 3.0; ExileGL CC0. Fab Blood Decals free pack (user-approved) NOT included: download requires Epic/Fab account claim and Fab Standard License forbids raw redistribution in this AGPL repo; if claimed later, embed in APK only, keep raw files out of repo. Paid similar: Blood Decals Vol.1/2/3 on Fab (note only, not bought).
